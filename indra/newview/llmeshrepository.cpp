@@ -48,6 +48,8 @@
 #include "llsd.h"
 #include "llsdutil_math.h"
 #include "llsdserialize.h"
+#include <fstream>
+#include <iomanip>
 #include "llthread.h"
 #include "llfilesystem.h"
 #include "llviewercontrol.h"
