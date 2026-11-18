@@ -94,7 +94,7 @@ public:
     float mPelvisOffset;
     bool mLockScaleIfJointPosition;
     bool mInvalidJointsScrubbed;
-    U32 mBadBindCount = 0;          // <FS> inverse bind matrices of the asset that fs_bind_matrix_sane refused at the parse (the identity stands in)
+    U32 mBadBindCount = 0;          // <FS> inverse bind matrices of the asset that rk_bind_matrix_sane refused at the parse (the identity stands in)
     bool mJointNumsInitialized;
     U64 mHash = 0;
 } LL_ALIGN_POSTFIX(16);
