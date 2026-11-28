@@ -51,13 +51,10 @@ public:
     /*virtual*/ void endDeferredPass(S32 pass);
     /*virtual*/ void renderDeferred(S32 pass);
 
-    /*virtual*/ S32 getNumShadowPasses() { return 1; }
-    /*virtual*/ void beginShadowPass(S32 pass);
-    /*virtual*/ void endShadowPass(S32 pass);
-    /*virtual*/ void renderShadow(S32 pass);
+    // <FS> the pool has no shadow passes of its own (the base's 0): a shadow pass draws the terrain faces its pool fill listed, one record for all of them (S6.6c: untextured casters, kind 0), the pool's face list is not read
+    static void renderShadowFaces(const std::vector<LLFace*>& faces);
 
     /*virtual*/ void prerender();
-    void drawShadowPull();      // S6.6c: the faces in the shadow pass as one untextured caster record (kind 0)
     void drawPull();            // S6.6a: the faces as the entries of one geometry packet record (kind 32), drawn with gDeferredTerrainPullProgram
     /*virtual*/ void dirtyTextures(const std::set<LLViewerFetchedTexture*>& textures);
     /*virtual*/ LLViewerTexture *getTexture();
