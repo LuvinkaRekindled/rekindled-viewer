@@ -170,38 +170,28 @@ void LLDrawPoolTerrain::renderDeferred(S32 pass)
 
 }
 
-void LLDrawPoolTerrain::beginShadowPass(S32 pass)
-{
-    LL_PROFILE_ZONE_SCOPED_CATEGORY_DRAWPOOL; //LL_RECORD_BLOCK_TIME(FTM_SHADOW_TERRAIN);
-    LLFacePool::beginRenderPass(pass);
-    gRender.getTexUnit(0)->bindWhite();
-    gDeferredShadowPullProgram.bind();      // S6.6c (a required program: the shadow pass has no other path)
-}
+// <FS> the terrain faces a shadow pass's pool fill listed, in the pass: the program bound once, one record for all of them (the pool's own begin, render and end of the shadow pass are gone)
+static void draw_terrain_shadow_pull(const std::vector<LLFace*>& faces);
 
-void LLDrawPoolTerrain::endShadowPass(S32 pass)
+void LLDrawPoolTerrain::renderShadowFaces(const std::vector<LLFace*>& faces)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_DRAWPOOL; //LL_RECORD_BLOCK_TIME(FTM_SHADOW_TERRAIN);
-    LLFacePool::endRenderPass(pass);
-    gDeferredShadowPullProgram.unbind();
-}
-
-void LLDrawPoolTerrain::renderShadow(S32 pass)
-{
-    LL_PROFILE_ZONE_SCOPED_CATEGORY_DRAWPOOL; //LL_RECORD_BLOCK_TIME(FTM_SHADOW_TERRAIN);
-    if (mDrawFace.empty())
+    if (faces.empty())
     {
         return;
     }
-    //LLGLEnable offset(GL_POLYGON_OFFSET);
-    //glCullFace(GL_FRONT);
-    drawShadowPull();
-    //glCullFace(GL_BACK);
+    LLVertexBuffer::unbind();
+    gRender.getTexUnit(0)->bindWhite();
+    gDeferredShadowPullProgram.bind();      // S6.6c (a required program: the shadow pass has no other path)
+    draw_terrain_shadow_pull(faces);
+    gDeferredShadowPullProgram.unbind();
+    LLVertexBuffer::unbind();
 }
 
 
 // S6.6c: the faces of the pool in a shadow pass as one record of untextured casters (kind 0, the programs of the cascades' packets): the region matrix is the entry's model matrix, the pass's
 // view-projection travels in the header
-void LLDrawPoolTerrain::drawShadowPull()
+static void draw_terrain_shadow_pull(const std::vector<LLFace*>& faces)
 {
     gRender.flush();
     // 2026-11-28: the record is the same in every pass but for the view-projection matrix of its header. A pass walks the faces and makes a signature of each (the buffers, the index range, the region's matrix by
@@ -221,7 +211,7 @@ void LLDrawPoolTerrain::drawShadowPull()
     static thread_local U32 blob_entries = 0, blob_matrices = 0;
     static U32 not_drawn = 0;
     sigs.clear();
-    for (LLFace* facep : mDrawFace)
+    for (LLFace* facep : faces)
     {
         const LLVertexBuffer* vb = facep->getVertexBuffer();
         if (!facep->getIndicesCount())

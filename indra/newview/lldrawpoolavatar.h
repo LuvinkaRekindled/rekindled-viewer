@@ -39,6 +39,7 @@ class LLFace;
 class LLVolume;
 class LLVolumeFace;
 class LLDrawable;
+class LLVOAvatar;
 
 extern U32 gFrameCount;
 
@@ -89,10 +90,10 @@ typedef enum
     /*virtual*/ void endPostDeferredPass(S32 pass);
     /*virtual*/ void renderPostDeferred(S32 pass);
 
-    /*virtual*/ S32 getNumShadowPasses();
-    /*virtual*/ void beginShadowPass(S32 pass);
-    /*virtual*/ void endShadowPass(S32 pass);
-    /*virtual*/ void renderShadow(S32 pass);
+    // <FS> the shadow passes draw the system avatars' bodies from the avatars a pass's pool fill listed (the avatar's own parts, palette and textures), not from the pool's face list: the pool has no shadow
+    // passes of its own any more (getNumShadowPasses is the base's 0). `render_type` is RENDER_TYPE_AVATAR or RENDER_TYPE_CONTROL_AV: the avatars of that type are drawn, the three passes in turn.
+    static void renderShadowBodies(const std::vector<LLDrawable*>& avatars, U32 render_type);
+    static void renderShadowBody(LLVOAvatar* avatarp, S32 pass);
 
     void beginRigid();
     void beginImpostor();

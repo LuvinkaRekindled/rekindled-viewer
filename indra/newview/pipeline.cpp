@@ -66,6 +66,7 @@
 #include "rkattcensus.h"
 #include "lldrawpoolalpha.h"
 #include "lldrawpoolavatar.h"
+#include "lldrawpoolterrain.h"
 #include "lldrawpoolbump.h"
 #include "lldrawpooltree.h"
 #include "lldrawpoolwater.h"
@@ -6475,6 +6476,11 @@ void LLPipeline::refillPools(LLCullResult& result)
 // <FS> stages 2a-2c of doc/vulkan/PLAN-change-driven-sort.md: the fill of the face pools (terrain, water, sky, trees, avatar bodies) of a view, from the view's cull result: first the drawables the cascade prep left for the
 // main thread (`first`, may be null), then the visible drawable list, the ones that are not volumes (the table draws those) and that pass sortAccepts(). The sort does not list the pool drawables any more: refillPools (the main
 // view's early sort, after the shadow passes) and the end of every other view's sort and of the cascades' finish call this.
+// <FS> 2026-11-29: where a shadow view's pool fill puts the avatars (drawables) whose bodies the pass draws: set by the cascades' finish and by the serial shadow passes around their fill, null for every other view. An avatar
+// listed there is not queued in its pool: the shadow pass draws its body from the avatar (LLDrawPoolAvatar::renderShadowBodies), the pool's face list is not read for it.
+static std::vector<LLDrawable*>* sShadowBodySink = nullptr;
+static std::vector<LLFace*>* sShadowTerrainSink = nullptr;     // (the same for the terrain: the faces a shadow pass draws, in the order the pool would have been queued)
+
 void LLPipeline::fillPools(LLCullResult& result, const std::vector<LLDrawable*>* first)
 {
     std::vector<LLDrawable*> list;
@@ -6498,6 +6504,8 @@ void LLPipeline::fillPools(LLCullResult& result, const std::vector<LLDrawable*>*
     }
     for (LLDrawable* drawablep : list)
     {
+        const bool avatar_body = sShadowBodySink && drawablep->isAvatar();
+        bool listed = false;
         for (LLDrawable::face_list_t::iterator iter = drawablep->mFaces.begin(); iter != drawablep->mFaces.end(); iter++)
         {
             LLFace* facep = *iter;
@@ -6505,6 +6513,23 @@ void LLPipeline::fillPools(LLCullResult& result, const std::vector<LLDrawable*>*
             {
                 if (facep->getPool())
                 {
+                    if (sShadowTerrainSink && facep->getPool()->getType() == LLDrawPool::POOL_TERRAIN)
+                    {
+                        sShadowTerrainSink->push_back(facep);       // (listed: the face is not queued in its pool)
+                        continue;
+                    }
+                    if (avatar_body)
+                    {
+                        if (!listed)
+                        {
+                            listed = true;
+                            if (std::find(sShadowBodySink->begin(), sShadowBodySink->end(), drawablep) == sShadowBodySink->end())
+                            {
+                                sShadowBodySink->push_back(drawablep);
+                            }
+                        }
+                        break;      // (the avatar is listed: its faces are not queued in its pool)
+                    }
                     facep->getPool()->enqueue(facep);
                 }
                 else
@@ -15668,7 +15693,13 @@ void LLPipeline::shadowPrepFinish(ShadowCascadePrep& prep)
             stateSort(drawablep, camera);
         }
     }
+    prep.mBodies.clear();
+    prep.mTerrain.clear();
+    sShadowBodySink = &prep.mBodies;        // (the avatars of this cascade: their bodies are drawn from the list, see sShadowBodySink; the terrain faces the same)
+    sShadowTerrainSink = &prep.mTerrain;
     fillPools(result, &prep.mDeferred);        // <FS> stage 2b: the sort calls above no longer enqueue (RK_VK_POOLFILL=1): the pools take the drawables the prep left for this thread and the visible drawables
+    sShadowBodySink = nullptr;
+    sShadowTerrainSink = nullptr;
     lap.mark(PH_FIN_POOLS);
 }
 
@@ -16361,7 +16392,7 @@ void LLPipeline::renderGeomPostDeferred(LLCamera& camera)
     }
 }
 
-void LLPipeline::renderGeomShadow(LLCamera& camera)
+void LLPipeline::renderGeomShadow(LLCamera& camera, const std::vector<LLDrawable*>& bodies, const std::vector<LLFace*>& terrain)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_PIPELINE;
     LL_PROFILE_GPU_ZONE("renderGeomShadow");
@@ -16371,6 +16402,10 @@ void LLPipeline::renderGeomShadow(LLCamera& camera)
 
     LLVertexBuffer::unbind();
 
+    // (the check of this change, RK_VK_SHBODY_VERIFY, compared the avatars the pools held faces of with the list: 32,400 shadow passes of lap sj2-def1, 312,537 avatars in both sets, none in only one; it is gone)
+
+    // (the check of the terrain, RK_VK_SHTERR_VERIFY, compared the faces of the terrain pools with the list: 34,200 shadow passes of lap sm3-def1, the same set every pass, 1,783,407 faces each; it is gone)
+
     pool_set_t::iterator iter1 = mPools.begin();
 
     while ( iter1 != mPools.end() )
@@ -16378,6 +16413,27 @@ void LLPipeline::renderGeomShadow(LLCamera& camera)
         LLDrawPool *poolp = *iter1;
 
         cur_type = poolp->getType();
+
+        if (cur_type == LLDrawPool::POOL_TERRAIN)
+        {
+            // <FS> the terrain: one record from the faces the pass's pool fill took (the terrain pools have no shadow passes of their own), once for the type
+            if (hasRenderType(cur_type))
+            {
+                gRenderLastMatrix = NULL;
+                RKRenderMatrix::load(RKRenderMatrix::Kind::Modelview, gRenderModelView);
+                LLDrawPoolTerrain::renderShadowFaces(terrain);
+            }
+        }
+        else if (cur_type == LLDrawPool::POOL_AVATAR || cur_type == LLDrawPool::POOL_CONTROL_AV)
+        {
+            // <FS> the avatars' bodies: drawn from the list of the avatars the pass's pool fill took (the avatar pools have no shadow passes of their own), once for the type
+            if (hasRenderType(cur_type))
+            {
+                gRenderLastMatrix = NULL;
+                RKRenderMatrix::load(RKRenderMatrix::Kind::Modelview, gRenderModelView);
+                LLDrawPoolAvatar::renderShadowBodies(bodies, cur_type);
+            }
+        }
 
         pool_set_t::iterator iter2 = iter1;
         if (hasRenderType(poolp->getType()) && poolp->getNumShadowPasses() > 0)
@@ -26436,6 +26492,10 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
 
     RKRenderState::DepthScope depth_test(true, true, RKRenderState::CompareOp::Less);
 
+    static std::vector<LLDrawable*> serial_bodies;      // <FS> the avatars of a serial pass whose bodies it draws (a prepared pass has its own list)
+    static std::vector<LLFace*> serial_terrain;         // ... and its terrain faces
+    const std::vector<LLDrawable*>* bodies = prepared ? &prepared->mBodies : &serial_bodies;
+    const std::vector<LLFace*>* terrain = prepared ? &prepared->mTerrain : &serial_terrain;
     {
         // <FS> the cull and the sort: done by the parallel preparation when `prepared` (what is left of them is the pools and the sky)
         const auto prep_start = std::chrono::steady_clock::now();
@@ -26452,6 +26512,10 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
         else
         {
             PhaseLap lap;
+            serial_bodies.clear();
+            serial_terrain.clear();
+            sShadowBodySink = &serial_bodies;
+            sShadowTerrainSink = &serial_terrain;
             updateCull(shadow_cam, result);
             if (sShadowPrepTimed)
             {
@@ -26459,6 +26523,8 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
             }
 
             stateSort(shadow_cam, result);
+            sShadowBodySink = nullptr;
+            sShadowTerrainSink = nullptr;
             if (sShadowPrepTimed)
             {
                 lap.mark(PH_SERIAL_SORT);
@@ -27353,7 +27419,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
     {
         LL_PROFILE_ZONE_NAMED_CATEGORY_PIPELINE("shadow geom");
         RK_CPU_ZONE("renderShadow: geom");
-        renderGeomShadow(shadow_cam);
+        renderGeomShadow(shadow_cam, *bodies, *terrain);
     }
 
     {

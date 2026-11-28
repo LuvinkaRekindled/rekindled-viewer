@@ -284,100 +284,117 @@ void LLDrawPoolAvatar::renderPostDeferred(S32 pass)
 }
 
 
-S32 LLDrawPoolAvatar::getNumShadowPasses()
-{
-    // avatars opaque, avatar alpha, avatar alpha mask, alpha attachments, alpha mask attachments, opaque attachments...
-    return NUM_SHADOW_PASSES;
-}
-
-void LLDrawPoolAvatar::beginShadowPass(S32 pass)
+// <FS> the shadow passes of the system avatars' bodies (the pool's own shadow passes, getNumShadowPasses, are gone: a pass draws the avatars its pool fill listed, renderShadowBodies below). The program of the
+// pass and the state it needs are bound once for all the avatars of the pass, as the pool's beginShadowPass did.
+static void shadow_bodies_begin(S32 pass)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_AVATAR;
 
-    if (pass == SHADOW_PASS_AVATAR_OPAQUE)
+    if (pass == LLDrawPoolAvatar::SHADOW_PASS_AVATAR_OPAQUE)
     {
-        sVertexProgram = &gDeferredAvatarShadowProgram;
+        LLDrawPoolAvatar::sVertexProgram = &gDeferredAvatarShadowProgram;
 
         if ((sShaderLevel > 0))  // for hardware blending
         {
             sRenderingSkinned = true;
-            sVertexProgram->bind();
+            LLDrawPoolAvatar::sVertexProgram->bind();
         }
 
         gRender.diffuseColor4f(1, 1, 1, 1);
     }
-    else if (pass == SHADOW_PASS_AVATAR_ALPHA_BLEND)
+    else if (pass == LLDrawPoolAvatar::SHADOW_PASS_AVATAR_ALPHA_BLEND)
     {
-        sVertexProgram = &gDeferredAvatarAlphaShadowProgram;
+        LLDrawPoolAvatar::sVertexProgram = &gDeferredAvatarAlphaShadowProgram;
 
         // bind diffuse tex so we can reference the alpha channel...
-        S32 loc = sVertexProgram->getUniformLocation(LLViewerShaderMgr::DIFFUSE_MAP);
-        sDiffuseChannel = 0;
+        S32 loc = LLDrawPoolAvatar::sVertexProgram->getUniformLocation(LLViewerShaderMgr::DIFFUSE_MAP);
+        LLDrawPoolAvatar::sDiffuseChannel = 0;
         if (loc != -1)
         {
-            sDiffuseChannel = sVertexProgram->enableTexture(LLViewerShaderMgr::DIFFUSE_MAP);
+            LLDrawPoolAvatar::sDiffuseChannel = LLDrawPoolAvatar::sVertexProgram->enableTexture(LLViewerShaderMgr::DIFFUSE_MAP);
         }
 
         if ((sShaderLevel > 0))  // for hardware blending
         {
             sRenderingSkinned = true;
-            sVertexProgram->bind();
+            LLDrawPoolAvatar::sVertexProgram->bind();
         }
 
         gRender.diffuseColor4f(1, 1, 1, 1);
     }
-    else if (pass == SHADOW_PASS_AVATAR_ALPHA_MASK)
+    else if (pass == LLDrawPoolAvatar::SHADOW_PASS_AVATAR_ALPHA_MASK)
     {
-        sVertexProgram = &gDeferredAvatarAlphaMaskShadowProgram;
+        LLDrawPoolAvatar::sVertexProgram = &gDeferredAvatarAlphaMaskShadowProgram;
 
         // bind diffuse tex so we can reference the alpha channel...
-        S32 loc = sVertexProgram->getUniformLocation(LLViewerShaderMgr::DIFFUSE_MAP);
-        sDiffuseChannel = 0;
+        S32 loc = LLDrawPoolAvatar::sVertexProgram->getUniformLocation(LLViewerShaderMgr::DIFFUSE_MAP);
+        LLDrawPoolAvatar::sDiffuseChannel = 0;
         if (loc != -1)
         {
-            sDiffuseChannel = sVertexProgram->enableTexture(LLViewerShaderMgr::DIFFUSE_MAP);
+            LLDrawPoolAvatar::sDiffuseChannel = LLDrawPoolAvatar::sVertexProgram->enableTexture(LLViewerShaderMgr::DIFFUSE_MAP);
         }
 
         if ((sShaderLevel > 0))  // for hardware blending
         {
             sRenderingSkinned = true;
-            sVertexProgram->bind();
+            LLDrawPoolAvatar::sVertexProgram->bind();
         }
 
         gRender.diffuseColor4f(1, 1, 1, 1);
     }
 }
 
-void LLDrawPoolAvatar::endShadowPass(S32 pass)
+static void shadow_bodies_end()
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_AVATAR;
 
     if (sShaderLevel > 0)
     {
-        sVertexProgram->unbind();
+        LLDrawPoolAvatar::sVertexProgram->unbind();
     }
-    sVertexProgram = NULL;
+    LLDrawPoolAvatar::sVertexProgram = NULL;
     sRenderingSkinned = false;
     LLDrawPoolAvatar::sShadowPass = -1;
 }
 
-void LLDrawPoolAvatar::renderShadow(S32 pass)
+// the avatars a shadow pass's pool fill listed, of one render type (the avatars and the animesh are two pool types): the three passes in turn, each with its program bound once for all of them
+void LLDrawPoolAvatar::renderShadowBodies(const std::vector<LLDrawable*>& avatars, U32 render_type)
+{
+    bool any = false;
+    for (LLDrawable* d : avatars)
+    {
+        if (d->getRenderType() == render_type)
+        {
+            any = true;
+            break;
+        }
+    }
+    if (!any)
+    {
+        return;
+    }
+    sShaderLevel = LLViewerShaderMgr::instance()->getShaderLevel(LLViewerShaderMgr::SHADER_AVATAR);      // (what the pool's prerender set)
+    for (S32 pass = 0; pass < NUM_SHADOW_PASSES; ++pass)
+    {
+        LLVertexBuffer::unbind();
+        shadow_bodies_begin(pass);
+        for (LLDrawable* d : avatars)
+        {
+            if (d->getRenderType() == render_type && !d->isDead())
+            {
+                renderShadowBody((LLVOAvatar*)d->getVObj().get(), pass);
+            }
+        }
+        shadow_bodies_end();
+        LLVertexBuffer::unbind();
+    }
+}
+
+void LLDrawPoolAvatar::renderShadowBody(LLVOAvatar* avatarp, S32 pass)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_AVATAR;
 
-    if (mDrawFace.empty())
-    {
-        return;
-    }
-
-    const LLFace *facep = mDrawFace[0];
-    if (!facep->getDrawable())
-    {
-        return;
-    }
-    LLVOAvatar *avatarp = (LLVOAvatar *)facep->getDrawable()->getVObj().get();
-
-    if (avatarp->isDead() || avatarp->isUIAvatar() || avatarp->mDrawable.isNull())
+    if (!avatarp || avatarp->isDead() || avatarp->isUIAvatar() || avatarp->mDrawable.isNull())
     {
         return;
     }

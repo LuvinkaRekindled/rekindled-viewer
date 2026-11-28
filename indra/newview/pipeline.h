@@ -443,6 +443,8 @@ public:
         std::vector<LLDrawable*> mDeferred;     // drawables of visible groups the workers left for the main thread (not volumes)
         std::vector<LLSpatialBridge*> mBridges; // stage 10: the bridges the cascade sees, by the registry (marked by the jobs of kind 2)
         std::vector<LLDrawable*> mAvatars;      // ... and the avatars' drawables (kind 2, after the bridges)
+        std::vector<LLDrawable*> mBodies;       // the avatars whose system bodies this pass draws (made by the pool fill of the finish: LLDrawPoolAvatar::renderShadowBodies)
+        std::vector<LLFace*> mTerrain;          // the terrain faces this pass draws (the same fill: LLDrawPoolTerrain::renderShadowFaces)
         std::shared_ptr<ShadowSkinBuild> mSkinBuild;        // the same for the rigged ones (their palettes included)
         // (the builders run on the async pool while the main thread draws the cascades before this one; renderShadow waits for them)
         RKAsyncPool::JobPtr mSkinJob;
@@ -479,7 +481,7 @@ public:
 
     void renderGeomDeferred(LLCamera& camera, bool do_occlusion = false);
     void renderGeomPostDeferred(LLCamera& camera);
-    void renderGeomShadow(LLCamera& camera);
+    void renderGeomShadow(LLCamera& camera, const std::vector<LLDrawable*>& bodies, const std::vector<LLFace*>& terrain);
     void bindLightFunc(RKShaderProgram& shader);
 
     // bind shadow maps
