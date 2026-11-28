@@ -33,6 +33,7 @@
 #include "llpolymesh.h"
 #include "v4color.h"
 #include <vector>
+#include <atomic>
 
 class LLDrawable;
 class LLFace;
@@ -81,7 +82,23 @@ public:
 
     bool isAnimatable() const override { return false; }
 
+    // <FS> the shadow passes (2026-11-29): while sShadowCollect is set (LLDrawPoolAvatar::renderShadowBodies sets it for the length of the walk of the avatars a pass lists) drawShape draws nothing: it adds the
+    // part to the collection, which the pass sends as the entries of one record. The walk (LLVOAvatar::renderSkinned and the joints' render) decides which parts there are, as it did for the draws.
+    // A skinned part names its palette by an id of the frame's shared palette list (written once a frame, the first time a pass asks); a part without weights is a palette of one joint: its joint's world matrix.
+    struct ShadowPart
+    {
+        U32 mVertexBuffer = 0, mIndexBuffer = 0, mFirstIndex = 0, mIndexCount = 0, mWeightOffset = 0, mTexcoordOffset = 0;
+        U32 mTexture = 0;           // the GL name of the diffuse texture (the alpha passes only; 0 = none)
+        U32 mPaletteId = 0;
+        U32 mJoints = 0;            // 15 for a skinned part, 1 for a rigid one
+        F32 mColorAlpha = 1.f;      // the part's colour alpha (the alpha blend pass multiplies it into the texture's)
+    };
+    static std::vector<ShadowPart>* sShadowCollect;
+
 private:
+    void collectShadowPart(std::vector<ShadowPart>& parts, bool is_dummy);
+    std::atomic<U64> mShadowListSlot{ 0 };      // (frame << 32 | offset) of the palette the shadow passes wrote into the frame's list, and its id: see rk_frame_palette_raw
+    std::atomic<U32> mShadowPaletteId{ 0 };
     F32 mWorldPalette[45 * 4] = {};
     F32 mPrevWorldPalette[45 * 4] = {};
     U32 mPaletteFrame = 0;

@@ -87,6 +87,8 @@ auto& sRecentBodyMeshes = *new std::unordered_map<LLViewerJointMesh*, BodyMeshRe
 constexpr U32 kBodyMeshMemory = 2;      // frames a mesh is named again after the last time the main view drew it (the meshes are drawn every frame: a short memory keeps stale data out)
 }
 
+std::vector<LLViewerJointMesh::ShadowPart>* LLViewerJointMesh::sShadowCollect = nullptr;
+
 //-----------------------------------------------------------------------------
 // LLViewerJointMesh()
 //-----------------------------------------------------------------------------
@@ -416,6 +418,100 @@ void LLViewerJointMesh::noteRayShadow()
 }
 
 
+// <FS> one body part of a shadow pass, as the entry of a record: what drawShape draws it with (the range of the face's buffer, the texture and the colour alpha it binds), and its palette named by an id of the frame's
+// shared list. The palette is made once a frame (the first pass that asks): the joint palette of the part in world space, in the list's layout (three rows of a joint together, 12 floats a joint), plus a tail
+// entry; a part without weights is a palette of one joint, its joint's world matrix (the columns of the row vector matrix are the rows the shader dots with).
+void LLViewerJointMesh::collectShadowPart(std::vector<ShadowPart>& parts, bool is_dummy)
+{
+    LLVertexBuffer* buff = mFace->getVertexBuffer();
+    const U32 offset = mMesh->mFaceIndexOffset;
+    const U32 count = mMesh->mFaceIndexCount;
+    if (!count)
+    {
+        return;
+    }
+    if (!buff->getVertexBufferId() || !buff->getIndexBufferId() || buff->getIndicesType() != ComponentType::U16 || !buff->hasDataType(LLVertexBuffer::TYPE_VERTEX) || buff->getOffset(LLVertexBuffer::TYPE_VERTEX) != 0
+        || (mMesh->hasWeights() && !buff->hasDataType(LLVertexBuffer::TYPE_WEIGHT)))
+    {
+        rk_pool_draw_dropped("avatar body part (shadow record, its buffer)", 1);
+        return;
+    }
+    ShadowPart p;
+    p.mVertexBuffer = buff->getVertexBufferId();
+    p.mIndexBuffer = buff->getIndexBufferId();
+    p.mFirstIndex = offset;
+    p.mIndexCount = count;
+    p.mTexcoordOffset = buff->hasDataType(LLVertexBuffer::TYPE_TEXCOORD0) ? buff->getOffset(LLVertexBuffer::TYPE_TEXCOORD0) : 0;
+    p.mColorAlpha = is_dummy ? LLVOAvatar::getDummyColor().mV[3] : mColor.mV[3];
+    if (LLDrawPoolAvatar::sShadowPass != LLDrawPoolAvatar::SHADOW_PASS_AVATAR_OPAQUE)
+    {
+        // the alpha passes sample the diffuse texture: chosen as drawShape binds it
+        if (mTestImageName)
+        {
+            p.mTexture = mTestImageName;
+        }
+        else
+        {
+            LLViewerTexLayerSet* layerset = dynamic_cast<LLViewerTexLayerSet*>(mLayerSet);
+            LLTexture* tex = nullptr;
+            if (!is_dummy && layerset)
+            {
+                tex = layerset->hasComposite() ? (LLTexture*)layerset->getViewerComposite() : (LLTexture*)LLViewerTextureManager::getFetchedTexture(IMG_DEFAULT);
+            }
+            else if (!is_dummy && mTexture.notNull())
+            {
+                tex = mTexture.get();
+            }
+            else
+            {
+                tex = LLViewerTextureManager::getFetchedTexture(IMG_DEFAULT);
+            }
+            p.mTexture = tex ? gRender.getTexUnit(0)->prepareFast(tex) : 0;
+        }
+    }
+    const U32 joints = mMesh->hasWeights() ? (U32)LL_CHARACTER_MAX_JOINTS_PER_MESH : 1u;
+    U32 id = 0;
+    if (!rk_frame_palette_current(mShadowListSlot, mShadowPaletteId, id))
+    {
+        F32 list[(LL_CHARACTER_MAX_JOINTS_PER_MESH + 1) * 12] = {};
+        if (mMesh->hasWeights())
+        {
+            F32 mat[45 * 4];
+            computeJointPalette(mat, false);
+            for (S32 j = 0; j < LL_CHARACTER_MAX_JOINTS_PER_MESH; ++j)
+            {
+                for (S32 axis = 0; axis < 3; ++axis)
+                {
+                    memcpy(&list[j * 12 + axis * 4], mat + (LL_CHARACTER_MAX_JOINTS_PER_MESH * axis + j) * 4, 4 * sizeof(F32));
+                }
+            }
+        }
+        else
+        {
+            const LLMatrix4 joint_to_world = getWorldMatrix();
+            for (S32 axis = 0; axis < 3; ++axis)
+            {
+                for (S32 k = 0; k < 4; ++k)
+                {
+                    list[axis * 4 + k] = joint_to_world.mMatrix[k][axis];
+                }
+            }
+        }
+        if (!rk_frame_palette_raw(list, joints, mShadowListSlot, mShadowPaletteId, id))
+        {
+            rk_pool_draw_dropped("avatar body part (shadow record, its palette)", 1);
+            return;     // (not in the frame's list: not drawn, as a rigged item without a palette)
+        }
+    }
+    p.mPaletteId = id;
+    p.mJoints = joints;
+    if (mMesh->hasWeights())
+    {
+        p.mWeightOffset = buff->getOffset(LLVertexBuffer::TYPE_WEIGHT);
+    }
+    parts.push_back(p);
+}
+
 //--------------------------------------------------------------------
 // DrawElementsBLEND and utility code
 //--------------------------------------------------------------------
@@ -490,6 +586,13 @@ U32 LLViewerJointMesh::drawShape( F32 pixelArea, bool first_pass, bool is_dummy)
                 last_report = frame_now;
             }
         }
+    }
+
+    if (sShadowCollect)
+    {
+        // <FS> a shadow pass collects its parts and sends them as one record (see ShadowPart)
+        collectShadowPart(*sShadowCollect, is_dummy);
+        return 0;
     }
 
     // motion vectors: the history of the body palette follows the frames in which the main view draws the mesh
