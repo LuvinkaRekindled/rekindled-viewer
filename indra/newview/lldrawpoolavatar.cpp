@@ -52,6 +52,10 @@
 #include "llviewerpartsim.h"
 #include "llviewercontrol.h" // for gSavedSettings
 #include "llviewertexturelist.h"
+#include "llviewerjointmesh.h"
+#include "rkvkbridge.h"
+#include "glm/glm.hpp"
+#include "glm/gtc/type_ptr.hpp"
 
 // <FS:Zi> Add avatar hitbox debug
 #include "llviewercontrol.h"
@@ -357,6 +361,64 @@ static void shadow_bodies_end()
     LLDrawPoolAvatar::sShadowPass = -1;
 }
 
+// the parts a pass collected as one record (kind 32, rigged form: indexed draws, every entry names its palette by an id of the frame's shared list and its texture by GL name; the same record the rigged alpha
+// pass sends). Matrix 0 of the record is the pass's view alone (modelview, modelview * projection, normal matrix: what a draw under the pass's matrices would carry): every part is skinned to world space by its
+// palette (a rigid part by its one joint) and the record's matrix takes it from there.
+static void send_shadow_body_record(const std::vector<LLViewerJointMesh::ShadowPart>& parts)
+{
+    if (parts.empty())
+    {
+        return;
+    }
+    static std::vector<RKVkBridge::GeoEntry> entries;
+    static std::vector<U8> blob;
+    entries.clear();
+    entries.reserve(parts.size());
+    for (const LLViewerJointMesh::ShadowPart& p : parts)
+    {
+        RKVkBridge::GeoEntry e = {};
+        e.mVertexBuffer = p.mVertexBuffer;
+        e.mIndexBuffer = p.mIndexBuffer;
+        e.mFirstIndex = p.mFirstIndex;
+        e.mIndexCount = p.mIndexCount;
+        e.mMatrix = 0;
+        e.mTexcoordOffset = p.mTexcoordOffset;
+        e.mTextures[0] = p.mTexture;
+        e.mWeightOffset = p.mWeightOffset;
+        e.mPaletteOffset = p.mPaletteId;
+        e.mJoints = p.mJoints;
+        e.mSpecular[3] = p.mColorAlpha;
+        entries.push_back(e);
+    }
+    const glm::mat4 mv = gRender.getModelviewMatrix();
+    const glm::mat4 mvp = gRender.getShaderProjectionMatrix() * mv;
+    const glm::mat4 n = glm::transpose(glm::inverse(mv));
+    F32 matrix[44];
+    memcpy(matrix, glm::value_ptr(mv), 64);
+    memcpy(matrix + 16, glm::value_ptr(mvp), 64);
+    for (int col = 0; col < 3; ++col)
+    {
+        matrix[32 + 4 * col + 0] = n[col][0];
+        matrix[32 + 4 * col + 1] = n[col][1];
+        matrix[32 + 4 * col + 2] = n[col][2];
+        matrix[32 + 4 * col + 3] = 0.f;
+    }
+    const size_t entries_bytes = entries.size() * sizeof(RKVkBridge::GeoEntry);
+    blob.resize(entries_bytes + sizeof(matrix));
+    memcpy(blob.data(), entries.data(), entries_bytes);
+    memcpy(blob.data() + entries_bytes, matrix, sizeof(matrix));
+    RKVkBridge::ShadowPacketsHeader header;
+    header.mKind = 32;
+    header.mEntries = (U32)entries.size();
+    header.mMatrices = 1;
+    header.mFragment = 0;
+    header.mPaletteFloats = 0;
+    header.mPass = 1;           // the rigged form: indexed draws, palettes of the shared list
+    rk_frame_palette_flush();   // (the palettes the entries name go first)
+    gRender.flush();
+    RKVkBridge::shadowPackets(header, blob.data(), blob.size());
+}
+
 // the avatars a shadow pass's pool fill listed, of one render type (the avatars and the animesh are two pool types): the three passes in turn, each with its program bound once for all of them
 void LLDrawPoolAvatar::renderShadowBodies(const std::vector<LLDrawable*>& avatars, U32 render_type)
 {
@@ -374,10 +436,14 @@ void LLDrawPoolAvatar::renderShadowBodies(const std::vector<LLDrawable*>& avatar
         return;
     }
     sShaderLevel = LLViewerShaderMgr::instance()->getShaderLevel(LLViewerShaderMgr::SHADER_AVATAR);      // (what the pool's prerender set)
+    static std::vector<LLViewerJointMesh::ShadowPart> parts;
     for (S32 pass = 0; pass < NUM_SHADOW_PASSES; ++pass)
     {
         LLVertexBuffer::unbind();
         shadow_bodies_begin(pass);
+        // the walk of the avatars collects the parts the pass draws (the avatar's own rules decide which: renderShadowBody, LLVOAvatar::renderSkinned and the joints' render), the pass sends them as one record
+        parts.clear();
+        LLViewerJointMesh::sShadowCollect = &parts;
         for (LLDrawable* d : avatars)
         {
             if (d->getRenderType() == render_type && !d->isDead())
@@ -385,6 +451,8 @@ void LLDrawPoolAvatar::renderShadowBodies(const std::vector<LLDrawable*>& avatar
                 renderShadowBody((LLVOAvatar*)d->getVObj().get(), pass);
             }
         }
+        LLViewerJointMesh::sShadowCollect = nullptr;
+        send_shadow_body_record(parts);
         shadow_bodies_end();
         LLVertexBuffer::unbind();
     }

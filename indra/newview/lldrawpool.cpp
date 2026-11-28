@@ -1160,6 +1160,79 @@ bool rk_frame_palette(LLVOAvatar* avatar, const LLMeshSkinInfo* skin, U32& offse
     return true;
 }
 
+// <FS> 2026-11-29: a palette that is not a skin's: the system avatar's body parts for the shadow passes. The part keeps a list slot and an id cell of its own (as a skin's palette entry does): the first request
+// of a frame writes the palette (joints entries of 12 floats and a tail entry of 12, as a skin's) into the frame's list and names it by id, a later one in the same frame reads the id and takes no lock.
+bool rk_frame_palette_current(const std::atomic<U64>& list_slot, const std::atomic<U32>& id_cell, U32& id)
+{
+    const U64 slot = list_slot.load(std::memory_order_acquire);
+    if ((U32)(slot >> 32) != (U32)gFrameCount)
+    {
+        return false;
+    }
+    id = id_cell.load(std::memory_order_acquire);
+    return id != 0;
+}
+
+bool rk_frame_palette_raw(const F32* floats, U32 joints, std::atomic<U64>& list_slot, std::atomic<U32>& id_cell, U32& id)
+{
+    const size_t need = (size_t)(joints + 1) * 12;
+    std::lock_guard<std::mutex> lock(sFramePal.mMutex);
+    if (sFramePal.mFrame != gFrameCount)
+    {
+        if (sFramePal.mPreparedFrame == gFrameCount + 1)
+        {
+            return false;       // (the idle phase while the coming frame's list is prepared: refused, as rk_frame_palette does)
+        }
+        palette_frame_begin_locked(gFrameCount);
+    }
+    ++sFramePal.mRequests;
+    const U64 again = list_slot.load(std::memory_order_acquire);
+    if ((U32)(again >> 32) == (U32)gFrameCount)
+    {
+        id = id_cell.load(std::memory_order_acquire);
+        return id != 0;
+    }
+    U32 at = 0;
+    bool in_arena = false;
+    if (sFramePal.mArenaOn)
+    {
+        U32 cur = sFramePal.mArenaCursor.load(std::memory_order_relaxed);
+        while ((size_t)cur + 2 * need <= sFramePal.mArena.mFloats)
+        {
+            if (sFramePal.mArenaCursor.compare_exchange_weak(cur, cur + 2 * (U32)need, std::memory_order_acq_rel))
+            {
+                at = cur;
+                in_arena = true;
+                break;
+            }
+        }
+    }
+    if (in_arena)
+    {
+        memcpy(sFramePal.mArena.mPtr + at, floats, need * sizeof(F32));
+        memcpy(sFramePal.mArena.mPtr + at + need, floats, need * sizeof(F32));       // (the palette of the frame before: the same, a shadow pass does not read it)
+        sFramePal.mArena.mPtr[at + need - 8] = 0.f;
+    }
+    else
+    {
+        sFramePal.mArenaOverflows += sFramePal.mArenaOn;
+        at = sFramePal.mDataBase + (U32)sFramePal.mData.size();
+        const size_t first = sFramePal.mData.size();
+        sFramePal.mData.insert(sFramePal.mData.end(), floats, floats + need);
+        sFramePal.mData.insert(sFramePal.mData.end(), floats, floats + need);
+        sFramePal.mData[first + need - 8] = 0.f;
+    }
+    ++sFramePal.mAdded;
+    const U32 new_id = palette_id_of(id_cell);
+    if (!new_id || !palette_pair_push(new_id, at))
+    {
+        return false;
+    }
+    list_slot.store(((U64)(U32)gFrameCount << 32) | at, std::memory_order_release);
+    id = new_id;
+    return true;
+}
+
 bool rk_frame_palette_copy(U32 offset, U32 joints, std::vector<F32>& out)
 {
     std::lock_guard<std::mutex> lock(sFramePal.mMutex);

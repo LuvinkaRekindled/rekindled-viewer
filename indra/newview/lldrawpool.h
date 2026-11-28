@@ -159,6 +159,10 @@ void rk_frame_palette_prepare(U32 frame);        // <FS> P1 step 2: main thread,
 F32 rk_palette_moving(const F32* cur, const F32* prev, U32 floats, const LLVector3& avatar_position, int census_kind = 1);       // (census_kind: 0 the own avatar, 1 another avatar, 2 an animated object: the diagnostic census in lldrawpool.cpp)
 F32 rk_palette_moving_scale(const LLVector3& avatar_position);      // the factor of the moving flag (0: no flag for this avatar): flag = biggest change x scale >= 0.3
 bool rk_frame_palette_write(const F32* floats, const F32* prev_floats, F32 moving, U32 count, U32 frame, U32& offset, std::atomic<U32>& id_cell);       // a palette job: writes the palette into the prepared frame's arena (false: the request appends it later)
+// a palette that is not a skin's (the system avatar's body parts in the shadow passes): written into this frame's list once, by the first request of the frame (floats = joints + 1 entries of 12, the last is the tail),
+// named by id; the part keeps the list slot and the id cell. rk_frame_palette_current is the lock free question "is it in this frame's list already" (true: id is set); false from either: not in the list (not drawn)
+bool rk_frame_palette_current(const std::atomic<U64>& list_slot, const std::atomic<U32>& id_cell, U32& id);
+bool rk_frame_palette_raw(const F32* floats, U32 joints, std::atomic<U64>& list_slot, std::atomic<U32>& id_cell, U32& id);
 // DIAGNOSTIC (the ear blink hunt): the 12 floats of the first joint of the palette at a float offset of this frame's shared list (false when the offset is not in the list)
 bool rk_frame_palette_first_joint(U32 offset, F32* out12);
 // DIAGNOSTIC: the whole palette (12 floats a joint) at a float offset of this frame's shared list
