@@ -5541,9 +5541,9 @@ void LLVOAvatar::idleUpdateNameTagText(bool new_name)
         {
             observers_added = true;
             static NameTagMuteObserver mute_observer;
-            static NameTagFriendObserver friend_observer;
             LLMuteList::getInstance()->addObserver(&mute_observer);
-            LLAvatarTracker::instance().addObserver(&friend_observer);
+            // the tracker owns its observers (its destructor deletes every one at exit): a static object here made it free a block that was never on the heap (heap corruption, 0xc0000374, at every exit since 2026-11-07)
+            LLAvatarTracker::instance().addObserver(new NameTagFriendObserver);
         }
         // The tag's inputs are looked at when an event said they may have changed (the hooks of invalidateNameTagInputs, the mute and friend lists, clearNameTag), and otherwise on a slow sweep that
         // catches what has no event (the colour from map marks and client tags, the missing parts, anything this list does not know): 2 s. Continuous inputs, the distance text and colour when their settings
