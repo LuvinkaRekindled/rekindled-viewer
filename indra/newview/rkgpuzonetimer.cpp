@@ -1351,7 +1351,8 @@ namespace
     LONG CALLBACK rk_crash_stack_handler(EXCEPTION_POINTERS* ep)
     {
         const DWORD code = ep->ExceptionRecord->ExceptionCode;
-        if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW)
+        // 0xC0000374 = STATUS_HEAP_CORRUPTION: the heap found a stomped block at a free or an allocation (the process then ends at once: the event log has only ntdll and an offset)
+        if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_STACK_OVERFLOW && code != 0xC0000374)
         {
             return EXCEPTION_CONTINUE_SEARCH;
         }
