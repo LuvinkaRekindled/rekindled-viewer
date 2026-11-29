@@ -20592,10 +20592,10 @@ static void append_fragment_alpha(LLPipeline::ShadowAlphaBuild& b, const std::ve
 }
 
 // the pass's alpha casters of one kind: the builder's entries, and for the static kind the fragments' (what render_alpha_packets did after the wait for the builder)
-// builder_raster: what build_shadow_alpha makes its static glTF rows by (the render map job's flag of the batch: setShadowJobFlags; a pass built on the main thread: the pass's own); rt_raster: the pass's, for the fragments' entries
-static void build_shadow_alpha_pass(LLCullResult& result, bool rigged, LLPipeline::ShadowAlphaBuild& out, bool builder_raster, bool rt_raster, bool resident_ran)
+// rt_raster: the pass's own (a raster pass of the ray tracing modes): the builder's static glTF rows and the fragments' entries are made by it
+static void build_shadow_alpha_pass(LLCullResult& result, bool rigged, LLPipeline::ShadowAlphaBuild& out, bool rt_raster, bool resident_ran)
 {
-    build_shadow_alpha(result, rigged, out, builder_raster);
+    build_shadow_alpha(result, rigged, out, rt_raster);
     if (!rigged && !result.mAlphaFragGroups.empty())
     {
         append_fragment_alpha(out, result.mAlphaFragGroups, rt_raster, resident_ran);       // (no zone: this runs on the pool; the main thread's wait for the builder is the zone that sees it)
@@ -20662,13 +20662,11 @@ void LLPipeline::shadowPrepSubmitBuilds(ShadowCascadePrep& prep)
         const bool rt_skip_pass = rt_sun_cascades_unused() && prep.mIndex < 4;
         const bool rt_raster_pass = serial_rt_on() && RKVkBridge::rtShadowMode() != 0 && !rt_skip_pass;
         const bool resident_ran = shadow_static_casters_on();
-        // the flag the batch's render map job ran with (setShadowJobFlags: a probe pass of the ray tracing modes; a spot map's builder gets false, as the global it replaces held), not the pass's own rt_raster
-        const bool batch_raster = serial_rt_on() && RKVkBridge::rtShadowMode() != 0 && LLPipeline::sRtProbePass >= 0;
         for (int slot = 0; slot < 2; ++slot)
         {
             std::shared_ptr<ShadowAlphaBuild> alpha_build = std::make_shared<ShadowAlphaBuild>();
             prep.mAlphaBuild[slot] = alpha_build;
-            prep.mAlphaJob[slot] = pool.submit([result, alpha_build, slot, batch_raster, rt_raster_pass, resident_ran]() { build_shadow_alpha_pass(*result, slot == 1, *alpha_build, batch_raster, rt_raster_pass, resident_ran); });
+            prep.mAlphaJob[slot] = pool.submit([result, alpha_build, slot, rt_raster_pass, resident_ran]() { build_shadow_alpha_pass(*result, slot == 1, *alpha_build, rt_raster_pass, resident_ran); });
         }
     }
 }
@@ -27276,13 +27274,13 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
         else
         {
             build_owned = std::make_shared<ShadowAlphaBuild>();
-            build_shadow_alpha_pass(result, rigged, *build_owned, rt_raster, rt_raster, resident_ran);
+            build_shadow_alpha_pass(result, rigged, *build_owned, rt_raster, resident_ran);
         }
         if (build_owned->mRigged && build_owned->mPaletteFrame != rk_frame_palette_frame())
         {
             // P3: made in another frame (an id is only in the table of the frames whose list holds its palette): made again in this one
             build_owned = std::make_shared<ShadowAlphaBuild>();
-            build_shadow_alpha_pass(result, rigged, *build_owned, rt_raster, rt_raster, resident_ran);
+            build_shadow_alpha_pass(result, rigged, *build_owned, rt_raster, resident_ran);
         }
         if (!rigged && !rt_skip && !build_owned->mTreesAdded)
         {
