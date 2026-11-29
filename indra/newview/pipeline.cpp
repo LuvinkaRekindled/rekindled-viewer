@@ -6480,6 +6480,7 @@ void LLPipeline::refillPools(LLCullResult& result)
 // listed there is not queued in its pool: the shadow pass draws its body from the avatar (LLDrawPoolAvatar::renderShadowBodies), the pool's face list is not read for it.
 static std::vector<LLDrawable*>* sShadowBodySink = nullptr;
 static std::vector<LLFace*>* sShadowTerrainSink = nullptr;     // (the same for the terrain: the faces a shadow pass draws, in the order the pool would have been queued)
+static std::vector<LLFace*>* sShadowTreeSink = nullptr;        // (and for the Linden trees: the faces the pass's alpha record and the ray scene name, in the order the pool would have been queued)
 
 void LLPipeline::fillPools(LLCullResult& result, const std::vector<LLDrawable*>* first)
 {
@@ -6513,6 +6514,11 @@ void LLPipeline::fillPools(LLCullResult& result, const std::vector<LLDrawable*>*
             {
                 if (facep->getPool())
                 {
+                    if (sShadowTreeSink && facep->getPool()->getType() == LLDrawPool::POOL_TREE)
+                    {
+                        sShadowTreeSink->push_back(facep);          // (listed: the face is not queued in its pool)
+                        continue;
+                    }
                     if (sShadowTerrainSink && facep->getPool()->getType() == LLDrawPool::POOL_TERRAIN)
                     {
                         sShadowTerrainSink->push_back(facep);       // (listed: the face is not queued in its pool)
@@ -15799,11 +15805,14 @@ void LLPipeline::shadowPrepFinish(ShadowCascadePrep& prep)
     }
     prep.mBodies.clear();
     prep.mTerrain.clear();
-    sShadowBodySink = &prep.mBodies;        // (the avatars of this cascade: their bodies are drawn from the list, see sShadowBodySink; the terrain faces the same)
+    prep.mTrees.clear();
+    sShadowBodySink = &prep.mBodies;        // (the avatars of this cascade: their bodies are drawn from the list, see sShadowBodySink; the terrain and tree faces the same)
     sShadowTerrainSink = &prep.mTerrain;
+    sShadowTreeSink = &prep.mTrees;
     fillPools(result, &prep.mDeferred);        // <FS> stage 2b: the sort calls above no longer enqueue (RK_VK_POOLFILL=1): the pools take the drawables the prep left for this thread and the visible drawables
     sShadowBodySink = nullptr;
     sShadowTerrainSink = nullptr;
+    sShadowTreeSink = nullptr;
     lap.mark(PH_FIN_POOLS);
 }
 
@@ -26604,8 +26613,10 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
 
     static std::vector<LLDrawable*> serial_bodies;      // <FS> the avatars of a serial pass whose bodies it draws (a prepared pass has its own list)
     static std::vector<LLFace*> serial_terrain;         // ... and its terrain faces
+    static std::vector<LLFace*> serial_trees;           // ... and its tree faces
     const std::vector<LLDrawable*>* bodies = prepared ? &prepared->mBodies : &serial_bodies;
     const std::vector<LLFace*>* terrain = prepared ? &prepared->mTerrain : &serial_terrain;
+    const std::vector<LLFace*>* trees = prepared ? &prepared->mTrees : &serial_trees;
     {
         // <FS> the cull and the sort: done by the parallel preparation when `prepared` (what is left of them is the pools and the sky)
         const auto prep_start = std::chrono::steady_clock::now();
@@ -26624,8 +26635,10 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
             PhaseLap lap;
             serial_bodies.clear();
             serial_terrain.clear();
+            serial_trees.clear();
             sShadowBodySink = &serial_bodies;
             sShadowTerrainSink = &serial_terrain;
+            sShadowTreeSink = &serial_trees;
             updateCull(shadow_cam, result);
             if (sShadowPrepTimed)
             {
@@ -26635,6 +26648,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
             stateSort(shadow_cam, result);
             sShadowBodySink = nullptr;
             sShadowTerrainSink = nullptr;
+            sShadowTreeSink = nullptr;
             if (sShadowPrepTimed)
             {
                 lap.mark(PH_SERIAL_SORT);
@@ -26941,7 +26955,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
     // <FS> Ray tracing only: casters the shadow passes draw the old way (glTF materials: opaque, alpha mask, alpha blend; textured draws with a texture matrix) are named to the ray
     // scene (kind 5 record, static draws only: nothing is drawn by it). The alpha test is the one of the old shadow shaders: glTF mask = base colour alpha x vertex alpha against
     // the material's cutoff, blend and legacy = the dithered test; the texture coordinates go through the same transform (texture animation matrix, then the glTF transform).
-    auto render_rt_extra_packets = [this, rt_raster, &result]()
+    auto render_rt_extra_packets = [this, rt_raster, trees, &result]()
     {
         if (!RKVkBridge::rtShadowMode())
         {
@@ -27147,8 +27161,12 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
                     continue;
                 }
                 LLViewerTexture* tex = pool->getTexture();
-                for (LLFace* face : static_cast<LLFacePool*>(pool)->mDrawFace)
+                for (LLFace* face : *trees)
                 {
+                    if (face->getPool() != pool)
+                    {
+                        continue;       // (the list holds the faces of every tree pool: this pool's, in the order they were listed)
+                    }
                     LLVertexBuffer* vb = face->getVertexBuffer();
                     LLDrawable* drawable = face->getDrawable();
                     LLViewerRegion* region = drawable ? drawable->getRegion() : nullptr;
@@ -27206,7 +27224,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
 
     // <FS> Render packets with textures: the static alpha masked casters of a shadow pass (masked, fullbright masked, blended, grass, the materials' masks) leave
     // as one record. Every entry names its texture(s) by GL name; the worker gives them slots in a bindless table and the fragment shader does the alpha test.
-    auto render_alpha_packets = [this, rt_skip, rt_raster, prepared, &result](S32 sun_up, U32 target_width, bool rigged)
+    auto render_alpha_packets = [this, rt_skip, rt_raster, prepared, trees, &result](S32 sun_up, U32 target_width, bool rigged)
     {
         RK_CPU_ZONE("packets: shadow alpha (build + record)");
         // the entries come from the cascade's builder job when there was one, else they are built here
@@ -27254,8 +27272,12 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
                 }
                 LLViewerTexture* tex = pool->getTexture();
                 U32 texture_number = 0;
-                for (LLFace* face : static_cast<LLFacePool*>(pool)->mDrawFace)
+                for (LLFace* face : *trees)
                 {
+                    if (face->getPool() != pool)
+                    {
+                        continue;       // (the list holds the faces of every tree pool: this pool's, in the order they were listed)
+                    }
                     LLVertexBuffer* vb = face->getVertexBuffer();
                     LLDrawable* drawable = face->getDrawable();
                     LLViewerRegion* region = drawable ? drawable->getRegion() : nullptr;
