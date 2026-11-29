@@ -7900,7 +7900,6 @@ static bool serial_rt_on()
     return on;
 }
 std::atomic<bool> sViewJobsRasterRt{false};    // the render map job about to run is one of those passes (setShadowJobFlags): the walk leaves out what the raster form carries, never takes the fast way
-std::atomic<bool> sRtRasterNow{false};         // main thread: renderShadow is in such a pass (the alpha builder makes the static glTF rows there, as in RT off)
 std::atomic<bool> sViewJobsSkipStatic{false};
 std::atomic<S32> sViewJobsSkipAlpha{0};        // C4.1 for the alpha casters: 1 the render map job leaves out the draw infos the worker holds as resident alpha entries (the builder built them and the viewer dropped them again), 2 counts only
 ShadowPrepTimes sShadowPrepTimes[2]; // [parallel]
@@ -14746,8 +14745,6 @@ static void scene_shadow_register_frame(bool ray)
     }
 }
 
-static bool sResidentPassRan = false;       // the resident pass named this cascade's casters (the alpha builder entries the worker holds can be dropped)
-
 static void scene_resident_pass(const glm::mat4& view_proj, U32 pass, const LLPipeline::ShadowStaticBuild* source, const SceneGather& gather, bool ray_notes, bool also_note = false)
 {
     // also_note (step 3d): a raster pass of the ray tracing modes (a probe or mirror face, a spot map) draws the resident casters (kind 16) AND names them to the ray scene (kind 17) as the lists did: the casters
@@ -14755,7 +14752,6 @@ static void scene_resident_pass(const glm::mat4& view_proj, U32 pass, const LLPi
 
     F32 planes[6][4];
     scene_frustum_planes(view_proj, planes);
-    sResidentPassRan = true;
     {
         RKVkBridge::ShadowPacketsHeader header;
         header.mKind = ray_notes ? 17 : 16;
@@ -19842,7 +19838,8 @@ struct LLPipeline::ShadowAlphaBuild
     U64 mPaletteFrame = 0;
 };
 
-static void build_shadow_alpha(LLCullResult& result, bool rigged, LLPipeline::ShadowAlphaBuild& out)
+// raster_rt: the pass is a raster pass of the ray tracing modes (a probe face): its static glTF rows are made as RT off makes them
+static void build_shadow_alpha(LLCullResult& result, bool rigged, LLPipeline::ShadowAlphaBuild& out, bool raster_rt_pass)
 {
     out = LLPipeline::ShadowAlphaBuild();
     out.mRigged = rigged;
@@ -19866,7 +19863,7 @@ static void build_shadow_alpha(LLCullResult& result, bool rigged, LLPipeline::Sh
         return number;
     };
         // C5 PBR shadow rows: the static glTF casters of the pass as entries (the rigged ones and the ray shadow mode keep the old path)
-        const bool raster_rt = sRtRasterNow.load(std::memory_order_relaxed);       // step 3d: a raster pass of the ray tracing modes makes its entries as RT off does
+        const bool raster_rt = raster_rt_pass;       // step 3d: a raster pass of the ray tracing modes makes its entries as RT off does
         // J1 K3d / K6 group C step 3a: the entry of a rigged glTF caster (opaque, mask or blend) from the draw's rig source: the same entry as the static ones, with the skin
         auto add_rigged_gltf = [&](const GeoRigSource& rig, int gk) -> bool
         {
@@ -20595,9 +20592,10 @@ static void append_fragment_alpha(LLPipeline::ShadowAlphaBuild& b, const std::ve
 }
 
 // the pass's alpha casters of one kind: the builder's entries, and for the static kind the fragments' (what render_alpha_packets did after the wait for the builder)
-static void build_shadow_alpha_pass(LLCullResult& result, bool rigged, LLPipeline::ShadowAlphaBuild& out, bool rt_raster, bool resident_ran)
+// builder_raster: what build_shadow_alpha makes its static glTF rows by (the render map job's flag of the batch: setShadowJobFlags; a pass built on the main thread: the pass's own); rt_raster: the pass's, for the fragments' entries
+static void build_shadow_alpha_pass(LLCullResult& result, bool rigged, LLPipeline::ShadowAlphaBuild& out, bool builder_raster, bool rt_raster, bool resident_ran)
 {
-    build_shadow_alpha(result, rigged, out);
+    build_shadow_alpha(result, rigged, out, builder_raster);
     if (!rigged && !result.mAlphaFragGroups.empty())
     {
         append_fragment_alpha(out, result.mAlphaFragGroups, rt_raster, resident_ran);       // (no zone: this runs on the pool; the main thread's wait for the builder is the zone that sees it)
@@ -20664,11 +20662,13 @@ void LLPipeline::shadowPrepSubmitBuilds(ShadowCascadePrep& prep)
         const bool rt_skip_pass = rt_sun_cascades_unused() && prep.mIndex < 4;
         const bool rt_raster_pass = serial_rt_on() && RKVkBridge::rtShadowMode() != 0 && !rt_skip_pass;
         const bool resident_ran = shadow_static_casters_on();
+        // the flag the batch's render map job ran with (setShadowJobFlags: a probe pass of the ray tracing modes; a spot map's builder gets false, as the global it replaces held), not the pass's own rt_raster
+        const bool batch_raster = serial_rt_on() && RKVkBridge::rtShadowMode() != 0 && LLPipeline::sRtProbePass >= 0;
         for (int slot = 0; slot < 2; ++slot)
         {
             std::shared_ptr<ShadowAlphaBuild> alpha_build = std::make_shared<ShadowAlphaBuild>();
             prep.mAlphaBuild[slot] = alpha_build;
-            prep.mAlphaJob[slot] = pool.submit([result, alpha_build, slot, rt_raster_pass, resident_ran]() { build_shadow_alpha_pass(*result, slot == 1, *alpha_build, rt_raster_pass, resident_ran); });
+            prep.mAlphaJob[slot] = pool.submit([result, alpha_build, slot, batch_raster, rt_raster_pass, resident_ran]() { build_shadow_alpha_pass(*result, slot == 1, *alpha_build, batch_raster, rt_raster_pass, resident_ran); });
         }
     }
 }
@@ -26559,7 +26559,6 @@ void LLPipeline::setShadowJobFlags(bool rt_raster)
 {
     // J1 K6 step 3d: rt_raster = the pass is a raster pass of the ray tracing modes that do not draw the sun cascades (a probe face, a spot map): its casters come from the fragments in their raster form, as in RT off
     sViewJobsRasterRt.store(rt_raster, std::memory_order_relaxed);
-    sRtRasterNow.store(rt_raster, std::memory_order_relaxed);
     // R1a: the static lists of the cascades are dead in the ray-only modes when the fragments name the casters (the same conditions as shadowPrepSubmitBuilds and render_shadow_packets)
     const bool all_static = true;       // (an off static switch draws no static casters, so the lists are not needed then either)
     // C4.1 (doc/vulkan/PLAN-clean-core.md): the same holds in the RASTER shadow path. A cascade's static pass draws through packets (renderShadow: packets = !rigged && shadow_packets_enabled());
@@ -26620,11 +26619,16 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
 
     const U32* types = kShadowStaticTypes;
 
+    // <FS> the pass's own values, taken once where the pass begins (the camera id, the pass's target and the matrices are set by the caller and do not change for the length of the pass): the record code below
+    // reads these, not the globals (passes as independent jobs, step 4)
+    const U32 pass_index = shadow_pass_index();
+    const U32 pass_target_width = (U32)LLRenderTarget::sCurResX;
+
     // <FS> a sun cascade pass in a ray-only mode: names the casters, draws nothing (see rt_sun_cascades_unused)
-    const bool rt_skip = rt_sun_cascades_unused() && shadow_pass_index() < 4;
+    const bool rt_skip = rt_sun_cascades_unused() && pass_index < 4;
     // J1 K6 step 3d (RK_VK_SHADOW_SERIAL_RT): the other passes of those modes (a probe's cube face, a spot or projector map) draw, and take their casters from the fragments like the passes of RT off
     const bool rt_raster = serial_rt_on() && RKVkBridge::rtShadowMode() != 0 && !rt_skip;
-    sRtRasterNow.store(rt_raster, std::memory_order_relaxed);
+    bool resident_ran = false;      // the pass's resident pass named its casters (the alpha entries the worker holds can be dropped): set by the static packets, read by the alpha packets
 
     RKRenderState::CullScope cull(true);
 
@@ -26684,7 +26688,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
                 static ShadowCascadePrep serial_prep;
                 static LLCullResult serial_local;
                 serial_prep = ShadowCascadePrep();
-                serial_prep.mIndex = std::min<S32>((S32)shadow_pass_index(), 5);
+                serial_prep.mIndex = std::min<S32>((S32)pass_index, 5);
                 serial_prep.mCamera = shadow_cam;
                 serial_prep.mResult = &result;
                 serial_prep.mView = view;
@@ -26715,6 +26719,9 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
 
     gRender.getTexUnit(0)->bindWhite();
 
+    const glm::mat4 pass_proj = gRender.getProjectionMatrix();
+    const glm::mat4 pass_view_proj = pass_proj * glm::make_mat4(gRenderModelView);
+
 
     struct CompareVertexBuffer
     {
@@ -26726,10 +26733,10 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
 
 
     // <FS> Render packets: every draw of the static, untextured types becomes one entry of a record (buffer names, index range, model matrix number)
-    auto render_shadow_packets = [this, rt_skip, rt_raster, prepared, &result](const U32* list, size_t count)
+    auto render_shadow_packets = [this, rt_skip, rt_raster, prepared, &result, &resident_ran, pass_index, pass_view_proj, view](const U32* list, size_t count)
     {
         RK_CPU_ZONE("packets: shadow static (build + record)");
-        sResidentPassRan = false;
+        resident_ran = false;
         if (!shadow_static_casters_on())
         {
             return;     // the static switch is off (every render type cleared): no static casters, as the type lists gave
@@ -26746,7 +26753,8 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
                 SceneGather gather;
                 scene_gather(result, gather);
                 {
-                    scene_resident_pass(gRender.getProjectionMatrix() * glm::make_mat4(gRenderModelView), shadow_pass_index(), source, gather, rt_skip, rt_raster);
+                    scene_resident_pass(pass_view_proj, pass_index, source, gather, rt_skip, rt_raster);
+                    resident_ran = true;
                 }
                 if (rt_skip)
                 {
@@ -26774,8 +26782,8 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
                         header.mEntries = (U32)gather.mRefs.size();
                         header.mMatrices = (U32)(gather.mMatrices.size() / 16);
                         header.mPaletteFloats = (U32)gather.mMap.size();
-                        header.mPass = shadow_pass_index();
-                        const glm::mat4 view_proj = gRender.getProjectionMatrix() * glm::make_mat4(gRenderModelView);
+                        header.mPass = pass_index;
+                        const glm::mat4 view_proj = pass_view_proj;
                         memcpy(header.mViewProj, glm::value_ptr(view_proj), sizeof(header.mViewProj));
                         const size_t refs_bytes = gather.mRefs.size() * sizeof(gather.mRefs[0]), map_bytes = gather.mMap.size() * sizeof(U32), matrix_bytes = gather.mMatrices.size() * sizeof(F32);
                         std::vector<U8> blob(refs_bytes + map_bytes + matrix_bytes);
@@ -26791,7 +26799,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
                         gShadowDrawStats.mPacketFallback += gather.mFallbackCount;
                         shadow_caster_dropped("static", gather.mFallbackCount);
                     }
-                    RKRenderMatrix::load(RKRenderMatrix::Kind::Modelview, gRenderModelView);
+                    RKRenderMatrix::load(RKRenderMatrix::Kind::Modelview, glm::value_ptr(view));
                     gRenderLastMatrix = NULL;
                     return;
                 }
@@ -26802,7 +26810,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
             return;     // (not reached: a pass that draws takes the branch above and returns, a pass that names takes from_fragments)
         }
         const std::vector<RKVkBridge::ShadowPacketEntry>& entries = source->mEntries;
-        if (shadow_pass_index() < 4) { sCascadeStaticEntries[shadow_pass_index()].store((U32)entries.size(), std::memory_order_relaxed); }
+        if (pass_index < 4) { sCascadeStaticEntries[pass_index].store((U32)entries.size(), std::memory_order_relaxed); }
         const std::vector<F32>& matrices = source->mMatrices;
         const U32 fallback = source->mFallbackCount;
         if (rt_skip)
@@ -26830,7 +26838,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
                 RKVkBridge::ShadowPacketsHeader header;
                 header.mKind = 5;
                 header.mEntries = (U32)named.size();
-                header.mPass = shadow_pass_index();
+                header.mPass = pass_index;
                 header.mMatrices = (U32)(matrices.size() / 16);
                 std::vector<U8> blob(named.size() * sizeof(named[0]) + matrices.size() * sizeof(F32));
                 memcpy(blob.data(), named.data(), named.size() * sizeof(named[0]));
@@ -26844,9 +26852,9 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
         {
             RKVkBridge::ShadowPacketsHeader header;
             header.mEntries = (U32)entries.size();
-            header.mPass = shadow_pass_index();
+            header.mPass = pass_index;
             header.mMatrices = (U32)(matrices.size() / 16);
-            const glm::mat4 view_proj = gRender.getProjectionMatrix() * glm::make_mat4(gRenderModelView);
+            const glm::mat4 view_proj = pass_view_proj;
             memcpy(header.mViewProj, glm::value_ptr(view_proj), sizeof(header.mViewProj));
             std::vector<U8> blob(entries.size() * sizeof(entries[0]) + matrices.size() * sizeof(F32));
             memcpy(blob.data(), entries.data(), entries.size() * sizeof(entries[0]));
@@ -26860,12 +26868,12 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
             gShadowDrawStats.mPacketFallback += fallback;
             shadow_caster_dropped("static", fallback);
         }
-        RKRenderMatrix::load(RKRenderMatrix::Kind::Modelview, gRenderModelView);
+        RKRenderMatrix::load(RKRenderMatrix::Kind::Modelview, glm::value_ptr(view));
         gRenderLastMatrix = NULL;
     };
 
     // <FS> Render packets for the rigged untextured casters: one entry per draw, with the weight4 array and the draw's matrix palette (sent with the record, once per distinct palette)
-    auto render_skin_packets = [this, rt_skip, prepared, &result](const U32* list, size_t count)
+    auto render_skin_packets = [this, rt_skip, prepared, &result, pass_index, pass_view_proj, pass_proj, pass_target_width, view](const U32* list, size_t count)
     {
         RK_CPU_ZONE("packets: shadow rigged (build + record)");
         // as the static packets: built by the cascade's preparation job when there was one
@@ -26903,7 +26911,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
             { RK_CPU_ZONE("shadow LOD: pump"); shadow_lod_pump(); }
             if (built_here)
             {
-                shadow_lod_compute(built, shadow_lod_inputs(shadow_pass_index(), gRender.getProjectionMatrix(), (U32)LLRenderTarget::sCurResX));
+                shadow_lod_compute(built, shadow_lod_inputs(pass_index, pass_proj, pass_target_width));
             }
             if (source->mLodComputed)
             {
@@ -26926,10 +26934,10 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
         const size_t palette_count = source->mPaletteCount;
         if (!entries.empty())
         {
-            shadow_lod_dry_run(shadow_pass_index(), source->mDraws);
+            shadow_lod_dry_run(pass_index, source->mDraws);
             RKVkBridge::ShadowPacketsHeader header;
             header.mKind = rt_skip ? 6 : 2;       // 6: the same record, only named to the ray scene
-            header.mPass = shadow_pass_index();
+            header.mPass = pass_index;
             header.mEntries = (U32)entries.size();
             header.mMatrices = (U32)(matrices.size() / 16);
             header.mFragment = 1;       // S4 A2: the palettes are in the frame's shared list
@@ -26938,7 +26946,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
                 rk_frame_palette_flush();
             }
             RK_CPU_ZONE("packets: shadow rigged: record");
-            const glm::mat4 view_proj = gRender.getProjectionMatrix() * glm::make_mat4(gRenderModelView);
+            const glm::mat4 view_proj = pass_view_proj;
             memcpy(header.mViewProj, glm::value_ptr(view_proj), sizeof(header.mViewProj));
             if (slim)
             {
@@ -26975,14 +26983,14 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
             gShadowDrawStats.mSkinPalettes += palette_count;
             ++gShadowDrawStats.mSkinRecords;
         }
-        RKRenderMatrix::load(RKRenderMatrix::Kind::Modelview, gRenderModelView);
+        RKRenderMatrix::load(RKRenderMatrix::Kind::Modelview, glm::value_ptr(view));
         gRenderLastMatrix = NULL;
     };
 
     // <FS> Ray tracing only: casters the shadow passes draw the old way (glTF materials: opaque, alpha mask, alpha blend; textured draws with a texture matrix) are named to the ray
     // scene (kind 5 record, static draws only: nothing is drawn by it). The alpha test is the one of the old shadow shaders: glTF mask = base colour alpha x vertex alpha against
     // the material's cutoff, blend and legacy = the dithered test; the texture coordinates go through the same transform (texture animation matrix, then the glTF transform).
-    auto render_rt_extra_packets = [this, rt_raster, trees, &result]()
+    auto render_rt_extra_packets = [this, rt_raster, trees, &result, pass_index]()
     {
         if (!RKVkBridge::rtShadowMode())
         {
@@ -27239,7 +27247,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
             RKVkBridge::ShadowPacketsHeader header;
             header.mKind = 5;
             header.mEntries = (U32)entries.size();
-            header.mPass = shadow_pass_index();
+            header.mPass = pass_index;
             header.mMatrices = (U32)(matrices.size() / 16);
             std::vector<U8> blob(entries.size() * sizeof(entries[0]) + matrices.size() * sizeof(F32));
             memcpy(blob.data(), entries.data(), entries.size() * sizeof(entries[0]));
@@ -27251,7 +27259,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
 
     // <FS> Render packets with textures: the static alpha masked casters of a shadow pass (masked, fullbright masked, blended, grass, the materials' masks) leave
     // as one record. Every entry names its texture(s) by GL name; the worker gives them slots in a bindless table and the fragment shader does the alpha test.
-    auto render_alpha_packets = [this, rt_skip, rt_raster, prepared, trees, &result](S32 sun_up, U32 target_width, bool rigged)
+    auto render_alpha_packets = [this, rt_skip, rt_raster, prepared, trees, &result, &resident_ran, pass_index, pass_view_proj](S32 sun_up, U32 target_width, bool rigged)
     {
         RK_CPU_ZONE("packets: shadow alpha (build + record)");
         // the entries come from the cascade's builder job when there was one, else they are built here
@@ -27268,13 +27276,13 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
         else
         {
             build_owned = std::make_shared<ShadowAlphaBuild>();
-            build_shadow_alpha_pass(result, rigged, *build_owned, rt_raster, sResidentPassRan);
+            build_shadow_alpha_pass(result, rigged, *build_owned, rt_raster, rt_raster, resident_ran);
         }
         if (build_owned->mRigged && build_owned->mPaletteFrame != rk_frame_palette_frame())
         {
             // P3: made in another frame (an id is only in the table of the frames whose list holds its palette): made again in this one
             build_owned = std::make_shared<ShadowAlphaBuild>();
-            build_shadow_alpha_pass(result, rigged, *build_owned, rt_raster, sResidentPassRan);
+            build_shadow_alpha_pass(result, rigged, *build_owned, rt_raster, rt_raster, resident_ran);
         }
         if (!rigged && !rt_skip && !build_owned->mTreesAdded)
         {
@@ -27361,11 +27369,11 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
         }
         { RK_CPU_ZONE("packets: shadow alpha: finish"); finish_shadow_alpha(*build_owned); }
         // item B: the worker holds the alpha masked casters of resident fragments and draws them itself (kind 37, below): the builder's entries for them are not sent
-        const bool res_raster = !rt_skip && !rigged && alpha_res_wanted() && sResidentPassRan;
+        const bool res_raster = !rt_skip && !rigged && alpha_res_wanted() && resident_ran;
         // J1 K3c: when the render map job left the resident casters out itself (result.mAlphaResSkipped), the builder's list holds none the worker has (a check lap made the filter anyway: 0 drops in a lap, the
         // fragment verify clean too) and the lookup per entry is not made; only a result made another way (no job) is filtered
         const bool filter_needed = !result.mAlphaResSkipped;
-        if (((rt_skip && !rigged && scene_alpha_on() && sResidentPassRan) || res_raster) && filter_needed)
+        if (((rt_skip && !rigged && scene_alpha_on() && resident_ran) || res_raster) && filter_needed)
         {
             RK_CPU_ZONE("packets: shadow alpha: resident filter");
             // S2 alpha: the casters the worker holds as resident fragments are not named again. With RK_VK_SCENE_VERIFY=1 every builder entry must be one the worker holds (the fragment is in
@@ -27427,9 +27435,9 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
                 header.mKind = rt_skip ? (rigged ? 7 : 5) : 1;       // 5 and 7: the same record, only named to the ray scene
                 header.mTargetWidth = (F32)target_width;
                 header.mEntries = (U32)count;
-                header.mPass = shadow_pass_index();
+                header.mPass = pass_index;
                 header.mMatrices = (U32)(matrices.size() / 16);
-                const glm::mat4 view_proj = gRender.getProjectionMatrix() * glm::make_mat4(gRenderModelView);
+                const glm::mat4 view_proj = pass_view_proj;
                 memcpy(header.mViewProj, glm::value_ptr(view_proj), sizeof(header.mViewProj));
                 std::vector<U8> blob(count * sizeof(entries[0]) + matrices.size() * sizeof(F32));
                 memcpy(blob.data(), first, count * sizeof(entries[0]));
@@ -27472,9 +27480,9 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
                 header.mDrawOnly = 1;
                 header.mTargetWidth = (F32)target_width;
                 header.mEntries = (U32)count;
-                header.mPass = shadow_pass_index();
+                header.mPass = pass_index;
                 header.mMatrices = (U32)(matrices.size() / 16);
-                const glm::mat4 view_proj = gRender.getProjectionMatrix() * glm::make_mat4(gRenderModelView);
+                const glm::mat4 view_proj = pass_view_proj;
                 memcpy(header.mViewProj, glm::value_ptr(view_proj), sizeof(header.mViewProj));
                 std::vector<U8> blob(count * sizeof(extra[0]) + matrices.size() * sizeof(F32));
                 memcpy(blob.data(), first, count * sizeof(extra[0]));
@@ -27502,12 +27510,12 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
         {
             // item B: the resident alpha casters of this pass, culled and drawn by the worker (the planes of the pass in the blob, as kind 16)
             gDeferredShadowAlphaPullProgram.bind();
-            const glm::mat4 res_view_proj = gRender.getProjectionMatrix() * glm::make_mat4(gRenderModelView);
+            const glm::mat4 res_view_proj = pass_view_proj;
             F32 res_planes[6][4];
             scene_frustum_planes(res_view_proj, res_planes);
             RKVkBridge::ShadowPacketsHeader res_header;
             res_header.mKind = 37;
-            res_header.mPass = shadow_pass_index();
+            res_header.mPass = pass_index;
             res_header.mTargetWidth = (F32)target_width;
             memcpy(res_header.mViewProj, glm::value_ptr(res_view_proj), sizeof(res_header.mViewProj));
             RKVkBridge::shadowPackets(res_header, res_planes, sizeof(res_planes));
@@ -27590,7 +27598,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
         LL_PROFILE_ZONE_NAMED_CATEGORY_PIPELINE("shadow alpha");
         LL_PROFILE_GPU_ZONE("shadow alpha");
         const S32 sun_up = LLEnvironment::instance().getIsSunUp() ? 1 : 0;
-        U32 target_width = LLRenderTarget::sCurResX;
+        const U32 target_width = pass_target_width;
 
         for (int i = 0; i < 2; ++i)
         {
