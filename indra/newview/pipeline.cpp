@@ -14753,6 +14753,25 @@ static void scene_resident_pass(const glm::mat4& view_proj, U32 pass, const LLPi
 // the entries the fragments make against the builder's, as sets (the fragments' order is by group, the builder's by type)
 static U32 rt_avatar_kind(LLVOAvatar* avatar);
 
+// the shadow caster LOD cache's key and a cascade entry's patch (the cache itself is below, with the ledger; the build struct carries the ledger of its pass)
+struct ShadowLodKey
+{
+    const void* mVb;
+    U32 mOffset, mCount, mLevel;
+    bool operator==(const ShadowLodKey& o) const { return mVb == o.mVb && mOffset == o.mOffset && mCount == o.mCount && mLevel == o.mLevel; }
+};
+struct ShadowLodKeyHash
+{
+    size_t operator()(const ShadowLodKey& k) const
+    {
+        size_t h = (size_t)(uintptr_t)k.mVb * 1099511628211ull;
+        h ^= ((size_t)k.mOffset << 20) ^ ((size_t)k.mCount << 3) ^ k.mLevel;
+        return h * 0x9E3779B97F4A7C15ull;
+    }
+};
+// J1 K3b: the entries of a cascade pass that name a simplified list, as patches (entry number, the list's index buffer, its count)
+struct ShadowLodPatch { U32 mIndex, mIndexBuffer, mCount; };
+
 struct LLPipeline::ShadowSkinBuild
 {
     std::vector<RKVkBridge::ShadowSkinEntry> mEntries;
@@ -14760,6 +14779,13 @@ struct LLPipeline::ShadowSkinBuild
     std::vector<GeoRange> mDraws;       // the range behind each entry: what the shadow LOD and RK_VK_SHADOWLOD_DRY read (J1 K3a: from a draw info or from a fragment item)
     size_t mPaletteCount = 0;
     U64 mPaletteFrame = ~0ull;
+    // the caster LOD of this pass, read from the published table by shadow_lod_compute (the builder's job, or the main thread for a pass built there): the entries that found a ready list (patches, in entry order)
+    // and the ledger the main thread applies in render_skin_packets: the keys of the hits (stamped used) and the entries that did not hit (their cache entry is made, queued or erased there, never by the builder)
+    std::vector<ShadowLodPatch> mLodPatches;
+    std::vector<ShadowLodKey> mLodUsed;
+    std::vector<U32> mLodMisses;
+    U32 mLodLevel = 0;
+    bool mLodComputed = false;
 };
 
 // ray scene materials: the material and the arrays the hit shading reads, for a rigged draw (every rigged entry gets them, whatever pass names the draw)
@@ -14976,21 +15002,6 @@ static void shadow_lod_dry_run(U32 pass, const std::vector<GeoRange>& draws)
 // RK_VK_SHADOWLOD=1 starts it on, rt-debug.txt shadowlod=0/1 switches it live (a same-lap A/B); off, nothing here runs.
 namespace
 {
-struct ShadowLodKey
-{
-    const void* mVb;
-    U32 mOffset, mCount, mLevel;
-    bool operator==(const ShadowLodKey& o) const { return mVb == o.mVb && mOffset == o.mOffset && mCount == o.mCount && mLevel == o.mLevel; }
-};
-struct ShadowLodKeyHash
-{
-    size_t operator()(const ShadowLodKey& k) const
-    {
-        size_t h = (size_t)(uintptr_t)k.mVb * 1099511628211ull;
-        h ^= ((size_t)k.mOffset << 20) ^ ((size_t)k.mCount << 3) ^ k.mLevel;
-        return h * 0x9E3779B97F4A7C15ull;
-    }
-};
 struct ShadowLodJob
 {
     ShadowLodKey mKey = {};
@@ -15103,6 +15114,26 @@ U64 shadow_lod_fingerprint(const GeoRange& p, const LLVertexBuffer* vb, const U1
     mix(p.mCount); mix(p.mStart); mix(p.mEnd); mix(vb->getNumVerts()); mix(vb->getNumIndices()); mix(vb->getDataSerial());
     return h;
 }
+
+// the key and fingerprint of a draw at a level, false when the draw cannot have a list (too small, no data, a range outside the buffer): reads only, so the builders of the cascades and the main thread both use it
+bool shadow_lod_key(const GeoRange& r, U32 lvl, ShadowLodKey& key, U64& fingerprint)
+{
+    if (!r.mVb || r.mCount < 1500)
+    {
+        return false;
+    }
+    const LLVertexBuffer* vb = r.mVb;
+    const U16* indices = (const U16*)vb->getMappedIndices();
+    const U8* data = vb->getMappedData();
+    if (!indices || !data || !vb->hasDataType(LLVertexBuffer::TYPE_VERTEX) || !vb->hasDataType(LLVertexBuffer::TYPE_WEIGHT4)
+        || r.mEnd < r.mStart || (U64)r.mOffset + r.mCount > vb->getNumIndices() || (U32)r.mEnd >= vb->getNumVerts())
+    {
+        return false;
+    }
+    fingerprint = shadow_lod_fingerprint(r, vb, indices, nullptr);
+    key = { vb, r.mOffset, r.mCount, lvl };
+    return true;
+}
 } // namespace
 
 // the cache, the thread and the lists waiting for their buffer: one set for the cascades and the main view (a list is keyed by buffer, range and level of the error in mm, whoever asks)
@@ -15110,6 +15141,43 @@ static ShadowLodThread* sSlThread = new ShadowLodThread();        // (never free
 static std::unordered_map<ShadowLodKey, ShadowLodEntry, ShadowLodKeyHash> sSlCache;       // (a hash table: a lookup per entry per cascade per frame)
 static std::vector<ShadowLodKey> sSlPending;                      // results whose buffer is not made yet
 static U64 sSlTicket = 0, sSlNotWorth = 0, sSlQueued = 0, sSlUnready = 0;
+
+// The table the cascades' builders read: the ready lists only (key -> the list's index buffer name, its count, the fingerprint it was made for), published as a whole by the main thread when the cache changed
+// (a list became ready, an entry went) and never changed after. A builder takes the pointer once, reads, and writes only into its own build; it holds no reference to a buffer and erases nothing (a last
+// reference dropped off the main thread frees at once; the cache's own erase on the main thread parks the buffer for RK_VK_RETIRE_FRAMES, so a list a builder still names from an older table stays alive
+// until the records that carry it are gone).
+struct ShadowLodReady { U64 mFingerprint; U32 mIndexBuffer, mCount; };
+typedef std::unordered_map<ShadowLodKey, ShadowLodReady, ShadowLodKeyHash> ShadowLodTable;
+static std::shared_ptr<const ShadowLodTable> sSlTable = std::make_shared<const ShadowLodTable>();
+static std::mutex sSlTableMutex;
+static bool sSlDirty = false;           // main thread: the cache changed since the table was made
+
+static void shadow_lod_publish()
+{
+    if (!sSlDirty)
+    {
+        return;
+    }
+    sSlDirty = false;
+    std::shared_ptr<ShadowLodTable> fresh = std::make_shared<ShadowLodTable>();
+    fresh->reserve(sSlCache.size());
+    for (const auto& kv : sSlCache)
+    {
+        const ShadowLodEntry& e = kv.second;
+        if (e.mState == 2 && e.mIndexVb.notNull() && e.mIndexVb->getIndexBufferId())
+        {
+            (*fresh)[kv.first] = { e.mFingerprint, e.mIndexVb->getIndexBufferId(), e.mCount };
+        }
+    }
+    std::lock_guard<std::mutex> lock(sSlTableMutex);
+    sSlTable = std::move(fresh);
+}
+
+static std::shared_ptr<const ShadowLodTable> shadow_lod_table()
+{
+    std::lock_guard<std::mutex> lock(sSlTableMutex);
+    return sSlTable;
+}
 
 // results from the thread: kept with their entry, the buffer is made here (a few a frame)
 static void shadow_lod_pump()
@@ -15134,6 +15202,7 @@ static void shadow_lod_pump()
                     gone_unused += last_holder ? 0 : 1;
                     gone_last_holder += last_holder ? 1 : 0;
                     it = sSlCache.erase(it);
+                    sSlDirty = true;
                 }
                 else
                 {
@@ -15188,6 +15257,7 @@ static void shadow_lod_pump()
             e.mIndexVb = vb;
             e.mCount = (U32)e.mIndices.size();
             e.mState = 2;
+            sSlDirty = true;
         }
         else
         {
@@ -15196,30 +15266,27 @@ static void shadow_lod_pump()
         e.mIndices.clear();
         e.mIndices.shrink_to_fit();
     }
+    shadow_lod_publish();
 }
 
 // the simplified list of a draw at a level: true with its index buffer (GL name) and count when it is ready; when it is not there it is queued (a snapshot of the draw's data, from the budget) and false is returned
 static bool shadow_lod_one(const GeoRange& r, U32 lvl, F32 error, int& snapshots, U32& ib_name, U32& count)
 {
-    if (!r.mVb || r.mCount < 1500)
+    ShadowLodKey key;
+    U64 fingerprint = 0;
+    if (!shadow_lod_key(r, lvl, key, fingerprint))
     {
         return false;
     }
     const LLVertexBuffer* vb = r.mVb;
     const U16* indices = (const U16*)vb->getMappedIndices();
     const U8* data = vb->getMappedData();
-    if (!indices || !data || !vb->hasDataType(LLVertexBuffer::TYPE_VERTEX) || !vb->hasDataType(LLVertexBuffer::TYPE_WEIGHT4)
-        || r.mEnd < r.mStart || (U64)r.mOffset + r.mCount > vb->getNumIndices() || (U32)r.mEnd >= vb->getNumVerts())
-    {
-        return false;
-    }
     const LLVector4a* positions = (const LLVector4a*)(data + vb->getOffset(LLVertexBuffer::TYPE_VERTEX));
-    const U64 fingerprint = shadow_lod_fingerprint(r, vb, indices, positions);
-    const ShadowLodKey key = { vb, r.mOffset, r.mCount, lvl };
     auto it = sSlCache.find(key);
     if (it != sSlCache.end() && it->second.mFingerprint != fingerprint)
     {
         sSlCache.erase(it);         // the vertex data changed (a rebuild in place): measured again
+        sSlDirty = true;            // (the table the builders read drops it at the next publish)
         it = sSlCache.end();
     }
     if (it == sSlCache.end())
@@ -15345,76 +15412,113 @@ bool rk_rigged_lod_lookup(const GeoRange& r, F32 error_m, U32& ib_name, U32& cou
     return hit;
 }
 
-// J1 K3b: the entries of a cascade pass that name a simplified list, as patches (entry number, the list's index buffer, its count): the record is made with them, no copy of the entries; true when there is one
-struct ShadowLodPatch { U32 mIndex, mIndexBuffer, mCount; };
-static bool shadow_lod_patches(U32 pass, const std::vector<GeoRange>& draws, size_t entry_count, std::vector<ShadowLodPatch>& patches)
+// The level a sun cascade asks for and the table its builder reads: main thread (shadow_lod_on keeps state), at the submit of the cascade's builders or, for a pass built on the main thread, where it is drawn.
+// The error allowed is a texel of the cascade's shadow map: the world width of the orthographic projection over the target's width, as a level 1, 2, 4 ... 128 mm.
+struct ShadowLodInputs
 {
-    patches.clear();
-    if (pass > 3 || !shadow_lod_on() || draws.size() != entry_count)
+    bool mOn = false;
+    U32 mLevel = 0;
+    std::shared_ptr<const ShadowLodTable> mTable;
+};
+static ShadowLodInputs shadow_lod_inputs(U32 pass, const glm::mat4& proj, U32 width)
+{
+    ShadowLodInputs in;
+    if (pass > 3 || !shadow_lod_on() || fabsf(proj[3][3] - 1.f) > 1.0e-3f || proj[0][0] <= 0.f || width == 0)
     {
-        return false;
+        return in;       // not a sun cascade, or the LOD is off, or not an orthographic view
     }
-    const glm::mat4 proj = gRender.getProjectionMatrix();
-    if (fabsf(proj[3][3] - 1.f) > 1.0e-3f || proj[0][0] <= 0.f || LLRenderTarget::sCurResX == 0)
-    {
-        return false;       // not an orthographic sun cascade
-    }
-    // the world size of a texel of this cascade (the view-projection of the pass is orthographic: 2 / proj[0][0] is the width it covers) as a level: 1, 2, 4 ... 128 mm, the error allowed
-    const F32 texel_mm = 1000.f * (2.f / proj[0][0]) / (F32)LLRenderTarget::sCurResX;
+    const F32 texel_mm = 1000.f * (2.f / proj[0][0]) / (F32)width;
     const int level = (int)floorf(log2f(texel_mm));
     if (level < 1)
     {
-        return false;       // finer than 2 mm: the list stays
+        return in;       // finer than 2 mm: the list stays
     }
-    const U32 lvl = (U32)llmin(level, 7);
-    const F32 error = 0.001f * (F32)(1 << lvl);
+    in.mOn = true;
+    in.mLevel = (U32)llmin(level, 7);
+    in.mTable = shadow_lod_table();
+    return in;
+}
 
-    static U64 calls = 0, patched = 0, tris_before = 0, tris_after = 0;
-    { RK_CPU_ZONE("shadow LOD: pump"); shadow_lod_pump(); }
-
-    bool any = false;
-    int snapshots = 3;      // a snapshot copies the draw's vertex data (about 100 us for a big one): a few a frame
-    RK_CPU_ZONE("shadow LOD: entries");
-    for (size_t i = 0; i < draws.size(); ++i)
+// The lookup of a pass's draws in the table, into the pass's own build (the builder's job; it reads the table and the draws' buffers, and writes only the build): the entries whose list is ready and made for
+// the buffer's present data are patches, the keys of those are the ledger's used lines, every other draw of 1500 indices and more is a miss line (no list yet, a list not ready, or a fingerprint that no longer matches)
+static void shadow_lod_compute(LLPipeline::ShadowSkinBuild& b, const ShadowLodInputs& in)
+{
+    b.mLodPatches.clear();
+    b.mLodUsed.clear();
+    b.mLodMisses.clear();
+    b.mLodComputed = false;
+    if (!in.mOn || b.mDraws.size() != b.mEntries.size())
     {
-        U32 ib_name = 0, count = 0;
-        if (!shadow_lod_one(draws[i], lvl, error, snapshots, ib_name, count))
+        return;
+    }
+    b.mLodLevel = in.mLevel;
+    b.mLodComputed = true;
+    for (size_t i = 0; i < b.mDraws.size(); ++i)
+    {
+        ShadowLodKey key;
+        U64 fingerprint = 0;
+        if (!shadow_lod_key(b.mDraws[i], in.mLevel, key, fingerprint))
         {
             continue;
         }
-        patches.push_back({ (U32)i, ib_name, count });
-        ++patched;
-        tris_before += draws[i].mCount / 3;
-        tris_after += count / 3;
-        any = true;
+        const auto it = in.mTable->find(key);
+        if (it != in.mTable->end() && it->second.mFingerprint == fingerprint)
+        {
+            b.mLodPatches.push_back({ (U32)i, it->second.mIndexBuffer, it->second.mCount });
+            b.mLodUsed.push_back(key);
+        }
+        else
+        {
+            b.mLodMisses.push_back((U32)i);
+        }
+    }
+}
+
+// The ledger of a pass applied (main thread, after the builder's wait): the hits' entries are stamped used, the misses go through the cache's own lookup (found and stamped, erased when the data changed, or made and
+// queued from the pass's budget of snapshots); a miss whose list became ready since the table was made is a patch after all. The patches come out in entry order.
+static void shadow_lod_ledger(const LLPipeline::ShadowSkinBuild& b, std::vector<ShadowLodPatch>& patches)
+{
+    patches = b.mLodPatches;
+    for (const ShadowLodKey& key : b.mLodUsed)
+    {
+        auto it = sSlCache.find(key);
+        if (it != sSlCache.end())
+        {
+            it->second.mUsed = gFrameCount;
+        }
+    }
+    int snapshots = 3;
+    const F32 error = 0.001f * (F32)(1 << b.mLodLevel);
+    bool late = false;
+    for (const U32 i : b.mLodMisses)
+    {
+        U32 ib_name = 0, count = 0;
+        if (shadow_lod_one(b.mDraws[i], b.mLodLevel, error, snapshots, ib_name, count))
+        {
+            patches.push_back({ i, ib_name, count });
+            late = true;
+        }
+    }
+    if (late)
+    {
+        std::sort(patches.begin(), patches.end(), [](const ShadowLodPatch& a, const ShadowLodPatch& c) { return a.mIndex < c.mIndex; });
     }
 
+    static U64 calls = 0, patched = 0, tris_before = 0, tris_after = 0;
+    for (const ShadowLodPatch& p : patches)
+    {
+        ++patched;
+        tris_before += b.mDraws[p.mIndex].mCount / 3;
+        tris_after += p.mCount / 3;
+    }
     if (++calls % 2400 == 0)
     {
-        // (the cache's sweep is in shadow_lod_pump now: it has to run with ray traced shadows too, which never come here)
+        // (the cache's sweep is in shadow_lod_pump: it has to run with ray traced shadows too, which never come here)
         RK_DIAG("ShadowLod") << "shadow caster LOD: " << calls << " cascade passes, entries patched " << patched << " (triangles " << tris_before << " -> " << tris_after << "), queued " << sSlQueued
             << ", waiting for a snapshot slot " << sSlUnready << ", not worth it " << sSlNotWorth << ", cache " << sSlCache.size() << ", pending buffers " << sSlPending.size() << LL_ENDL;
         patched = tris_before = tris_after = 0;
         sSlQueued = sSlUnready = sSlNotWorth = 0;
     }
-    return any;
-}
-
-// (the patches applied to a copy of the entries: the record the ray scene reads and the one a pass sends with the full entries)
-static bool shadow_lod_apply(U32 pass, const std::vector<GeoRange>& draws, std::vector<RKVkBridge::ShadowSkinEntry>& entries)
-{
-    static thread_local std::vector<ShadowLodPatch> patches;
-    if (!shadow_lod_patches(pass, draws, entries.size(), patches))
-    {
-        return false;
-    }
-    for (const ShadowLodPatch& p : patches)
-    {
-        entries[p.mIndex].mIndexBuffer = p.mIndexBuffer;
-        entries[p.mIndex].mFirstIndex = 0;
-        entries[p.mIndex].mIndexCount = p.mCount;
-    }
-    return true;
 }
 
 // worker: the render map of the cascade (the loop in postSort)
@@ -20520,7 +20624,13 @@ void LLPipeline::shadowPrepSubmitBuilds(ShadowCascadePrep& prep)
     RKAsyncPool& pool = RKAsyncPool::shared();
     prep.mSkinBuild = std::make_shared<ShadowSkinBuild>();
     std::shared_ptr<ShadowSkinBuild> skin_build = prep.mSkinBuild;
-    prep.mSkinJob = pool.submit([result, skin_build]() { build_shadow_skin(*result, kShadowStaticTypes, kShadowStaticTypeCount, *skin_build); });
+    // the caster LOD of a sun cascade is looked up by the builder (the table's pointer is taken here, on the main thread; the ray traced shadow mode draws no cascade)
+    ShadowLodInputs lod;
+    if (prep.mIndex >= 0 && prep.mIndex < 4 && RKVkBridge::rtShadowMode() == 0)
+    {
+        lod = shadow_lod_inputs((U32)prep.mIndex, prep.mProj, (U32)mRT->shadow[prep.mIndex].getWidth());
+    }
+    prep.mSkinJob = pool.submit([result, skin_build, lod]() { build_shadow_skin(*result, kShadowStaticTypes, kShadowStaticTypeCount, *skin_build); shadow_lod_compute(*skin_build, lod); });
     if (RKVkBridge::rtShadowMode() || (shadow_packets_enabled() && RKVkBridge::shadowAlphaPacketsAvailable()))
     {
         for (int slot = 0; slot < 2; ++slot)
@@ -26729,7 +26839,8 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
         {
             source = nullptr;       // S4 A2: made in another frame: its palette offsets name that frame's list
         }
-        if (!source)
+        const bool built_here = !source;
+        if (built_here)
         {
             build_shadow_skin(result, list, count, built);
             source = &built;
@@ -26747,16 +26858,25 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
         if (!rt_skip && !source->mEntries.empty())
         {
             RK_CPU_ZONE("packets: shadow rigged: LOD");
-            if (slim)
+            // the cache's own work of the pass: results taken in, lists made (the sweep), the table published; then, for a pass built here, the lookup the builder makes for a prepared one
+            { RK_CPU_ZONE("shadow LOD: pump"); shadow_lod_pump(); }
+            if (built_here)
             {
-                shadow_lod_patches(shadow_pass_index(), source->mDraws, source->mEntries.size(), lod_patches);
+                shadow_lod_compute(built, shadow_lod_inputs(shadow_pass_index(), gRender.getProjectionMatrix(), (U32)LLRenderTarget::sCurResX));
             }
-            else
+            if (source->mLodComputed)
+            {
+                RK_CPU_ZONE("shadow LOD: ledger");
+                shadow_lod_ledger(*source, lod_patches);
+            }
+            if (!slim && !lod_patches.empty())
             {
                 lod_entries = source->mEntries;
-                if (!shadow_lod_apply(shadow_pass_index(), source->mDraws, lod_entries))
+                for (const ShadowLodPatch& p : lod_patches)
                 {
-                    lod_entries.clear();
+                    lod_entries[p.mIndex].mIndexBuffer = p.mIndexBuffer;
+                    lod_entries[p.mIndex].mFirstIndex = 0;
+                    lod_entries[p.mIndex].mIndexCount = p.mCount;
                 }
             }
         }
