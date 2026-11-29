@@ -445,6 +445,7 @@ public:
         std::vector<LLDrawable*> mAvatars;      // ... and the avatars' drawables (kind 2, after the bridges)
         std::vector<LLDrawable*> mBodies;       // the avatars whose system bodies this pass draws (made by the pool fill of the finish: LLDrawPoolAvatar::renderShadowBodies)
         std::vector<LLFace*> mTerrain;          // the terrain faces this pass draws (the same fill: LLDrawPoolTerrain::renderShadowFaces)
+        std::vector<LLFace*> mTrees;            // the Linden tree faces this pass names (the same fill: the static alpha record's tree entries and the ray scene's tree casters)
         std::shared_ptr<ShadowSkinBuild> mSkinBuild;        // the same for the rigged ones (their palettes included)
         // (the builders run on the async pool while the main thread draws the cascades before this one; renderShadow waits for them)
         RKAsyncPool::JobPtr mSkinJob;
