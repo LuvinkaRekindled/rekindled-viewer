@@ -19835,6 +19835,7 @@ struct LLPipeline::ShadowAlphaBuild
     std::vector<F32> mTexmats;                  // C5 J3: the texture matrices of the draws (16 floats each; an entry's mTexMatrix is 1 + its number)
     std::vector<LLViewerTexture*> mTextures;
     U32 mFbGLTF = 0, mFbLayout = 0, mFbRigged = 0, mFbManyTextures = 0, mFbTextureMatrix = 0;
+    U64 mFragEntries = 0, mFragGroups = 0;      // the fragments' entries and groups append_fragment_alpha made entries from (the statistics are applied by finish_shadow_alpha, on the main thread)
     bool mFinished = false;
     bool mTreesAdded = false;                   // <FS> the Linden tree faces (LLDrawPoolTree) are among the entries
     bool mRigged = false;                       // P3: the rigged entries name their palettes in the frame's list (by id), mPaletteFrame = the frame it was made in
@@ -20469,17 +20470,17 @@ static void scene_fragment_fill_raster(LLSpatialGroup* group, RKSceneFragment& f
 
 // C5 J3: the entries of the alpha casters the fragments of the given groups name (the groups' fragments are current and the worker does not hold their alpha entries yet), made like the builder's: the matrices as raw
 // values numbered in this record, the textures as numbers into the build's texture list. verify = compare with the builder's entries of the same draws (the caller did not leave them out) instead of adding
-static void append_fragment_alpha(LLPipeline::ShadowAlphaBuild& b, const std::vector<LLSpatialGroup*>& groups, bool rt_raster = false)
+// (the entries of the fragments' alpha draws: made by the pass's builder job, a pure function of the groups' fragments and these inputs; resident_ran: the pass's resident pass names the casters the worker holds)
+static void append_fragment_alpha(LLPipeline::ShadowAlphaBuild& b, const std::vector<LLSpatialGroup*>& groups, bool rt_raster, bool resident_ran)
 {
     // J1 K3c: the matrices and textures this call numbers are a few dozen: flat reused lists searched in a line (the two hash maps allocated a node for every one, per cascade pass per frame)
     static thread_local std::vector<std::pair<const LLMatrix4*, U32>> matrix_numbers;
     static thread_local std::vector<std::pair<const LLViewerTexture*, U32>> texture_numbers;
     matrix_numbers.clear();
     texture_numbers.clear();
-    static U64 groups_seen = 0;
+    U64 groups_seen = 0;
     std::vector<RKVkBridge::ShadowAlphaEntry>& added = b.mEntries;
     const bool ray = RKVkBridge::rtShadowMode() != 0 && !rt_raster;       // (a raster pass of the ray tracing modes (step 3d) draws the entries: the worker does not name them for it)
-    const U64 groups_before = groups_seen;
     const size_t entries_before = added.size();
     for (LLSpatialGroup* group : groups)
     {
@@ -20489,7 +20490,7 @@ static void append_fragment_alpha(LLPipeline::ShadowAlphaBuild& b, const std::ve
         }
         const RKSceneFragment* f = group->mSceneFragment;
         // ray scene: the worker names the entries of a sent fragment itself in the resident pass of this cascade (as the resident filter of render_alpha_packets assumed)
-        const bool held = f ? (ray ? (f->mAlphaSent && sResidentPassRan) : f->mAlphaResSent) : false;
+        const bool held = f ? (ray ? (f->mAlphaSent && resident_ran) : f->mAlphaResSent) : false;
         if (!f || f->mSerial != group->mGeometrySerial || (held && f->mAlphaTex.empty()))
         {
             continue;
@@ -20589,8 +20590,18 @@ static void append_fragment_alpha(LLPipeline::ShadowAlphaBuild& b, const std::ve
             }
         }
     }
-    gShadowDrawStats.mAlphaFragEntries += added.size() - entries_before;
-    gShadowDrawStats.mAlphaFragGroups += groups_seen - groups_before;
+    b.mFragEntries += added.size() - entries_before;
+    b.mFragGroups += groups_seen;
+}
+
+// the pass's alpha casters of one kind: the builder's entries, and for the static kind the fragments' (what render_alpha_packets did after the wait for the builder)
+static void build_shadow_alpha_pass(LLCullResult& result, bool rigged, LLPipeline::ShadowAlphaBuild& out, bool rt_raster, bool resident_ran)
+{
+    build_shadow_alpha(result, rigged, out);
+    if (!rigged && !result.mAlphaFragGroups.empty())
+    {
+        append_fragment_alpha(out, result.mAlphaFragGroups, rt_raster, resident_ran);       // (no zone: this runs on the pool; the main thread's wait for the builder is the zone that sees it)
+    }
 }
 
 static void finish_shadow_alpha(LLPipeline::ShadowAlphaBuild& b)
@@ -20624,12 +20635,15 @@ static void finish_shadow_alpha(LLPipeline::ShadowAlphaBuild& b)
     gShadowDrawStats.mFbRigged += b.mFbRigged;
     gShadowDrawStats.mFbManyTextures += b.mFbManyTextures;
     gShadowDrawStats.mFbTextureMatrix += b.mFbTextureMatrix;
+    gShadowDrawStats.mAlphaFragEntries += b.mFragEntries;
+    gShadowDrawStats.mAlphaFragGroups += b.mFragGroups;
     b.mFinished = true;
 }
 
 // main thread, after the render maps of the cascades are built: the packets of the casters of each cascade are built by the async pool while the main thread goes on
 // (the first cascade's are waited for first, the others build while the main thread draws the ones before them)
 static bool shadow_packets_enabled();
+static bool rt_sun_cascades_unused();
 void LLPipeline::shadowPrepSubmitBuilds(ShadowCascadePrep& prep)
 {
     LLCullResult* result = prep.mResult;
@@ -20645,11 +20659,16 @@ void LLPipeline::shadowPrepSubmitBuilds(ShadowCascadePrep& prep)
     prep.mSkinJob = pool.submit([result, skin_build, lod]() { build_shadow_skin(*result, kShadowStaticTypes, kShadowStaticTypeCount, *skin_build); shadow_lod_compute(*skin_build, lod); });
     if (RKVkBridge::rtShadowMode() || (shadow_packets_enabled() && RKVkBridge::shadowAlphaPacketsAvailable()))
     {
+        // what the pass's alpha packets would read from the pass when the fragments' entries were made there: a raster pass of the ray tracing modes, and whether the pass's resident pass runs (its static packets run it
+        // whenever the static casters are on)
+        const bool rt_skip_pass = rt_sun_cascades_unused() && prep.mIndex < 4;
+        const bool rt_raster_pass = serial_rt_on() && RKVkBridge::rtShadowMode() != 0 && !rt_skip_pass;
+        const bool resident_ran = shadow_static_casters_on();
         for (int slot = 0; slot < 2; ++slot)
         {
             std::shared_ptr<ShadowAlphaBuild> alpha_build = std::make_shared<ShadowAlphaBuild>();
             prep.mAlphaBuild[slot] = alpha_build;
-            prep.mAlphaJob[slot] = pool.submit([result, alpha_build, slot]() { build_shadow_alpha(*result, slot == 1, *alpha_build); });
+            prep.mAlphaJob[slot] = pool.submit([result, alpha_build, slot, rt_raster_pass, resident_ran]() { build_shadow_alpha_pass(*result, slot == 1, *alpha_build, rt_raster_pass, resident_ran); });
         }
     }
 }
@@ -27249,18 +27268,13 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
         else
         {
             build_owned = std::make_shared<ShadowAlphaBuild>();
-            build_shadow_alpha(result, rigged, *build_owned);
+            build_shadow_alpha_pass(result, rigged, *build_owned, rt_raster, sResidentPassRan);
         }
         if (build_owned->mRigged && build_owned->mPaletteFrame != rk_frame_palette_frame())
         {
             // P3: made in another frame (an id is only in the table of the frames whose list holds its palette): made again in this one
             build_owned = std::make_shared<ShadowAlphaBuild>();
-            build_shadow_alpha(result, rigged, *build_owned);
-        }
-        if (!rigged && !result.mAlphaFragGroups.empty())
-        {
-            RK_CPU_ZONE("packets: shadow alpha: fragment entries");
-            append_fragment_alpha(*build_owned, result.mAlphaFragGroups, rt_raster);
+            build_shadow_alpha_pass(result, rigged, *build_owned, rt_raster, sResidentPassRan);
         }
         if (!rigged && !rt_skip && !build_owned->mTreesAdded)
         {
