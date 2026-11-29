@@ -6290,6 +6290,13 @@ void LLPipeline::sortLoops(LLCamera& camera, LLCullResult& read)
 
 }
 
+// <FS> 2026-11-29: the lists a shadow view's pool fill makes, set by the cascades' finish and by the serial shadow passes around their fill, null for every other view. A shadow pass reads no pool's face list: the
+// avatars (drawables) whose bodies it draws (LLDrawPoolAvatar::renderShadowBodies), the terrain faces it draws, and the Linden tree faces its alpha record and the ray scene name are the pass's own lists, in the order the
+// pool would have been queued; a shadow view's fill queues no face in any pool, and does not reset the pools (the main view's refillPools makes them again after the passes).
+static std::vector<LLDrawable*>* sShadowBodySink = nullptr;
+static std::vector<LLFace*>* sShadowTerrainSink = nullptr;
+static std::vector<LLFace*>* sShadowTreeSink = nullptr;
+
 void LLPipeline::stateSort(LLCamera& camera, LLCullResult &result, bool defer_pools)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_PIPELINE;
@@ -6300,7 +6307,7 @@ void LLPipeline::stateSort(LLCamera& camera, LLCullResult &result, bool defer_po
 
     mEarlySort = defer_pools;
 
-    if (!defer_pools && hasAnyRenderType(LLPipeline::RENDER_TYPE_AVATAR,
+    if (!defer_pools && !sShadowBodySink && hasAnyRenderType(LLPipeline::RENDER_TYPE_AVATAR,
                       LLPipeline::RENDER_TYPE_CONTROL_AV,
                       LLPipeline::RENDER_TYPE_TERRAIN,
                       LLPipeline::RENDER_TYPE_TREE,
@@ -6476,12 +6483,6 @@ void LLPipeline::refillPools(LLCullResult& result)
 // <FS> stages 2a-2c of doc/vulkan/PLAN-change-driven-sort.md: the fill of the face pools (terrain, water, sky, trees, avatar bodies) of a view, from the view's cull result: first the drawables the cascade prep left for the
 // main thread (`first`, may be null), then the visible drawable list, the ones that are not volumes (the table draws those) and that pass sortAccepts(). The sort does not list the pool drawables any more: refillPools (the main
 // view's early sort, after the shadow passes) and the end of every other view's sort and of the cascades' finish call this.
-// <FS> 2026-11-29: where a shadow view's pool fill puts the avatars (drawables) whose bodies the pass draws: set by the cascades' finish and by the serial shadow passes around their fill, null for every other view. An avatar
-// listed there is not queued in its pool: the shadow pass draws its body from the avatar (LLDrawPoolAvatar::renderShadowBodies), the pool's face list is not read for it.
-static std::vector<LLDrawable*>* sShadowBodySink = nullptr;
-static std::vector<LLFace*>* sShadowTerrainSink = nullptr;     // (the same for the terrain: the faces a shadow pass draws, in the order the pool would have been queued)
-static std::vector<LLFace*>* sShadowTreeSink = nullptr;        // (and for the Linden trees: the faces the pass's alpha record and the ray scene name, in the order the pool would have been queued)
-
 void LLPipeline::fillPools(LLCullResult& result, const std::vector<LLDrawable*>* first)
 {
     std::vector<LLDrawable*> list;
@@ -6536,7 +6537,10 @@ void LLPipeline::fillPools(LLCullResult& result, const std::vector<LLDrawable*>*
                         }
                         break;      // (the avatar is listed: its faces are not queued in its pool)
                     }
-                    facep->getPool()->enqueue(facep);
+                    if (!sShadowBodySink)
+                    {
+                        facep->getPool()->enqueue(facep);       // (a shadow view queues no face: what the pass draws is in its lists)
+                    }
                 }
                 else
                 {
@@ -15730,7 +15734,7 @@ void LLPipeline::shadowPrepRenderMap(ShadowCascadePrep& prep, U32 begin, U32 end
     sViewJobs.mRiggedStatic.fetch_add(n_rigged, std::memory_order_relaxed);
 }
 
-// main thread, right before the cascade is drawn: the pools and the sky, which every cascade fills for itself
+// main thread, right before the cascade is drawn: the sky and the cascade's own lists (the avatars, terrain and tree faces its pool fill makes); no pool is reset or queued
 void LLPipeline::shadowPrepFinish(ShadowCascadePrep& prep)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_PIPELINE;
@@ -15738,19 +15742,6 @@ void LLPipeline::shadowPrepFinish(ShadowCascadePrep& prep)
     LLCullResult& result = *prep.mResult;
 
     rk_cascade_view_ask(prep.mIndex, camera);       // <FS> stage 10d: the request for the next frame's set
-
-    if (hasAnyRenderType(LLPipeline::RENDER_TYPE_AVATAR,
-                      LLPipeline::RENDER_TYPE_CONTROL_AV,
-                      LLPipeline::RENDER_TYPE_TERRAIN,
-                      LLPipeline::RENDER_TYPE_TREE,
-                      LLPipeline::RENDER_TYPE_SKY,
-                      LLPipeline::RENDER_TYPE_VOIDWATER,
-                      LLPipeline::RENDER_TYPE_WATER,
-                      LLPipeline::END_RENDER_TYPES))
-    {
-        //clear faces from face pools
-        gPipeline.resetDrawOrders();
-    }
 
     { RK_CPU_ZONE("grabReferences"); grabReferences(result); }
 
@@ -26611,7 +26602,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
 
     RKRenderState::DepthScope depth_test(true, true, RKRenderState::CompareOp::Less);
 
-    static std::vector<LLDrawable*> serial_bodies;      // <FS> the avatars of a serial pass whose bodies it draws (a prepared pass has its own list)
+    static std::vector<LLDrawable*> serial_bodies;     // <FS> the avatars of a serial pass whose bodies it draws (a prepared pass has its own list)
     static std::vector<LLFace*> serial_terrain;         // ... and its terrain faces
     static std::vector<LLFace*> serial_trees;           // ... and its tree faces
     const std::vector<LLDrawable*>* bodies = prepared ? &prepared->mBodies : &serial_bodies;
