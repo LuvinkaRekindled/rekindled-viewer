@@ -9405,8 +9405,6 @@ std::unordered_map<U64, AlphaKeyRef> sAlphaKeys;        // (vertex buffer, index
 struct AlphaCullItem { F32 mC[3]; F32 mR; const LLMatrix4* mM; RKSceneFragment* mFrag; };
 std::vector<AlphaCullItem> sAlphaCull;                  // the sphere of every resident fragment with alpha entries (contiguous, for the once-a-frame sweep)
 std::vector<RKSceneFragment*> sPendingAlpha;            // registered, not yet told to the worker
-F32 sPassPlanes[4][6][4] = {};                          // the frustum planes each sun cascade pass last had (the sweep and the worker's membership use the same)
-U32 sPassPlaneMask = 0;
 U64 sAlphaStats[8] = {};                                // fragments registered, sweeps, in range total, texture updates sent, entries updated, builder entries dropped, uncovered, stale names
 U64 sAlphaResKept[3] = {}, sAlphaResCalls = 0, sAlphaResWhy[8] = {};
 std::unordered_map<U32, U8> sNonResVb;      // diagnostic (RK_VK_ALPHARESWHY): the vertex buffers of alpha entries of fragments that are not resident -> why (1 a fallback draw, 2 a matrix that is not a region's, 3 bounds, 4 other)
@@ -13194,8 +13192,9 @@ struct SceneGather
     size_t mEntries = 0;
 };
 
-// the fragments of the cull result's visible groups (the groups shadowPrepRenderMap takes draws from); send: tell the worker about new ones (RETAIN) and gone ones (RELEASE)
-static void scene_gather(LLCullResult& result, bool send, SceneGather& g, bool retain = true)
+// the fragments of the cull result's visible groups (the groups shadowPrepRenderMap takes draws from), as the pass's record numbers them. They were made and told to the worker before the passes by
+// scene_shadow_register_pass and scene_shadow_register_frame (the first pass that asked used to send them): this reads.
+static void scene_gather(LLCullResult& result, SceneGather& g)
 {
     g.mMatrices.assign(16, 0.f);
     g.mMatrices[0] = g.mMatrices[5] = g.mMatrices[10] = g.mMatrices[15] = 1.f;
@@ -13211,22 +13210,12 @@ static void scene_gather(LLCullResult& result, bool send, SceneGather& g, bool r
             continue;
         }
         ++sFragStats.mGroups;
-        RKSceneFragment* f = scene_fragment_ensure(group);
+        RKSceneFragment* f = group->mSceneFragment;     // (made by the registration: scene_shadow_register_pass)
         g.mFallbackCount += f->mFallbackCount;
         sFragStats.mFallback += f->mFallbackCount;
         if (f->mEntries.empty() || (f->mResident && scene_resident_on()))
         {
             continue;
-        }
-        if (send && retain && !f->mSent)
-        {
-            RKVkBridge::ShadowPacketsHeader header;
-            header.mKind = 11;
-            header.mEntries = (U32)f->mEntries.size();
-            header.mFragment = f->mId;
-            RKVkBridge::shadowPackets(header, f->mEntries.data(), f->mEntries.size() * sizeof(f->mEntries[0]));
-            f->mSent = true;
-            ++sFragStats.mRetains;
         }
         g.mRefs.push_back({ f->mId, (U32)g.mMap.size() });
         for (const LLMatrix4* m : f->mMatrices)
@@ -13245,27 +13234,6 @@ static void scene_gather(LLCullResult& result, bool send, SceneGather& g, bool r
     }
     sFragStats.mEntries += g.mEntries;
     ++sFragStats.mPasses;
-    if (send)
-    {
-        std::vector<U32> gone;
-        {
-            std::lock_guard<std::mutex> lock(sFragmentReleaseLock);
-            gone.swap(sFragmentReleases);
-        }
-        if (!gone.empty())
-        {
-            RKVkBridge::ShadowPacketsHeader header;
-            header.mKind = 12;
-            header.mEntries = (U32)gone.size();
-            RKVkBridge::shadowPackets(header, gone.data(), gone.size() * sizeof(U32));
-            sFragStats.mReleases += gone.size();
-        }
-    }
-    else
-    {
-        std::lock_guard<std::mutex> lock(sFragmentReleaseLock);
-        sFragmentReleases.clear();
-    }
     const U32 frame = (U32)gFrameCount;
     if (frame >= sFragStats.mLastReport + 600)
     {
@@ -14670,12 +14638,55 @@ static void scene_alpha_frame(U64 frame)
     sPendingAlpha.clear();
 }
 
-static bool sResidentPassRan = false;       // the resident pass named this cascade's casters (the alpha builder entries the worker holds can be dropped)
+// <FS> the registration of a batch of shadow passes (2026-11-29, passes as independent jobs, step 3): what the first pass that asked used to make and send for all of them, once, on the main thread, before the
+// builders are submitted and the passes are drawn. A pass reads the fragments it gathers and sends its own records only.
+static U32 sRegSentFrame = ~0u;             // the frame and the number of slots of the region matrix table the worker holds
+static size_t sRegSentSlots = 0;
 
-static void scene_resident_pass(const glm::mat4& view_proj, U32 pass, const LLPipeline::ShadowStaticBuild* source, const SceneGather& gather, bool ray_notes, bool also_note = false)
+// one pass of the batch: its fragments are made when they are not current, and the ones the worker does not hold are retained (kind 11)
+static void scene_shadow_register_pass(LLCullResult& result, bool retain)
 {
-    // also_note (step 3d): a raster pass of the ray tracing modes (a probe or mirror face, a spot map) draws the resident casters (kind 16) AND names them to the ray scene (kind 17) as the lists did: the casters
-    // only these passes see (the mirror's view) stay in the ray scene by being named here
+    for (LLSpatialGroup* group : result.mSceneGroups)
+    {
+        if (group->isDead() || (LLPipeline::RenderAutoHideSurfaceAreaLimit > 0.f && group->mSurfaceArea > LLPipeline::RenderAutoHideSurfaceAreaLimit * llmax(group->row().objectBoxSize, 10.f)))
+        {
+            continue;
+        }
+        RKSceneFragment* f = scene_fragment_ensure(group);
+        if (f->mEntries.empty() || (f->mResident && scene_resident_on()))
+        {
+            continue;
+        }
+        if (retain && !f->mSent)
+        {
+            RKVkBridge::ShadowPacketsHeader header;
+            header.mKind = 11;
+            header.mEntries = (U32)f->mEntries.size();
+            header.mFragment = f->mId;
+            RKVkBridge::shadowPackets(header, f->mEntries.data(), f->mEntries.size() * sizeof(f->mEntries[0]));
+            f->mSent = true;
+            ++sFragStats.mRetains;
+        }
+    }
+}
+
+// the batch, once: the fragments that went (kind 12), the resident fragments made since the last send (kind 14), the region matrix table (kind 15: once a frame and again when a slot was added), and, for the ray
+// tracing modes' passes, the alpha registry's frame (kinds 18, 24, 38)
+static void scene_shadow_register_frame(bool ray)
+{
+    std::vector<U32> gone;
+    {
+        std::lock_guard<std::mutex> lock(sFragmentReleaseLock);
+        gone.swap(sFragmentReleases);
+    }
+    if (!gone.empty())
+    {
+        RKVkBridge::ShadowPacketsHeader header;
+        header.mKind = 12;
+        header.mEntries = (U32)gone.size();
+        RKVkBridge::shadowPackets(header, gone.data(), gone.size() * sizeof(U32));
+        sFragStats.mReleases += gone.size();
+    }
     for (RKSceneFragment* f : sPendingResident)
     {
         if (f->mEntries.empty())
@@ -14702,12 +14713,10 @@ static void scene_resident_pass(const glm::mat4& view_proj, U32 pass, const LLPi
 
     // the region matrices by slot: a slot whose region is gone is the identity. The table is the same for every pass of a frame (the slots only grow, and the regions and their matrices are set before the passes),
     // and the worker keeps what it was sent: made and sent once per frame, and again when a pass of the frame has added a slot (2026-11-28: it was made and sent by every pass, 6 to 7 a frame)
-    static U32 sent_frame = ~0u;
-    static size_t sent_slots = 0;
-    if (sent_frame != (U32)gFrameCount || sent_slots != sSlotMatrix.size())
+    if (sRegSentFrame != (U32)gFrameCount || sRegSentSlots != sSlotMatrix.size())
     {
-        sent_frame = (U32)gFrameCount;
-        sent_slots = sSlotMatrix.size();
+        sRegSentFrame = (U32)gFrameCount;
+        sRegSentSlots = sSlotMatrix.size();
         std::unordered_set<const LLMatrix4*> live;
         for (LLViewerRegion* region : LLWorld::getInstance()->getRegionList())
         {
@@ -14731,18 +14740,21 @@ static void scene_resident_pass(const glm::mat4& view_proj, U32 pass, const LLPi
         header.mMatrices = (U32)sSlotMatrix.size();
         RKVkBridge::shadowPackets(header, matrices.data(), matrices.size() * sizeof(F32));
     }
-
-    F32 planes[6][4];
-    scene_frustum_planes(view_proj, planes);
-    if (pass < 4)
-    {
-        memcpy(sPassPlanes[pass], planes, sizeof(planes));
-        sPassPlaneMask |= 1u << pass;
-    }
-    if (scene_alpha_on() && (ray_notes || also_note))
+    if (scene_alpha_on() && ray)
     {
         scene_alpha_frame((U64)gFrameCount);
     }
+}
+
+static bool sResidentPassRan = false;       // the resident pass named this cascade's casters (the alpha builder entries the worker holds can be dropped)
+
+static void scene_resident_pass(const glm::mat4& view_proj, U32 pass, const LLPipeline::ShadowStaticBuild* source, const SceneGather& gather, bool ray_notes, bool also_note = false)
+{
+    // also_note (step 3d): a raster pass of the ray tracing modes (a probe or mirror face, a spot map) draws the resident casters (kind 16) AND names them to the ray scene (kind 17) as the lists did: the casters
+    // only these passes see (the mirror's view) stay in the ray scene by being named here
+
+    F32 planes[6][4];
+    scene_frustum_planes(view_proj, planes);
     sResidentPassRan = true;
     {
         RKVkBridge::ShadowPacketsHeader header;
@@ -26663,6 +26675,11 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
                 serial_local.clear();
                 shadowPrepRenderMap(serial_prep, 0, result.getVisibleGroupsSize(), serial_local);
                 merge_render_lists(result, serial_local);
+                if (shadow_static_casters_on())
+                {
+                    scene_shadow_register_pass(result, !rt_skip);       // (the registration of a batch of one: the fragments are made and told to the worker before the pass's records)
+                    scene_shadow_register_frame(rt_skip || rt_raster);
+                }
                 prepared = &serial_prep;
             }
         }
@@ -26708,7 +26725,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
             {
                 RK_CPU_ZONE("packets: shadow static (fragments)");
                 SceneGather gather;
-                scene_gather(result, true, gather, !rt_skip);
+                scene_gather(result, gather);
                 {
                     scene_resident_pass(gRender.getProjectionMatrix() * glm::make_mat4(gRenderModelView), shadow_pass_index(), source, gather, rt_skip, rt_raster);
                 }
@@ -28952,6 +28969,21 @@ void LLPipeline::generateSunShadow(LLCamera& camera)
             c.mLongestMs[1] += longest;
         }
         lap.mark(PH_RENDER_MAP);
+
+        if (shadow_static_casters_on())
+        {
+            // the registration of the batch (before the builders read the fragments and before any pass is drawn): each pass's fragments made and retained, then what the passes shared once
+            RK_CPU_ZONE("shadow prep: register the fragments");
+            bool ray = false;
+            for (ShadowCascadePrep& prep : pending)
+            {
+                const bool rt_skip_pass = rt_sun_cascades_unused() && prep.mIndex < 4;
+                const bool rt_raster_pass = serial_rt_on() && RKVkBridge::rtShadowMode() != 0 && !rt_skip_pass;
+                scene_shadow_register_pass(*prep.mResult, !rt_skip_pass);
+                ray = ray || rt_skip_pass || rt_raster_pass;
+            }
+            scene_shadow_register_frame(ray);
+        }
 
         for (ShadowCascadePrep& prep : pending)
         {
