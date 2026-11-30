@@ -1836,8 +1836,8 @@ bool LLViewerRegion::isViewerCameraStatic()
 
 // <FS> RK_VK_EXPIRY=4: the stock rule that forgets what is behind you is off in this tree (LLVOCacheEntry::isAnyVisible answers true), so a turn leaves every object it instantiated (24k -> 48k objects at
 // the plaza, and the cost of walking them stays after the turn). This brings a kill back with the viewer's own relevance model instead of the old radius rule: an object that no camera (world, shadow, probes)
-// has had in view for RK_VK_KILL_AGE_S seconds (default 60, as Released), that is farther than SceneLoadMinRadius, and that nothing needs (not selected, no sound, particles, light, media, no avatar on it) is
-// killed through the existing killObject; it comes back from its cache entry by the paced path the stock code uses (NewObjectCreationThrottle). Nothing is killed until the camera has been still for
+// has had in view for RK_VK_KILL_AGE_S seconds (default 60, as Released), that is farther than SceneLoadMinRadius, and that nothing needs (not selected, no avatar on it, and no sound, particles, light or media that can still matter: those keep it only out to the distance
+// the camera could see or hear or be lit by them, see the limits below) is killed through the existing killObject; it comes back from its cache entry by the paced path the stock code uses (NewObjectCreationThrottle). Nothing is killed until the camera has been still for
 // RK_VK_KILL_STILL_S seconds (default 3), so a view that is changing is never thinned out under it. Paced: RK_VK_KILL_LOOK entries looked at (64) and RK_VK_KILL_MAX killed (8) a call.
 static bool rk_kill_wanted(LLVOCacheEntry* entry, const LLVector3& camera, S64 frame, S64 min_age)
 {
@@ -1853,18 +1853,10 @@ static bool rk_kill_wanted(LLVOCacheEntry* entry, const LLVector3& camera, S64 f
         return false;
     }
     LLViewerObject* object = drawable->getVObj();
-    if (!object || object->isDead() || object->isAvatar() || object->isAttachment() || object->isHUDAttachment() || object->isSelected()
-        || object->isAudioSource() || object->isParticleSource() || object->isAnimatedObject())
+    // never removed, at any distance: an avatar, an attachment, an animated object, a selected object (and, below, a linkset with an avatar or a selected object among its children)
+    if (!object || object->isDead() || object->isAvatar() || object->isAttachment() || object->isHUDAttachment() || object->isSelected() || object->isAnimatedObject())
     {
         return false;
-    }
-    if (object->getPCode() == LL_PCODE_VOLUME)
-    {
-        LLVOVolume* volume = (LLVOVolume*)object;
-        if (volume->getIsLight() || volume->hasMedia())
-        {
-            return false;
-        }
     }
     // when a camera last had it: its own stamp (set when it is made and when it is seen) and its group's, for every camera
     S64 latest = (S64)entry->getVisible();
@@ -1879,29 +1871,62 @@ static bool rk_kill_wanted(LLVOCacheEntry* entry, const LLVector3& camera, S64 f
     {
         return false;
     }
-    // <FS> Rekindled 2026-11-24: only the root is asked (the children go with it), so what a CHILD prim needs has to protect the root: a light child of a linkset whose root is not a light, media, a sound or particle
-    // source on a child, a selected child, an avatar sitting on it. The setting RKObjectExpiry promises all of these ("not selected, no sound, particles, light or media"), the test above looked at the root's flags only,
-    // so the root of a linkset with a light prim was killed once it was 60 s unseen, with the camera still, and the light went with it.
+    // <FS> Rekindled 2026-11-24: only the root is asked (the children go with it), so what a CHILD prim needs has to protect the root: a light, media, a sound or particle source on a child, a selected child, an avatar
+    // sitting on it. Rekindled 2026-11-30: what runs only while it can matter is kept only that far, not forever (a lounge full of lights, particles, sounds and media kept all of its textures and geometry for the whole
+    // session, at any distance): the distance beyond which the camera cannot see it or be lit by it. A light: the draw distance plus its own radius (nothing it lights is in view past that); a particle source or media: the
+    // draw distance (it cannot be seen farther away); a sound: the draw distance, and at least 128 m so a small draw distance does not cut off a loud emitter that is still audible. A linkset with several of them is kept
+    // by the longest of its limits. An avatar or a selected object among the children still keeps it at any distance.
+    const F32 draw_distance = gAgentCamera.mDrawDistance;
+    F32 keep_until = LLVOCacheEntry::sNearRadius;       // the distance from the camera to the linkset's edge beyond which it may go
+    bool limited = false;
+    const auto consider = [&](LLViewerObject* o) -> bool
+    {
+        if (o->isAvatar() || o->isSelected())
+        {
+            return false;
+        }
+        if (o->isParticleSource())
+        {
+            keep_until = llmax(keep_until, draw_distance);
+            limited = true;
+        }
+        if (o->isAudioSource())
+        {
+            keep_until = llmax(keep_until, llmax(draw_distance, 128.f));
+            limited = true;
+        }
+        if (o->getPCode() == LL_PCODE_VOLUME)
+        {
+            LLVOVolume* volume = (LLVOVolume*)o;
+            if (volume->getIsLight())
+            {
+                keep_until = llmax(keep_until, draw_distance + volume->getLightRadius());
+                limited = true;
+            }
+            if (volume->hasMedia())
+            {
+                keep_until = llmax(keep_until, draw_distance);
+                limited = true;
+            }
+        }
+        return true;
+    };
+    if (!consider(object))
+    {
+        return false;
+    }
     for (const LLPointer<LLViewerObject>& child : object->getChildren())
     {
         if (child.isNull() || child->isDead())
         {
             continue;
         }
-        if (child->isAvatar() || child->isSelected() || child->isAudioSource() || child->isParticleSource())
+        if (!consider(child.get()))
         {
             return false;
         }
-        if (child->getPCode() == LL_PCODE_VOLUME)
-        {
-            LLVOVolume* child_volume = (LLVOVolume*)child.get();
-            if (child_volume->getIsLight() || child_volume->hasMedia())
-            {
-                return false;
-            }
-        }
     }
-    return (object->getPositionAgent() - camera).length() - drawable->getRadius() > LLVOCacheEntry::sNearRadius;
+    return (object->getPositionAgent() - camera).length() - drawable->getRadius() > keep_until;
 }
 
 void rk_kill_report()
