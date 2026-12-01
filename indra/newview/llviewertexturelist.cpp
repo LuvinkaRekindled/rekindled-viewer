@@ -1282,6 +1282,26 @@ void LLViewerTextureList::updateImages(F32 max_time)
             logSummary();
         }
     }
+    {
+        // <FS> 2026-12-01 (the soak: after one teleport 80 percent of the objects and textures were gone and the video memory fell by 10 percent; the allocator's unused space inside its blocks grew from 0.3 to 1.3 GB):
+        // with RK_VK_BUDGET_LOG the memory by consumer line (the buffer arena's blocks against what is in use in them, the host-written and acceleration structure blocks, the vertex buffers, the remainder) prints
+        // every 30 s, without the rest of RK_VK_DIAG. The textures are the viewer's own count, which is right since the same day (rkimagetex.cpp move_tex_image); block compressed ones are not in it, so they sit in the remainder.
+        static const bool soak_log = getenv("RK_VK_BUDGET_LOG") != nullptr;
+        static LLTimer soak_timer;
+        if (soak_log && soak_timer.getElapsedTimeF32() >= 30.f)
+        {
+            soak_timer.reset();
+            U64 vk_used = 0, vk_budget = 0;
+            if (RKVkBridge::videoMemory(vk_used, vk_budget))
+            {
+                const std::string by_consumer = memory_by_consumer_text(RKImageTex::getTextureBytesAllocated(), vk_used);
+                if (!by_consumer.empty())
+                {
+                    LL_INFOS("VkTex") << by_consumer << LL_ENDL;
+                }
+            }
+        }
+    }
     static bool cleared = false;
     if(gTeleportDisplay)
     {

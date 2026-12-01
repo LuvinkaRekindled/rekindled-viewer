@@ -569,20 +569,34 @@ void LLViewerTexture::updateClass()
     // render targets and the driver's own memory are not counted at all) and doubles them to make up for it; what the process really uses and what the OS lets it use before the driver
     // moves allocations to system memory are known exactly (VK_EXT_memory_budget). The target keeps 10% of that budget (at least 768 MB) free for the bias calculation to work in.
     F32 target;
-    U64 vk_used_bytes = 0, vk_budget_bytes = 0;
-    if (!max_vram_budget_enabled && RKVkBridge::videoMemory(vk_used_bytes, vk_budget_bytes))
+    F32 allocated = 0.f, hard_limit = 0.f;     // (0: no backstop: the viewer's own estimate above)
+    U64 vk_used_bytes = 0, vk_budget_bytes = 0, vk_alloc_bytes = 0;
+    if (!max_vram_budget_enabled && RKVkBridge::videoMemory(vk_used_bytes, vk_budget_bytes, vk_alloc_bytes))
     {
         used = (F32)(vk_used_bytes / (1024 * 1024));
         budget = (F32)(vk_budget_bytes / (1024 * 1024));
         target = llmax(llmin(budget - 768.f, budget * 0.9f), MIN_VRAM_BUDGET);
+        allocated = (F32)(vk_alloc_bytes / (1024 * 1024));
+        hard_limit = budget * 0.97f;
     }
     else
     {
         target = llmax(llmin(budget - 512.f, budget * 0.8f), MIN_VRAM_BUDGET);
     }
-    sFreeVRAMMegabytes = llmax(target - used, 0.f);
 
-    F32 over_pct = (used - target) / target;
+    // <FS> 2026-12-01 (the all-day soak and the two logs after it: after a teleport the allocator holds up to 2.7 GB it does not use, 1.3 GB of it free ranges inside its image blocks, which the next textures filled again
+    // (second teleport: 560 MB of 859 MB of new textures went into space that was already empty), and the budget counted all of it as used, so on-screen textures lost resolution with the memory mostly free): what the
+    // target is compared with is the smaller of what the OS counts for this process and what the allocator has handed out, which leaves those free ranges out (an arena block counts whole: it is one allocation, and
+    // textures cannot use its empty space). The OS figure keeps a backstop: past 97 percent of the OS budget the bias works as before whatever the allocator says, because free ranges that are too small for the
+    // next image make new blocks, and the OS pages allocations out of video memory past its budget. 97 percent is a judgement, not a measured value.
+    const F32 pressure = (hard_limit > 0.f && allocated > 0.f) ? llmin(used, allocated) : used;
+    sFreeVRAMMegabytes = llmax(target - pressure, 0.f);
+
+    F32 over_pct = (pressure - target) / target;
+    if (hard_limit > 0.f)
+    {
+        over_pct = llmax(over_pct, (used - hard_limit) / hard_limit);
+    }
 
     {
         // <FS> native-vk: the budget logic over time (texture thrash investigation): used / budget / target in MB, the bias, how far over the target, and the texture bytes the viewer counts
@@ -591,7 +605,7 @@ void LLViewerTexture::updateClass()
         if (budget_log && budget_log_timer.getElapsedTimeF32() >= 2.f)
         {
             budget_log_timer.reset();
-            LL_INFOS("VkBudget") << "used " << (S32)used << " MB, budget " << (S32)budget << ", target " << (S32)target << ", over " << (S32)(over_pct * 1000.f) / 10.f << "%, bias " << sDesiredDiscardBias
+            LL_INFOS("VkBudget") << "used " << (S32)used << " MB, allocated " << (S32)allocated << " MB, pressure " << (S32)pressure << " MB, budget " << (S32)budget << ", target " << (S32)target << ", over " << (S32)(over_pct * 1000.f) / 10.f << "%, bias " << sDesiredDiscardBias
                                  << ", texture bytes counted " << (S32)(RKImageTex::getTextureBytesAllocated() / (1024 * 1024)) << " MB" << LL_ENDL;
         }
     }

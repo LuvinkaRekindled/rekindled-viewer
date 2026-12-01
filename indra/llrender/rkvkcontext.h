@@ -390,6 +390,8 @@ public:
     std::string memoryBudgetText();
     // video memory as the OS sees this process: what it uses and what it may use before the driver starts moving allocations to system memory (VK_EXT_memory_budget); the largest device-local heap
     bool videoMemory(U64& usage_bytes, U64& budget_bytes);
+    // <FS> the same, and what the allocator has handed out in that heap (an arena block counts whole: it is one allocation; the free ranges inside the allocator's own blocks do not count)
+    bool videoMemory(U64& usage_bytes, U64& budget_bytes, U64& allocated_bytes);
     bool hostMemory(U64& usage_bytes, U64& allocated_by_us);       // <FS> diagnostic (ImgMem): the host (system memory) heap as the OS counts it for this process, and what we allocated in it
     // size of the device-local memory heaps in bytes (the GPU's video memory)
     U64 deviceLocalBytes() const;

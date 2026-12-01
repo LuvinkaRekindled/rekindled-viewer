@@ -14253,9 +14253,16 @@ void after_frame()
         {
             frames = 0;
             const Renderer::TexStats ts = Renderer::instance().takeTexStats();
-            RK_DIAG("VkTex") << "textures: " << resource_summary() << " | " << Context::instance().memoryBudgetText() << "| bindless slots in use at most " << ts.mBindlessPeak << " of "
-                << Renderer::instance().bindlessCapacity() << ", " << ts.mBindlessWrites / 1800.0 << " descriptors written per frame, refused " << ts.mBindlessRefused << " | texture images that could not be allocated " << ts.mAllocFailed << " ("
-                << ts.mAllocFailedBytes / (1024 * 1024) << " MB, last " << ts.mAllocFailedLast[0] << "x" << ts.mAllocFailedLast[1] << ")" << LL_ENDL;
+            // <FS> 2026-12-01 (the all-day soak: VRAM crept up in a steady scene and nothing in the log said which kind of memory): this line also prints with RK_VK_BUDGET_LOG (the soak switch), without the
+            // rest of RK_VK_DIAG. Textures, render targets and buffers of the translation layer, what the allocator holds (allocations against blocks: blocks growing while the allocations stay flat is fragmentation),
+            // what the driver counts, and the running totals of image commits (a new resolution) and level drops.
+            static const bool mem_log = std::getenv("RK_VK_BUDGET_LOG") != nullptr;
+            if (mem_log || rk_diag_on())
+            {
+                LL_INFOS("VkTex") << "textures: " << resource_summary() << " | " << Context::instance().memoryBudgetText() << "| images committed " << sCommits << ", levels dropped " << sLevelDrops << " (running totals) | bindless slots in use at most " << ts.mBindlessPeak << " of "
+                    << Renderer::instance().bindlessCapacity() << ", " << ts.mBindlessWrites / 1800.0 << " descriptors written per frame, refused " << ts.mBindlessRefused << " | texture images that could not be allocated " << ts.mAllocFailed << " ("
+                    << ts.mAllocFailedBytes / (1024 * 1024) << " MB, last " << ts.mAllocFailedLast[0] << "x" << ts.mAllocFailedLast[1] << ")" << LL_ENDL;
+            }
             const Renderer::OccStats os = Renderer::instance().takeOccStats();
             RK_DIAG("VkTex") << "occlusion queries in this period: " << os.mPassed << " with samples, " << os.mNone << " with none (the box was hidden), " << os.mNeverDrawn
                 << " whose box draw never reached the GPU (counted as hidden)" << LL_ENDL;
