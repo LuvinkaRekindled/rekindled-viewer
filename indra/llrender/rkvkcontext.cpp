@@ -455,6 +455,12 @@ U64 Context::deviceLocalBytes() const
 
 bool Context::videoMemory(U64& usage_bytes, U64& budget_bytes)
 {
+    U64 allocated_bytes = 0;
+    return videoMemory(usage_bytes, budget_bytes, allocated_bytes);
+}
+
+bool Context::videoMemory(U64& usage_bytes, U64& budget_bytes, U64& allocated_bytes)
+{
     if (!mAllocator)
     {
         return false;
@@ -477,6 +483,7 @@ bool Context::videoMemory(U64& usage_bytes, U64& budget_bytes)
     }
     usage_bytes = budgets[best].usage;
     budget_bytes = budgets[best].budget;
+    allocated_bytes = budgets[best].statistics.allocationBytes;
     return true;
 }
 // <FS> diagnostic (ImgMem): the largest host (not device local) heap: what the OS counts for this process in it, and the bytes we allocated in it
@@ -518,12 +525,19 @@ std::string Context::memoryBudgetText()
     vmaGetMemoryProperties(mAllocator, &props);
     VmaBudget budgets[VK_MAX_MEMORY_HEAPS] = {};
     vmaGetHeapBudgets(mAllocator, budgets);
+    // <FS> 2026-12-01: the unused space inside the blocks as the allocator sees it: how many separate free ranges it is in and the largest one (a few large ranges = space the next allocations reuse, many small
+    // ones = fragmentation). The per-heap totals of the allocator's own statistics walk (its cost is the blocks and allocations: a few thousand, once per log line).
+    VmaTotalStatistics totals = {};
+    vmaCalculateStatistics(mAllocator, &totals);
     std::string text;
     for (U32 i = 0; props && i < props->memoryHeapCount; ++i)
     {
+        const VmaDetailedStatistics& heap = totals.memoryHeap[i];
         text += "heap " + std::to_string(i) + ((props->memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) ? " (video) " : " (host) ")
               + std::to_string(budgets[i].usage / (1024 * 1024)) + "/" + std::to_string(budgets[i].budget / (1024 * 1024)) + " MB, allocated by us "
-              + std::to_string(budgets[i].statistics.allocationBytes / (1024 * 1024)) + " MB in " + std::to_string(budgets[i].statistics.allocationCount) + " allocations; ";
+              + std::to_string(budgets[i].statistics.allocationBytes / (1024 * 1024)) + " MB in " + std::to_string(budgets[i].statistics.allocationCount) + " allocations, held in "
+              + std::to_string(budgets[i].statistics.blockCount) + " blocks of " + std::to_string(budgets[i].statistics.blockBytes / (1024 * 1024)) + " MB, free inside them in "
+              + std::to_string(heap.unusedRangeCount) + " ranges, the largest " + std::to_string(heap.unusedRangeSizeMax / (1024 * 1024)) + " MB; ";
     }
     return text;
 }

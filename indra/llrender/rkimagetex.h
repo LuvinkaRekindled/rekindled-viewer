@@ -54,6 +54,10 @@ class LLWindow;
 namespace RKImageTexMemory
 {
     void alloc_tex_image(U32 width, U32 height, TexelFormat intformat, U32 count);
+    // <FS> the same, counted under a name the caller gives (the texture named by `texName`), not under the texture bound on unit 0
+    void alloc_named_tex_image(U32 texName, U32 width, U32 height, TexelFormat intformat, U32 count);
+    // <FS> a new image prepared under `from` replaced the image of `to` (RKImageTex::syncTexName): the count of the old image of `to` goes, the count of the new one is now `to`'s
+    void move_tex_image(U32 from, U32 to);
     void free_tex_image(U32 texName);
     void free_tex_images(U32 count, const U32* texNames);
     void free_cur_tex_image();

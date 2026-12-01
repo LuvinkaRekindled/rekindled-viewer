@@ -78,7 +78,13 @@ static U64 sTextureBytes = 0;
 // asserts that no currently tracked alloc exists
 void RKImageTexMemory::alloc_tex_image(U32 width, U32 height, TexelFormat intformat, U32 count)
 {
-    U32 texName = gRender.getTexUnit(0)->getCurrTexture();      // allocations are always done on tex unit 0
+    alloc_named_tex_image(gRender.getTexUnit(0)->getCurrTexture(), width, height, intformat, count);      // allocations are always done on tex unit 0
+}
+
+// <FS> 2026-12-01 (the soak: the counted texture bytes grew to 45 GB while the driver reported 10 GB): the count of a new image was kept under the name the image was prepared under (or, for a shrink, under
+// whatever texture was bound on unit 0), and nothing took it off when the image became the texture's own (syncTexName -> RKVkTex::commitImage) or was shrunk. See move_tex_image.
+void RKImageTexMemory::alloc_named_tex_image(U32 texName, U32 width, U32 height, TexelFormat intformat, U32 count)
+{
     U64 size = RKImageTex::dataFormatBytes(intformat, width, height);
     size *= count;
 
@@ -91,6 +97,35 @@ void RKImageTexMemory::alloc_tex_image(U32 width, U32 height, TexelFormat intfor
 
     sTextureAllocs[texName] = size;
     sTextureBytes += size;
+
+    sTexMemMutex.unlock();
+}
+
+// a new image prepared under the name `from` took the place of the image of the texture `to`: the old image's count goes off the total, the new image's count is kept under `to`
+void RKImageTexMemory::move_tex_image(U32 from, U32 to)
+{
+    if (from == to)
+    {
+        return;
+    }
+
+    sTexMemMutex.lock();
+
+    auto old_it = sTextureAllocs.find(to);
+    if (old_it != sTextureAllocs.end())
+    {
+        llassert(old_it->second <= sTextureBytes);
+        sTextureBytes -= old_it->second;
+        sTextureAllocs.erase(old_it);
+    }
+
+    auto new_it = sTextureAllocs.find(from);
+    if (new_it != sTextureAllocs.end())
+    {
+        const U64 size = new_it->second;
+        sTextureAllocs.erase(new_it);
+        sTextureAllocs[to] = size;                  // (the total already holds it)
+    }
 
     sTexMemMutex.unlock();
 }
@@ -1637,6 +1672,7 @@ void RKImageTex::syncTexName(U32 texname)
     {
         if (mTexName != 0 && mTexName != texname)
         {
+            RKImageTexMemory::move_tex_image(texname, mTexName);
             RKVkTex::commitImage(mTexName, texname);
         }
         else
@@ -2370,7 +2406,7 @@ bool RKImageTex::scaleDown(S32 desired_discard)
     {
         free_tex_image(mTexName);
         RKVkTex::dropLevels(mTexName, mip);
-        alloc_tex_image(desired_width, desired_height, mFormatInternal, 1);
+        alloc_named_tex_image(mTexName, desired_width, desired_height, mFormatInternal, 1);
         markTexOptionsDirty();
         mCurrentDiscardLevel = desired_discard;
         return true;

@@ -13,6 +13,7 @@
 bool RKVkBridge::isReady() { return false; }
 void RKVkBridge::setSymbolizer(std::string (*)(const void*)) {}
 bool RKVkBridge::videoMemory(U64&, U64&) { return false; }
+bool RKVkBridge::videoMemory(U64&, U64&, U64&) { return false; }
 bool RKVkBridge::hostMemory(U64&, U64&) { return false; }
 bool RKVkBridge::memoryByConsumer(MemoryByConsumer&) { return false; }
 std::string RKVkBridge::accelCensus() { return std::string(); }
@@ -248,6 +249,11 @@ bool RKVkBridge::readbackAffordable()
 bool RKVkBridge::videoMemory(U64& usage_bytes, U64& budget_bytes)
 {
     return sMirror.mReady && !sMirror.mFailed && RKVk::Context::instance().videoMemory(usage_bytes, budget_bytes);
+}
+
+bool RKVkBridge::videoMemory(U64& usage_bytes, U64& budget_bytes, U64& allocated_bytes)
+{
+    return sMirror.mReady && !sMirror.mFailed && RKVk::Context::instance().videoMemory(usage_bytes, budget_bytes, allocated_bytes);
 }
 
 bool RKVkBridge::hostMemory(U64& usage_bytes, U64& allocated_by_us)
