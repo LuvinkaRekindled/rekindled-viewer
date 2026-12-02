@@ -1473,6 +1473,10 @@ private:
     bool            mIsSitting;
     // position backup in case of missing data
     LLVector3       mLastRootPos;
+    // <FS> 2026-12-02: the seat's world position and rotation as the sitting avatar's root joint last saw them (updateRootPositionAndRotation): a moving seat dirties the root, a still one does not
+    LLVector3       mSeatWorldPos;
+    LLQuaternion    mSeatWorldRot;
+    bool            mSeatWorldKnown = false;
 
 /**                    Hierarchy
  **                                                                            **
