@@ -308,7 +308,8 @@ U64 LLMeshOptimizer::simplifyWithAttributes(U16 *destination,
                                             const F32 *attribute_weights,
                                             U64 attribute_count,
                                             F32 target_error,
-                                            bool lock_border)
+                                            bool lock_border,
+                                            const U8 *vertex_lock)
 {
     unsigned int options = meshopt_SimplifyErrorAbsolute | (lock_border ? meshopt_SimplifyLockBorder : 0);
     return meshopt_simplifyWithAttributes<unsigned short>(destination,
@@ -321,7 +322,7 @@ U64 LLMeshOptimizer::simplifyWithAttributes(U16 *destination,
         vertex_attributes_stride,
         attribute_weights,
         attribute_count,
-        nullptr,
+        vertex_lock,
         0,
         target_error,
         options,

@@ -6328,6 +6328,18 @@ void LLVolumeGeometryManager::registerFace(LLSpatialGroup* group, LLFace* facep,
 
     RKDrawBatch* info = idx >= 0 ? draw_vec[idx] : nullptr;
 
+    // a rigged face's mesh level: the lower of the level the viewer asks for and the level in use (they differ while a level loads, or when a mesh has no such level): see rk_rigged_lod_lookup
+    U8 mesh_level = 0;
+    if (rigged)
+    {
+        LLVOVolume* vovolume = drawable->getVOVolume();
+        LLVolume* volume = vovolume ? vovolume->getVolume() : nullptr;
+        if (volume)
+        {
+            mesh_level = (U8)llclamp(llmin(vovolume->getLOD(), LLVolumeLODGroup::getVolumeDetailFromScale(volume->getDetail())), 0, LLVolumeLODGroup::NUM_LODS - 1);
+        }
+    }
+
     if (info &&
         info->mVertexBuffer == facep->getVertexBuffer() &&
         info->mEnd == facep->getGeomIndex()-1 &&
@@ -6348,6 +6360,7 @@ void LLVolumeGeometryManager::registerFace(LLSpatialGroup* group, LLFace* facep,
     {
         info->mCount += facep->getIndicesCount();
         info->mEnd += facep->getGeomCount();
+        info->mMeshLevel = llmin(info->mMeshLevel, mesh_level);   // (a batch with any face of a lower level is not simplified)
 
         if (index < FACE_DO_NOT_BATCH_TEXTURES && index >= info->mTextureList.size())
         {
@@ -6367,6 +6380,7 @@ void LLVolumeGeometryManager::registerFace(LLSpatialGroup* group, LLFace* facep,
         info = draw_info;
 
         draw_vec.push_back(draw_info);
+        draw_info->mMeshLevel = mesh_level;
         draw_info->mTextureMatrix = tex_mat;
         draw_info->mModelMatrix = model_mat;
         {

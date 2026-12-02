@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <unordered_map>
 #include <unordered_set>
 #include "rkvkplatform.h"
 
@@ -706,18 +707,52 @@ static struct AlphaSceneStats
     U32 mLast = 0;
 } sAlphaScene;
 
-// item E (doc/vulkan/PLAN-crowd-worker-and-gpu.md): the rigged alpha draws of the world's colour pass (and its depth passes) draw a simplified index list when the avatar is far enough that the error of the
-// simplification is under half a pixel at its distance (a hair card with 100,000 triangles for a few hundred pixels). The lists are made on a background thread (item A's cache: rk_rigged_lod_lookup in
-// pipeline.cpp); until one is ready the draw's own list is used.
-extern bool rk_rigged_lod_lookup(const GeoRange& r, F32 error_m, U32& ib_name, U32& count);
-static bool rigged_lod_for(const GeoRange& range, LLVOAvatar* avatar, U32& ib_name, U32& count)
+// item E (doc/vulkan/PLAN-crowd-worker-and-gpu.md): the rigged draws of the world's colour pass (and its depth passes) draw a simplified index list when the avatar is far enough for the allowed error
+// (rk_rigged_lod_lookup in pipeline.cpp). The lists are made on a background thread (item A's cache); until one is ready the draw's own list is used. RK_VK_RIGLOD=0 keeps every draw's own list.
+extern bool rk_rigged_lod_lookup(const GeoRange& r, F32 error_m, F32 unit, U32& ib_name, U32& count);
+extern void rk_shadow_lod_sweep_tick();
+
+// How many metres of the world one unit of a rigged mesh's vertex positions is. The simplifier measures its error in those units (the positions of the vertex buffer: the bind shape is applied), and a mesh may
+// carry part of its size in its inverse bind matrices, so a unit is not always a metre. Taken from the matrix palette (inverse bind times joint, so the scales of the collision bones of a fitted mesh cancel as
+// they do on screen): the longest basis vector over the joints. Measured once a skin, on the first avatar that asks. Main thread only.
+static F32 rigged_unit_metres(LLVOAvatar* avatar, const LLMeshSkinInfo* skin)
+{
+    static std::unordered_map<U64, F32> units;
+    auto found = units.find(skin->mHash);
+    if (found != units.end())
+    {
+        return found->second;
+    }
+    const LLVOAvatar::MatrixPaletteCache& mpc = avatar->updateSkinInfoMatrixPalette(skin);
+    F32 longest = 0.f, shortest = FLT_MAX;
+    for (const LLMatrix4a& m : mpc.mMatrixPalette)
+    {
+        for (U32 axis = 0; axis < 3; ++axis)
+        {
+            const F32 length = m.mMatrix[axis].getLength3().getF32();
+            if (llfinite(length))
+            {
+                longest = llmax(longest, length);
+                shortest = llmin(shortest, length);
+            }
+        }
+    }
+    if (longest <= 0.f)
+    {
+        return 0.f;     // no palette yet: not kept, asked again
+    }
+    units.emplace(skin->mHash, longest);
+    return longest;
+}
+
+static bool rigged_lod_for(const GeoRange& range, LLVOAvatar* avatar, const LLMeshSkinInfo* skin, U32& ib_name, U32& count)
 {
     ib_name = 0;
     count = 0;
-    // RK_VK_RIGLOD=0 keeps every rigged draw's own index list in the main view (a switch for the far clothes: see RK_VK_RIGLODMIN in pipeline.cpp)
     static const bool lod_on = []() { const char* v = getenv("RK_VK_RIGLOD"); return !v || atoi(v) != 0; }();
     if (!lod_on)
     {
+        rk_shadow_lod_sweep_tick();     // (the shared list cache is still filled by the sun cascades; with ray traced shadows nothing else clears it)
         return false;
     }
     extern bool gSnapshot;
@@ -741,13 +776,22 @@ static bool rigged_lod_for(const GeoRange& range, LLVOAvatar* avatar, U32& ib_na
     }
     const F32 height = (F32)gViewerWindow->getWorldViewHeightRaw();
     const F32 pixel = 2.f * distance * tanf(0.5f * camera->getView()) / llmax(height, 1.f);        // the world size of a pixel of the window at that distance
-    return rk_rigged_lod_lookup(range, 0.5f * pixel, ib_name, count);
+    if (!skin)
+    {
+        return false;
+    }
+    const F32 unit = rigged_unit_metres(avatar, skin);
+    if (unit <= 0.f)
+    {
+        return false;
+    }
+    return rk_rigged_lod_lookup(range, 0.5f * pixel / unit, unit, ib_name, count);      // (error: half a pixel, in the mesh's own units; the lookup allows a quarter of it)
 }
 
 // the scene table's opaque rigged items (pipeline.cpp, the frame record's palette bindings)
-bool rk_rigged_lod_opaque(const GeoRange& range, LLVOAvatar* avatar, U32& ib_name, U32& count)
+bool rk_rigged_lod_opaque(const GeoRange& range, LLVOAvatar* avatar, const LLMeshSkinInfo* skin, U32& ib_name, U32& count)
 {
-    return rigged_lod_for(range, avatar, ib_name, count);
+    return rigged_lod_for(range, avatar, skin, ib_name, count);
 }
 
 void LLDrawPoolAlpha::renderAlpha(U32 mask, bool depth_only, bool rigged)
@@ -1033,7 +1077,7 @@ void LLDrawPoolAlpha::renderAlpha(U32 mask, bool depth_only, bool rigged)
                     U32 lod_ib = 0, lod_count = 0;
                     if (last_offset != ~0u)
                     {
-                        rigged_lod_for(rig.range(), avatar, lod_ib, lod_count);
+                        rigged_lod_for(rig.range(), avatar, skin, lod_ib, lod_count);
                     }
                     if (persist && src.mBound)
                     {
