@@ -5588,6 +5588,28 @@ static Buf* packet_buffer_used(U32 name, U64 frame)
     return b;
 }
 
+// <FS> 2026-12-02 (two device losses in a "Deferred Shadow Pull Shader" draw, vertex_01 at the same instruction, a read just past the end of an arena block, 1,044,480 bytes past a positions base: an index near 0xFFFF):
+// the static shadow pull records (the plain ones and the resident table) took the first index and the count of an entry as they came and only looked that both buffers exist. Here the entry is checked against the
+// buffers' own ranges: its indices must lie inside the index buffer (16 bit indices, first + count of them), and the vertex limit the shader clamps to is the number of 16 byte vertices the vertex buffer's range
+// holds. An entry that does not fit is not drawn (count 0) and said (the first ten, then every 1000th). The number of entries skipped is sShadowRangeSkipped.
+static U64 sShadowRangeSkipped = 0;
+static bool shadow_pull_range(const char* where, U32 vb_name, U32 ib_name, const Buf& vb, const Buf& ib, U32 first, U32 count, U32& vertex_limit)
+{
+    const U64 vb_bytes = (U64)vb.mVk.mSize, ib_bytes = (U64)ib.mVk.mSize;
+    vertex_limit = (U32)std::min<U64>(vb_bytes / 16, 0xFFFFFFFFull);
+    if (count == 0 || (vertex_limit != 0 && ((U64)first + count) * 2 <= ib_bytes))
+    {
+        return true;
+    }
+    ++sShadowRangeSkipped;
+    if (sShadowRangeSkipped <= 10 || sShadowRangeSkipped % 1000 == 0)
+    {
+        LL_WARNS("VkShadowGuard") << "a " << where << " shadow entry does not fit its buffers and is not drawn: vertex buffer " << vb_name << " (" << vb_bytes << " bytes, " << vertex_limit << " vertices), index buffer " << ib_name << " ("
+                                  << ib_bytes << " bytes), first index " << first << ", count " << count << " (needs " << ((U64)first + count) * 2 << " bytes of indices); " << sShadowRangeSkipped << " so far" << LL_ENDL;
+    }
+    return false;
+}
+
 // the worker side of kinds 6 and 7: rigged draws of the main view, only named to the ray scene (palettes are copied into the frame's scratch memory the scene call reads)
 static void on_rigged_note_packets(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
 {
@@ -6832,12 +6854,18 @@ static void res_write_entries(ResFrag& f, size_t pair_index)
             g.mCount = 0;
             continue;
         }
+        U32 vertex_limit = 0;
+        if (!shadow_pull_range("resident", p.mVb, p.mIb, *p.mPvb, *p.mPib, e.mFirstIndex, e.mIndexCount, vertex_limit))
+        {
+            g.mCount = 0;                   // (the entry's indices do not lie in its index buffer: not drawn; the next write of the pair looks again)
+            continue;
+        }
         const U64 pa = (U64)p.mPvb->mVk.mAddress, ia = (U64)p.mPib->mVk.mAddress;
         g.mPositions[0] = (U32)pa; g.mPositions[1] = (U32)(pa >> 32);
         g.mIndices[0] = (U32)ia; g.mIndices[1] = (U32)(ia >> 32);
         g.mFirst = e.mFirstIndex;
         g.mModel = e.mMatrix;
-        g.mPad = 0;
+        g.mPad = vertex_limit;              // the vertices the vertex buffer's range holds: shadow.vert clamps an index to it (the cull shader reads only the count and the model)
         g.mCount = e.mIndexCount;           // last: a count of 0 is a culled entry
     }
 }
@@ -13557,6 +13585,60 @@ static void on_shadow_fragments(const RKVkBridge::ShadowPacketsHeader& h, const 
     on_shadow_packets(plain, expanded.data());
 }
 
+// <FS> 2026-12-02 (two device losses in a static shadow pull draw): for the device lost report (Context::addAddressDescriber, asked for every data fault address): the static shadow entries the worker keeps, the resident
+// table's and the fragments', whose vertex buffer's range starts within a megabyte below the address (a 16 bit index reaches 1 MB past the positions base at 16 bytes a vertex), with the sizes of both buffers, the
+// entry's index range and whether that range lies inside the index buffer. The plain records of a pass are not kept (a record lives in the frame's scratch), but their entries come from these fragments.
+static std::string shadow_pull_explain_address(unsigned long long at)
+{
+    std::string text;
+    int shown = 0;
+    auto check = [&](const char* where, U32 fragment, size_t index, const RKVkBridge::ShadowPacketEntry& e)
+    {
+        if (shown >= 8)
+        {
+            return;
+        }
+        const auto vi = sGL.mBuffers.find(e.mVertexBuffer);
+        const auto ii = sGL.mBuffers.find(e.mIndexBuffer);
+        if (vi == sGL.mBuffers.end() || ii == sGL.mBuffers.end())
+        {
+            return;
+        }
+        const U64 base = (U64)vi->second.mVk.mAddress;
+        if (!base || at < base || at - base > 0x101000ull)
+        {
+            return;
+        }
+        const U64 vb_bytes = (U64)vi->second.mVk.mSize, ib_bytes = (U64)ii->second.mVk.mSize;
+        const U64 index_bytes = ((U64)e.mFirstIndex + e.mIndexCount) * 2;
+        char buf[420];
+        snprintf(buf, sizeof(buf), "%s shadow entry (fragment %u, entry %llu): vertex buffer %u (%llu bytes at 0x%llx, the address is vertex %llu of it), index buffer %u (%llu bytes), first %u count %u (the indices end at byte %llu: %s), epochs %llu / %llu; ",
+                 where, fragment, (unsigned long long)index, e.mVertexBuffer, (unsigned long long)vb_bytes, (unsigned long long)base, (unsigned long long)((at - base) / 16), e.mIndexBuffer, (unsigned long long)ib_bytes,
+                 e.mFirstIndex, e.mIndexCount, (unsigned long long)index_bytes, index_bytes <= ib_bytes ? "inside" : "BEYOND THE INDEX BUFFER", (unsigned long long)vi->second.mEpoch, (unsigned long long)ii->second.mEpoch);
+        text += buf;
+        ++shown;
+    };
+    for (const auto& kv : sRes.mFrags)
+    {
+        for (size_t i = 0; i < kv.second.mEntries.size(); ++i)
+        {
+            check("resident", kv.first, i, kv.second.mEntries[i]);
+        }
+    }
+    for (const auto& kv : sShadowFragments)
+    {
+        for (size_t i = 0; i < kv.second.size(); ++i)
+        {
+            check("fragment", kv.first, i, kv.second[i]);
+        }
+    }
+    if (shown == 0)
+    {
+        text += "no static shadow entry has a vertex buffer starting within 1 MB below it";
+    }
+    return text;
+}
+
 // <FS> Render packets: the worker side of RKVkBridge::shadowPackets. The program bound is the one of shadowPullV.glsl: it has no vertex input and finds the position of
 // every vertex itself, from the buffer addresses in the table written here (one 32 byte entry per draw; the entry number is the draw's instance index).
 void on_shadow_packets_impl(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob);
@@ -13637,6 +13719,8 @@ static bool rigged_shadow_skipped()
 
 void on_shadow_packets_impl(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
 {
+    static const bool describer_added = []() { Context::instance().addAddressDescriber(shadow_pull_explain_address); return true; }();      // (once: the device lost report names the static shadow entries near a fault address)
+    (void)describer_added;
     if ((h.mKind == 2 || h.mKind == 4) && h.mPass <= 3 && rigged_shadow_skipped())
     {
         return;
@@ -13794,6 +13878,11 @@ void on_shadow_packets_impl(const RKVkBridge::ShadowPacketsHeader& h, const U8* 
         {
             continue;       // not created (yet): the draw is skipped, as a draw from an empty buffer is
         }
+        U32 vertex_limit = 0;
+        if (!shadow_pull_range("plain", e.mVertexBuffer, e.mIndexBuffer, *vb, *ib, e.mFirstIndex, e.mIndexCount, vertex_limit))
+        {
+            continue;       // (the entry's indices do not lie in its index buffer: not drawn, and not named to the ray scene either)
+        }
         if (Rt::active() && h.mFragment != 1)       // (S6.6c: mFragment 1: the draws of this record are only drawn, they are not casters of the ray scene)
         {
             Rt::AlphaInfo info;
@@ -13815,6 +13904,7 @@ void on_shadow_packets_impl(const RKVkBridge::ShadowPacketsHeader& h, const U8* 
         g.mFirst = e.mFirstIndex;
         g.mCount = e.mIndexCount;
         g.mModel = e.mMatrix;
+        g.mPad = vertex_limit;          // the vertices the vertex buffer's range holds: shadow.vert clamps an index to it
         counts[i] = e.mIndexCount;
         if (packet_used.size() < 2 || packet_used[packet_used.size() - 2] != last_vb || packet_used.back() != last_ib)
         {

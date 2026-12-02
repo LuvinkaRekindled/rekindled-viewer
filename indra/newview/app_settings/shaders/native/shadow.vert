@@ -59,7 +59,13 @@ void main()
 #else
     const uint at = pk.first + uint(gl_VertexIndex);
     const uint word = RowWords(pk.indices).w[at >> 1];
-    const uint index = (at & 1u) != 0u ? (word >> 16) : (word & 0xFFFFu);
+    uint index = (at & 1u) != 0u ? (word >> 16) : (word & 0xFFFFu);
+    // 2026-12-02 (two device losses in a shadow pull draw: a read just past the end of an arena block, 1,044,480 bytes past the positions base = an index near 0xFFFF): the worker writes the number of 16 byte vertices its
+    // vertex buffer range holds into the packet's pad word (0 = not known: no clamp); an index past it is a bad record, and it reads the last vertex of its own buffer instead of whatever follows the buffer
+    if (pk.pad != 0u)
+    {
+        index = min(index, pk.pad - 1u);
+    }
 #endif
     const vec3 position = RowVec4(pk.positions).v[index].xyz;
 
