@@ -7329,6 +7329,22 @@ void LLVOAvatar::updateRootPositionAndRotation(LLAgent& agent, F32 speed, bool w
         // SL-315
         mRoot->setPosition(pos);
         mRoot->setRotation(mDrawable->getRotation());
+        // <FS> 2026-12-02: the root's xform is a child of the seat's (sitOnObject), and its world position is only worked out again when the joint is dirty. Stock dirtied it here every frame: LLJoint::setRotation
+        // touched with an unchanged rotation. Since e2bde700ab (an unchanged rotation dirties nothing) a seat that moved or turned left the skeleton where it was, so the avatar stayed. The root is touched when
+        // the seat's world position or rotation differs from the one it saw last frame: a still seat costs nothing.
+        const LLXform* seat_xform = mRoot->getXform()->getParent();
+        if (seat_xform)
+        {
+            const LLVector3 seat_pos = seat_xform->getWorldPosition();
+            const LLQuaternion seat_rot = seat_xform->getWorldRotation();
+            if (!mSeatWorldKnown || seat_pos != mSeatWorldPos || seat_rot != mSeatWorldRot)
+            {
+                mSeatWorldPos = seat_pos;
+                mSeatWorldRot = seat_rot;
+                mSeatWorldKnown = true;
+                mRoot->touch();
+            }
+        }
     }
 }
 
@@ -12056,6 +12072,7 @@ void LLVOAvatar::sitOnObject(LLViewerObject *sit_object)
     mRoot->getXform()->setParent(&sit_object->mDrawable->xform()); // LLVOAvatar::sitOnObject
     // SL-315
     mRoot->setPosition(getPosition());
+    mSeatWorldKnown = false;        // <FS> a new seat: the next frame's root update touches the root whatever the seat's transform was
     walkWorldAfterPass(false);
 
     stopMotion(ANIM_AGENT_BODY_NOISE);
