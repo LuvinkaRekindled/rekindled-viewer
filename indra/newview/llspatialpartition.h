@@ -150,6 +150,7 @@ public:
 
     RKVBRef mVertexBuffer;     // <FS> C3.5: a handle (llvertexbuffer.h), not a counted pointer
     U8 mTieRank = 0;           // 8 * log2(64 m / the radius of the object), 0 to 127: the size rank of the tie break of nearly coplanar surfaces (rkreversez.h, the row's flags bits 16 to 22)
+    U8 mMeshLevel = 0;         // a rigged draw: the lowest mesh level (0 to 3) among its faces, of the level asked for and the level in use: only a draw at 3 may be simplified in the main view (set by registerFace)
     U16 mStart = 0;
     U16 mEnd = 0;
     U32 mCount = 0;
@@ -211,6 +212,7 @@ struct GeoRange
     U32 mCount = 0;         // index count
     U32 mStart = 0;         // first vertex
     U32 mEnd = 0;           // last vertex
+    U8 mMeshLevel = 0;          // RKDrawBatch::mMeshLevel
 };
 inline GeoRange rk_geo_range(const RKDrawBatch* p)
 {
@@ -222,6 +224,7 @@ inline GeoRange rk_geo_range(const RKDrawBatch* p)
         r.mCount = p->mCount;
         r.mStart = p->mStart;
         r.mEnd = p->mEnd;
+        r.mMeshLevel = p->mMeshLevel;
     }
     return r;
 }
@@ -258,6 +261,7 @@ struct GeoRigSource
     RKSkinRef mSkin;
     LLPointer<LLVertexBuffer> mVb;
     U32 mOffset = 0, mCount = 0, mStart = 0, mEnd = 0;
+    U8 mMeshLevel = 0;                  // RKDrawBatch::mMeshLevel
     // J1 K3d: what a cascade's alpha caster entry needs besides that (the draw's textures as handles, the batch of textures if it has more than one, the texture matrix, the cutoff): the alpha builder makes the
     // entry of a rigged alpha masked caster from this, without the draw info. mAlphaOk: the draw is one a record can carry (shadow_alpha_packet_ok when the fragment was made)
     RKTexRef mTextures[16];             // (a batch of up to sixteen textures: the shadow entries are made in windows of four, see RKVkBridge::kAlphaWindowShift)
@@ -276,6 +280,7 @@ struct GeoRigSource
         r.mCount = mCount;
         r.mStart = mStart;
         r.mEnd = mEnd;
+        r.mMeshLevel = mMeshLevel;
         return r;
     }
 };
@@ -291,6 +296,7 @@ inline GeoRigSource rk_geo_rig_source(const RKDrawBatch* p)
         s.mCount = p->mCount;
         s.mStart = p->mStart;
         s.mEnd = p->mEnd;
+        s.mMeshLevel = p->mMeshLevel;
         s.mTexture = p->mTexture;
         s.mGltf = p->mGLTFMaterial;
         s.mTextureListSize = (U32)p->mTextureList.size();

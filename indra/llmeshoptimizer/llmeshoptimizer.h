@@ -165,7 +165,8 @@ public:
         const F32 *attribute_weights,
         U64 attribute_count,
         F32 target_error,
-        bool lock_border);
+        bool lock_border,
+        const U8 *vertex_lock = nullptr);     // one per vertex, 1: the vertex is kept (all copies of a position must be set alike)
 private:
 };
 

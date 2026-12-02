@@ -47,6 +47,7 @@
 #include "llpointer.h"
 #include "llprimitive.h"
 #include "llvolume.h"
+#include "llvolumemgr.h"        // LLVolumeLODGroup::NUM_LODS
 #include "material_codes.h"
 #include "v3color.h"
 #include "llui.h"
@@ -119,6 +120,7 @@
 #include "llviewerdisplay.h"
 #include "llspatialpartition.h"
 #include "llmeshoptimizer.h"        // <FS> RK_VK_SHADOWLOD_DRY
+#include <array>
 #include <map>
 #include <tuple>
 #include <thread>
@@ -13723,7 +13725,7 @@ void rk_scene_geo_frame(LLCullResult* cull)
         }
         rk_frame_palette_flush();
         // item E for the opaque rigged items: a simplified list for an avatar far enough away (the cache and its background thread are the cascade casters'), in the order the bindings were made
-        extern bool rk_rigged_lod_opaque(const GeoRange& range, LLVOAvatar* avatar, U32& ib_name, U32& count);
+        extern bool rk_rigged_lod_opaque(const GeoRange& range, LLVOAvatar* avatar, const LLMeshSkinInfo* skin, U32& ib_name, U32& count);
         if (!bindings.empty())
         {
             static U64 asked = 0, chosen = 0, mismatch = 0, tris_all = 0, tris_lod = 0;
@@ -13824,7 +13826,7 @@ void rk_scene_geo_frame(LLCullResult* cull)
                     }
                     ++asked;
                     tris_all += rig.mCount / 3;
-                    if (rk_rigged_lod_opaque(rig.range(), rig.mAvatar.get(), b.mLodIb, b.mLodCount))
+                    if (rk_rigged_lod_opaque(rig.range(), rig.mAvatar.get(), rig.mSkin.get(), b.mLodIb, b.mLodCount))
                     {
                         ++chosen;
                         tris_lod += b.mLodCount / 3;
@@ -14772,6 +14774,7 @@ static void scene_resident_pass(const glm::mat4& view_proj, U32 pass, const LLPi
 static U32 rt_avatar_kind(LLVOAvatar* avatar);
 
 // the shadow caster LOD cache's key and a cascade entry's patch (the cache itself is below, with the ledger; the build struct carries the ledger of its pass)
+constexpr U32 RIG_LOD_CHECKED = 0x100;     // in ShadowLodKey::mLevel: a main view list (rig_lod_simplify_checked)
 struct ShadowLodKey
 {
     const void* mVb;
@@ -15020,12 +15023,216 @@ static void shadow_lod_dry_run(U32 pass, const std::vector<GeoRange>& draws)
 // RK_VK_SHADOWLOD=1 starts it on, rt-debug.txt shadowlod=0/1 switches it live (a same-lap A/B); off, nothing here runs.
 namespace
 {
+// the point of a triangle nearest to p, as the shares of its corners; returns the distance
+F32 rig_lod_closest(const LLVector3& p, const LLVector3& a, const LLVector3& b, const LLVector3& c, F32 share[3])
+{
+    auto at = [&](F32 u, F32 v, F32 w) { share[0] = u; share[1] = v; share[2] = w; return (p - (a * u + b * v + c * w)).length(); };
+    const LLVector3 ab = b - a, ac = c - a, ap = p - a;
+    const F32 d1 = ab * ap, d2 = ac * ap;
+    if (d1 <= 0.f && d2 <= 0.f) return at(1.f, 0.f, 0.f);
+    const LLVector3 bp = p - b;
+    const F32 d3 = ab * bp, d4 = ac * bp;
+    if (d3 >= 0.f && d4 <= d3) return at(0.f, 1.f, 0.f);
+    const F32 vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.f && d1 >= 0.f && d3 <= 0.f) { const F32 t = d1 / llmax(d1 - d3, 1.0e-20f); return at(1.f - t, t, 0.f); }
+    const LLVector3 cp = p - c;
+    const F32 d5 = ab * cp, d6 = ac * cp;
+    if (d6 >= 0.f && d5 <= d6) return at(0.f, 0.f, 1.f);
+    const F32 vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.f && d2 >= 0.f && d6 <= 0.f) { const F32 t = d2 / llmax(d2 - d6, 1.0e-20f); return at(1.f - t, 0.f, t); }
+    const F32 va = d3 * d6 - d5 * d4;
+    if (va <= 0.f && (d4 - d3) >= 0.f && (d5 - d6) >= 0.f) { const F32 t = (d4 - d3) / llmax((d4 - d3) + (d5 - d6), 1.0e-20f); return at(0.f, 1.f - t, t); }
+    const F32 denom = 1.f / llmax(va + vb + vc, 1.0e-30f);
+    const F32 v = vb * denom, w = vc * denom;
+    return at(1.f - v - w, v, w);
+}
+
+// the triangles of a list by the cells of a grid (positions in metres): the triangles near a point
+struct RigLodGrid
+{
+    static constexpr F32 CELL = 0.02f;
+    std::unordered_map<U64, std::vector<U32>> mCells;
+    std::vector<U32> mLarge;        // triangles over too many cells: looked at for every point
+
+    static S64 cell(F32 v) { return (S64)floorf(v / CELL); }
+    static U64 key(S64 x, S64 y, S64 z) { return (U64)((x & 0x1fffff) | ((y & 0x1fffff) << 21) | ((z & 0x1fffff) << 42)); }
+    void add(U32 triangle, const LLVector3& a, const LLVector3& b, const LLVector3& c)
+    {
+        S64 lo[3], hi[3];
+        for (int k = 0; k < 3; ++k)
+        {
+            lo[k] = cell(llmin(a.mV[k], b.mV[k], c.mV[k]));
+            hi[k] = cell(llmax(a.mV[k], b.mV[k], c.mV[k]));
+        }
+        if ((hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1) > 200)
+        {
+            mLarge.push_back(triangle);
+            return;
+        }
+        for (S64 x = lo[0]; x <= hi[0]; ++x)
+            for (S64 y = lo[1]; y <= hi[1]; ++y)
+                for (S64 z = lo[2]; z <= hi[2]; ++z)
+                    mCells[key(x, y, z)].push_back(triangle);
+    }
+    template <class F> void near_to(const LLVector3& p, F32 reach, F&& test) const
+    {
+        for (U32 t : mLarge) test(t);
+        for (S64 x = cell(p.mV[0] - reach); x <= cell(p.mV[0] + reach); ++x)
+            for (S64 y = cell(p.mV[1] - reach); y <= cell(p.mV[1] + reach); ++y)
+                for (S64 z = cell(p.mV[2] - reach); z <= cell(p.mV[2] + reach); ++z)
+                {
+                    auto found = mCells.find(key(x, y, z));
+                    if (found != mCells.end())
+                        for (U32 t : found->second) test(t);
+                }
+    }
+};
+
+// A main view list is checked before it is used (2026-12-02: holes in clothes; the simplifier's error setting was not a bound: lists moved up to 5.5 mm unposed and 11.9 mm posed for about 2.3 mm allowed). Every
+// vertex the list leaves out must have, at the nearest point of the new surface: (1) a distance within what is allowed, in metres; (2) nearly its own bone weights (at most WEIGHT_LIMIT of the weight on other
+// bones), so the surface follows it in any pose; (3) a triangle that is not folded over (its face against its corners' normals). Failing vertices are locked (every copy of their position) and the draw is
+// simplified again; after ROUNDS without a clean list the draw keeps its own indices.
+constexpr F32 WEIGHT_LIMIT = 0.03f;
+constexpr U32 ROUNDS = 8;
+
+// indices local to the vertex arrays; unit: metres a unit of the positions; returns the count in out (the draw's own count when no clean list was found)
+U64 rig_lod_simplify_checked(const std::vector<F32>& positions, const std::vector<F32>& attributes, const F32* attribute_weights, const std::vector<U16>& indices, F32 error, F32 unit, std::vector<U16>& out)
+{
+    const U64 n = indices.size();
+    const U32 vcount = (U32)(positions.size() / 3);
+    const F32 allowed = error * unit;       // metres
+    std::vector<LLVector3> at(vcount), normal(vcount);
+    std::map<std::array<F32, 3>, std::vector<U32>> copies;
+    std::vector<U8> lock(vcount, 0), used(vcount, 0);
+    for (U32 v = 0; v < vcount; ++v)
+    {
+        at[v].set(positions[3 * v] * unit, positions[3 * v + 1] * unit, positions[3 * v + 2] * unit);
+        normal[v].set(attributes[9 * v], attributes[9 * v + 1], attributes[9 * v + 2]);
+        copies[{ positions[3 * v], positions[3 * v + 1], positions[3 * v + 2] }].push_back(v);
+    }
+    for (U16 i : indices) used[i] = 1;
+
+    for (U32 round = 0; round < ROUNDS; ++round)
+    {
+        out.resize(n);
+        const U64 kept = LLMeshOptimizer::simplifyWithAttributes(out.data(), indices.data(), n, positions.data(), vcount, 12, attributes.data(), 36, attribute_weights, 9, error, true, lock.data());
+        out.resize(kept);
+
+        RigLodGrid grid;
+        std::vector<U8> folded(kept / 3, 0), present(vcount, 0), folded_corner(vcount, 0);
+        for (U32 t = 0; t < (U32)(kept / 3); ++t)
+        {
+            const U32 a = out[3 * t], b = out[3 * t + 1], c = out[3 * t + 2];
+            present[a] = present[b] = present[c] = 1;
+            grid.add(t, at[a], at[b], at[c]);
+            const LLVector3 face = (at[b] - at[a]) % (at[c] - at[a]);
+            if (face * (normal[a] + normal[b] + normal[c]) < 0.f)
+            {
+                folded[t] = 1;
+                folded_corner[a] = folded_corner[b] = folded_corner[c] = 1;
+            }
+        }
+
+        std::vector<U8> fail(vcount, 0);
+        // (the removed vertices around a folded triangle: the draw's own triangles at its corners)
+        for (U64 k = 0; k + 2 < n; k += 3)
+        {
+            if (folded_corner[indices[k]] || folded_corner[indices[k + 1]] || folded_corner[indices[k + 2]])
+            {
+                for (U32 j = 0; j < 3; ++j)
+                {
+                    const U32 v = indices[k + j];
+                    if (!present[v]) { fail[v] = 1; }
+                }
+            }
+        }
+        for (U32 v = 0; v < vcount; ++v)
+        {
+            if (!used[v] || present[v] || fail[v]) continue;
+            F32 best = FLT_MAX, best_share[3] = { 0.f, 0.f, 0.f };
+            U32 nearest = 0;
+            grid.near_to(at[v], allowed, [&](U32 t)
+            {
+                F32 share[3];
+                const F32 d = rig_lod_closest(at[v], at[out[3 * t]], at[out[3 * t + 1]], at[out[3 * t + 2]], share);
+                if (d < best)
+                {
+                    best = d;
+                    nearest = t;
+                    best_share[0] = share[0]; best_share[1] = share[1]; best_share[2] = share[2];
+                }
+            });
+            if (best > allowed)
+            {
+                fail[v] = 1;
+                continue;
+            }
+            if (folded[nearest])
+            {
+                fail[v] = 1;
+                continue;
+            }
+            // the weight on bones: the vertex's own against the surface's at that point (a weight is joint number + share, lib/rows.glsl skin_vertex)
+            S32 joint[16];
+            F32 diff[16];
+            U32 joints = 0;
+            auto weigh = [&](U32 vertex, F32 factor)
+            {
+                const F32* w = &attributes[9 * (size_t)vertex + 5];
+                F32 total = 0.f;
+                for (int k = 0; k < 4; ++k) total += w[k] - floorf(w[k]);
+                for (int k = 0; k < 4 && total > 0.f; ++k)
+                {
+                    const F32 share = w[k] - floorf(w[k]);
+                    if (share <= 0.f) continue;
+                    const S32 number = (S32)floorf(w[k]);
+                    U32 i = 0;
+                    while (i < joints && joint[i] != number) ++i;
+                    if (i == joints) { joint[i] = number; diff[i] = 0.f; ++joints; }
+                    diff[i] += factor * share / total;
+                }
+            };
+            weigh(v, 1.f);
+            for (int k = 0; k < 3; ++k) weigh(out[3 * nearest + k], -best_share[k]);
+            F32 apart = 0.f;
+            for (U32 i = 0; i < joints; ++i) apart += fabsf(diff[i]);
+            if (0.5f * apart > WEIGHT_LIMIT)
+            {
+                fail[v] = 1;
+            }
+        }
+
+        bool any = false, locked_more = false;
+        for (U32 v = 0; v < vcount; ++v)
+        {
+            if (!fail[v]) continue;
+            any = true;
+            for (U32 copy : copies[{ positions[3 * v], positions[3 * v + 1], positions[3 * v + 2] }])
+            {
+                locked_more |= !lock[copy];
+                lock[copy] = 1;
+            }
+        }
+        if (!any)
+        {
+            return kept;
+        }
+        if (!locked_more)
+        {
+            break;      // locked already and still failing: the lock does not help
+        }
+    }
+    out = indices;
+    return n;
+}
+
 struct ShadowLodJob
 {
     ShadowLodKey mKey = {};
     U64 mTicket = 0;
     U32 mFirstVertex = 0;
     F32 mError = 0.f;
+    F32 mCheckUnit = 0.f;               // above 0: a main view list, checked before use (rig_lod_simplify_checked); metres a unit of the positions
     std::vector<F32> mPositions;        // 3 floats a vertex
     std::vector<F32> mAttributes;       // 9 floats a vertex: normal (3), texture coordinate (2), skin weights (4)
     std::vector<U16> mIndices;          // local to mFirstVertex
@@ -15075,10 +15282,17 @@ struct ShadowLodThread
             r.mKey = job.mKey;
             r.mTicket = job.mTicket;
             const U64 n = job.mIndices.size();
-            r.mIndices.resize(n);
-            const U64 kept = LLMeshOptimizer::simplifyWithAttributes(r.mIndices.data(), job.mIndices.data(), n, job.mPositions.data(), job.mPositions.size() / 3, 12,
-                                                                     job.mAttributes.data(), 36, weights, 9, job.mError, true);
-            r.mIndices.resize(kept);
+            if (job.mCheckUnit > 0.f)
+            {
+                rig_lod_simplify_checked(job.mPositions, job.mAttributes, weights, job.mIndices, job.mError, job.mCheckUnit, r.mIndices);
+            }
+            else
+            {
+                r.mIndices.resize(n);
+                const U64 kept = LLMeshOptimizer::simplifyWithAttributes(r.mIndices.data(), job.mIndices.data(), n, job.mPositions.data(), job.mPositions.size() / 3, 12,
+                                                                         job.mAttributes.data(), 36, weights, 9, job.mError, true);
+                r.mIndices.resize(kept);
+            }
             for (U16& i : r.mIndices)
             {
                 i = (U16)(i + job.mFirstVertex);
@@ -15288,7 +15502,7 @@ static void shadow_lod_pump()
 }
 
 // the simplified list of a draw at a level: true with its index buffer (GL name) and count when it is ready; when it is not there it is queued (a snapshot of the draw's data, from the budget) and false is returned
-static bool shadow_lod_one(const GeoRange& r, U32 lvl, F32 error, int& snapshots, U32& ib_name, U32& count)
+static bool shadow_lod_one(const GeoRange& r, U32 lvl, F32 error, int& snapshots, U32& ib_name, U32& count, F32 check_unit = 0.f)
 {
     ShadowLodKey key;
     U64 fingerprint = 0;
@@ -15296,6 +15510,7 @@ static bool shadow_lod_one(const GeoRange& r, U32 lvl, F32 error, int& snapshots
     {
         return false;
     }
+    key.mLevel |= check_unit > 0.f ? RIG_LOD_CHECKED : 0u;      // (a checked list of the main view and a cascade's list of the same draw and level are two entries)
     const LLVertexBuffer* vb = r.mVb;
     const U16* indices = (const U16*)vb->getMappedIndices();
     const U8* data = vb->getMappedData();
@@ -15326,6 +15541,7 @@ static bool shadow_lod_one(const GeoRange& r, U32 lvl, F32 error, int& snapshots
         job.mTicket = e.mTicket;
         job.mFirstVertex = r.mStart;
         job.mError = error;
+        job.mCheckUnit = check_unit;
         const U32 first = r.mStart, vcount = (U32)r.mEnd + 1u - r.mStart;
         bool ok = true;
         job.mIndices.resize(r.mCount);
@@ -15383,22 +15599,37 @@ static bool shadow_lod_one(const GeoRange& r, U32 lvl, F32 error, int& snapshots
 }
 
 
-// the main view's rigged draws (item E): the simplified list of a draw for a geometric error in metres (below half a pixel at its distance), true with its index buffer and count when it is ready.
-// The caller decides.
-bool rk_rigged_lod_lookup(const GeoRange& r, F32 error_m, U32& ib_name, U32& count)
+// The cache's sweep and results, once a frame, for a frame in which the main view asks for no lists (rigged_lod_for with the lists off). The sun cascades fill the cache and pump it, but they do not run with ray
+// traced shadows, and an entry left in the cache keeps its source vertex buffer alive (see the sweep in shadow_lod_pump).
+void rk_shadow_lod_sweep_tick()
+{
+    static U32 frame = ~0u;
+    if (frame != gFrameCount)
+    {
+        frame = gFrameCount;
+        shadow_lod_pump();
+    }
+}
+
+// The main view's rigged draws (item E: see rigged_lod_for): the simplified list of a draw, true with its index buffer and count when it is ready. error_m: half a pixel at the draw's distance, in the units of
+// the mesh's positions (unit: metres a unit). The list is allowed a QUARTER of that, rounded down to a step: an eighth of a pixel at most. Measured 2026-12-02 on thin close fitting clothes: with half a pixel
+// holes (skin through the cloth), with a quarter of a pixel smaller ones starting twice as far, with an eighth none seen at any distance, at about the same share of triangles removed (two thirds of the listed
+// draws'). The caller decides.
+bool rk_rigged_lod_lookup(const GeoRange& r, F32 error_m, F32 unit, U32& ib_name, U32& count)
 {
     // RK_VK_RIGLODMIN (triangles, default 5000): the main view takes a simplified list only for a draw of at least that many triangles. The lists of the draws below it made ragged holes in far clothes from about 6 m (2026-11-22,
     // a default avatar in a leather outfit; clean at 5000 and 10000, some holes back at 2500, all of them at 500, none with RK_VK_RIGLOD=0 or in stock, which has no such lists). The big draws, hair cards of tens of
     // thousands of triangles, carry most of the saving. The shadow casters are not asked here. 0 = every draw the cache takes (500 and more).
+    // Only a mesh at its highest level is simplified: a lower level is already cut down by its maker, and stock draws it as it is.
     static const U32 min_indices = []() { const char* v = getenv("RK_VK_RIGLODMIN"); return (v ? (U32)llmax(atoi(v), 0) : 5000u) * 3u; }();
-    if (r.mCount < min_indices)
+    if (r.mMeshLevel < LLVolumeLODGroup::NUM_LODS - 1 || r.mCount < min_indices)
     {
         return false;
     }
     const int level = (int)floorf(log2f(error_m * 1000.f));
     if (level < 1)
     {
-        return false;       // finer than 2 mm: the list stays
+        return false;       // half a pixel under 2 mm (close): the list stays
     }
     const U32 lvl = (U32)llmin(level, 7);
     static U32 frame = ~0u;
@@ -15410,7 +15641,8 @@ bool rk_rigged_lod_lookup(const GeoRange& r, F32 error_m, U32& ib_name, U32& cou
         shadow_lod_pump();
     }
     static U64 asked = 0, ready = 0, tris_asked = 0, tris_before = 0, tris_after = 0, levels[8] = {};
-    const bool hit = shadow_lod_one(r, lvl, 0.001f * (F32)(1 << lvl), snapshots, ib_name, count);
+    // the allowed error: a quarter of the step of the draw's distance (the step: 2 mm times 1, 2, 4 ...). The cache's level is the step
+    const bool hit = shadow_lod_one(r, lvl, 0.00025f * (F32)(1 << lvl), snapshots, ib_name, count, unit);
     ++asked;
     tris_asked += r.mCount / 3;
     ++levels[lvl];
@@ -15422,7 +15654,7 @@ bool rk_rigged_lod_lookup(const GeoRange& r, F32 error_m, U32& ib_name, U32& cou
     }
     if (asked % 20000 == 0)
     {
-        RK_DIAG("ShadowLod") << "main view rigged LOD: " << asked << " lookups (error levels mm 2/4/8/16/32/64/128: " << levels[1] << "/" << levels[2] << "/" << levels[3] << "/" << levels[4] << "/" << levels[5] << "/" << levels[6]
+        RK_DIAG("ShadowLod") << "main view rigged LOD: " << asked << " lookups (half pixel steps 2/4/8/16/32/64/128, allowed a quarter: " << levels[1] << "/" << levels[2] << "/" << levels[3] << "/" << levels[4] << "/" << levels[5] << "/" << levels[6]
             << "/" << levels[7] << "), " << ready << " ready; triangles asked " << tris_asked << ", of the ready ones " << tris_before << " -> " << tris_after << LL_ENDL;
         asked = ready = tris_asked = tris_before = tris_after = 0;
         for (U64& l : levels) l = 0;
