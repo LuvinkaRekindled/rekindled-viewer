@@ -11713,7 +11713,9 @@ void cull_process()
     for (LLViewerOctreeGroup* g : sNewGroups)
     {
         LLSpatialGroup* sg = dynamic_cast<LLSpatialGroup*>(g);
-        if (!sg || !cull_covered(sg))
+        // a group that died while it waited gets no row, and its partition is not asked: it can be deleted by now (2026-12-02: a crash on the first frame after a long time minimised, when no pass had run
+        // to take the new groups in)
+        if (!sg || sg->isDead() || !cull_covered(sg))
         {
             continue;
         }
