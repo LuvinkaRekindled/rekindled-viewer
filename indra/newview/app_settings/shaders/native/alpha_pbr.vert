@@ -20,6 +20,9 @@ layout(location = 11) flat out vec3 vary_emissive;      // the emissive colour f
 #if defined(PBR_OPAQUE) || defined(GLOW_EMISSIVE)
 layout(location = 12) flat out float vary_cutoff;       // the alpha cutoff of the material (opaque and mask surfaces of the G-buffer pass: pbr_opaque.frag; the glow pass: pbr_glow.frag)
 #endif
+#ifdef PBR_OPAQUE
+layout(location = 12, component = 1) flat out float vary_body_skin;     // 1: the draw shows a baked body texture (the row's flag 4096): pbr_opaque.frag marks its pixels as skin
+#endif
 #ifndef ALPHA_PBR_HUD
 layout(location = 3) out vec2 vary_tc_normal;
 layout(location = 4) out vec2 vary_tc_orm;
@@ -144,6 +147,9 @@ void main()
     vary_emissive = vec3(misc0.z, misc0.w, misc1.x);
 #if defined(PBR_OPAQUE) || defined(GLOW_EMISSIVE)
     vary_cutoff = misc1.y;
+#endif
+#ifdef PBR_OPAQUE
+    vary_body_skin = (row.flags & 4096u) != 0u ? 1.0 : 0.0;
 #endif
 
 #ifndef ALPHA_PBR_HUD

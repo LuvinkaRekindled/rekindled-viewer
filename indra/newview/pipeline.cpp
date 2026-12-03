@@ -1591,6 +1591,8 @@ void LLPipeline::releaseScreenBuffers()
     mWorldDepthMap.release();
     mWorldDepthValid = false;
     mOpaqueColorMap.release();
+    mSkinBlur.release();
+
     mReactiveMap.release();
     mReactivePrev.release();
     mReactiveHave = false;
@@ -24843,6 +24845,24 @@ void LLPipeline::renderDeferredLighting()
         light_scale = mReflectionMapManager.mLightScale;
     }
 
+    // <FS> the skin effects of the Realism preference tab, all off by default. They are for the main view only (no probe faces, no mirror view, no HUD) and need HDR: the skin mark is in the alpha of the
+    // emissive target, which has one only then
+    static LLCachedControl<bool> skin_hdr(gSavedSettings, "RenderHDREnabled", true);
+    static LLCachedControl<bool> skin_softening_on(gSavedSettings, "RKSkinSoftening", false);
+    static LLCachedControl<F32> skin_softening_percent(gSavedSettings, "RKSkinSofteningStrength", 100.f);
+    static LLCachedControl<F32> skin_softening_mm(gSavedSettings, "RKSkinSofteningRadius", 7.f);
+    static LLCachedControl<bool> skin_sheen_enabled(gSavedSettings, "RKSkinSheen", false);
+    static LLCachedControl<F32> skin_sheen_percent(gSavedSettings, "RKSkinSheenStrength", 100.f);
+    static LLCachedControl<bool> skin_glow_on(gSavedSettings, "RKSkinGlow", false);
+    static LLCachedControl<F32> skin_glow_percent(gSavedSettings, "RKSkinGlowStrength", 125.f);
+    static LLCachedControl<F32> skin_glow_mm(gSavedSettings, "RKSkinGlowDepth", 10.f);
+    const bool skin_view = skin_hdr && mRT == &mMainRT && !gCubeSnapshot && !sImpostorRender && !sRenderingHUDs && mRT->deferredScreen.getNumTextures() >= 4;
+
+    // where the sheen draws this view's skin highlights (the pass further down), the lighting passes leave the surface's own highlight out on skin
+    const bool skin_sheen_draws = skin_view && skin_sheen_enabled && skin_sheen_percent > 0.f && gSkinSheenProgram.isComplete();
+    static LLStaticHashedString skin_sheen_on_s("skin_sheen_on");
+    const S32 skin_sheen_on = skin_sheen_draws ? 1 : 0;
+
     LLRenderTarget *screen_target         = &mRT->screen;
     LLRenderTarget* deferred_light_target = &mRT->deferredLight;
     RKRenderState::DepthReadOnlyScope lighting_depth_read_only{RKRenderState::Keep{}};      // F3.5c: the lighting stage samples the depth and writes none: enabled where it starts, disabled before the geometry that writes it
@@ -25241,6 +25261,35 @@ void LLPipeline::renderDeferredLighting()
             unbindDeferredShader(gDeferredBlurLightProgram);
         }
 
+        // <FS> contact shadows (contact_shadow.frag; RKContactShadows, percent and length in mm, off by default): the sun's shadow close to its caster, which the cascades' bias and offset lose. Multiplied into
+        // the sun channel of the finished lightmap: the lighting and the skin sheen read it from there. The main view, cascade shadows only
+        {
+            static LLCachedControl<bool> contact_on(gSavedSettings, "RKContactShadows", false);
+            static LLCachedControl<F32> contact_percent(gSavedSettings, "RKContactShadowStrength", 100.f);
+            static LLCachedControl<F32> contact_mm(gSavedSettings, "RKContactShadowLength", 40.f);
+            if (contact_on && contact_percent > 0.f && mRT == &mMainRT && !gCubeSnapshot && !sImpostorRender && !sRenderingHUDs && RenderShadowDetail > 0 && RKVkBridge::rtShadowMode() == 0
+                && gContactShadowProgram.isComplete() && deferred_light_target->isComplete())
+            {
+                LL_PROFILE_GPU_ZONE("contact shadows");
+                static LLStaticHashedString strength_s("contact_strength"), length_s("contact_length");
+                const F32 strength = 0.01f * llclamp((F32)contact_percent, 0.f, 100.f);
+                const F32 walk = 0.001f * llclamp((F32)contact_mm, 5.f, 300.f);
+                RenderPassScope pass(*deferred_light_target);
+                RKRenderState::DepthReadOnlyScope depth_read_only(true);        // (samples the depth, writes none)
+                RKRenderState::DepthScope depth(false);
+                RKRenderState::BlendScope blend(true);
+                gRender.setSceneBlendType(LLRender::BT_MULT);
+                bindDeferredShader(gContactShadowProgram);
+                gContactShadowProgram.uniform1i(LLShaderMgr::SUN_UP_FACTOR, LLEnvironment::instance().getIsSunUp() ? 1 : 0);
+                gContactShadowProgram.uniform1f(strength_s, strength);
+                gContactShadowProgram.uniform1f(length_s, walk);
+                mScreenTriangleVB->setBuffer();
+                mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+                unbindDeferredShader(gContactShadowProgram);
+                gRender.setSceneBlendType(LLRender::BT_ALPHA);
+            }
+        }
+
         // <FS> the RT Reflection pass (rtReflectionF.glsl, doc/vulkan/PLAN-rt-reflection-pass.md): the traced glossy reflections of this view, made before its lighting pass. The lighting pass reads the result.
         // Until the pass's pipeline is built the draw is dropped and the target stays cleared (a = 0 = nothing traced): the surfaces keep the probe result.
         S32 rt_glossy_mode = 0;
@@ -25467,6 +25516,7 @@ void LLPipeline::renderDeferredLighting()
             RK_CPU_ZONE("lighting: atmospherics");
             LL_PROFILE_GPU_ZONE("atmospherics");
             bindDeferredShader(soften_shader);
+            soften_shader.uniform1i(skin_sheen_on_s, skin_sheen_on);
 
             // <FS> the live debug view of the native resolve (rt-debug.txt resolve_dbg, 0 = none): the program is native only now, so the pass writes it (the loader did on the swap path)
             static LLStaticHashedString resolve_dbg_str("resolve_dbg");
@@ -25544,6 +25594,7 @@ void LLPipeline::renderDeferredLighting()
                 static std::vector<RKVkBridge::LightVolumeRow> light_rows;
                 light_rows.clear();
                 bindDeferredShader(light_program);
+                light_program.uniform1i(skin_sheen_on_s, skin_sheen_on);
 
                 if (mCubeVB.isNull())
                 {
@@ -25738,6 +25789,7 @@ void LLPipeline::renderDeferredLighting()
                     static std::vector<RKVkBridge::SpotVolumeRow> spot_rows;
                     spot_rows.clear();
                     bindDeferredShader(gDeferredSpotLightPullProgram);
+                    gDeferredSpotLightPullProgram.uniform1i(skin_sheen_on_s, skin_sheen_on);
                     for (LLDrawable::drawable_list_t::iterator iter = spot_lights.begin(); iter != spot_lights.end(); ++iter)
                     {
                         LLDrawable *drawablep = *iter;
@@ -25807,6 +25859,7 @@ void LLPipeline::renderDeferredLighting()
                     {
                         // (one program for any number of lights: it loops to light_count, up to the 16 the arrays hold)
                         bindDeferredShader(gDeferredMultiLightProgram);
+                        gDeferredMultiLightProgram.uniform1i(skin_sheen_on_s, skin_sheen_on);
                         gDeferredMultiLightProgram.uniform1i(LLShaderMgr::MULTI_LIGHT_COUNT, count);
                         gDeferredMultiLightProgram.uniform4fv(LLShaderMgr::MULTI_LIGHT, count, (F32*)light);
                         gDeferredMultiLightProgram.uniform4fv(LLShaderMgr::MULTI_LIGHT_COL, count, (F32*)col);
@@ -25821,6 +25874,7 @@ void LLPipeline::renderDeferredLighting()
                 }
 
                 bindDeferredShader(gDeferredMultiSpotLightProgram);
+                gDeferredMultiSpotLightProgram.uniform1i(skin_sheen_on_s, skin_sheen_on);
 
                 gDeferredMultiSpotLightProgram.enableTexture(LLShaderMgr::DEFERRED_PROJECTION);
 
@@ -25867,6 +25921,113 @@ void LLPipeline::renderDeferredLighting()
     const bool alpha_list_on = sAlphaLightsBuilt && RKVkBridge::nativeKey("alpha_list", 1) != 0;       // (rt-debug.txt alpha_list=0: the hardware slots, for a comparison)
     const S32 alpha_list_limit = alpha_list_on ? RKVkBridge::nativeKey("alpha_list_max", LLRender::kAlphaLightMax) : -1;        // (alpha_list_max: a measuring key, the cost of the loop by its length; -1 = no list)
     gRender.setAlphaLights(sAlphaLights, alpha_list_limit >= 0 ? llmin(sAlphaLightCount, alpha_list_limit) : -1);
+
+    // <FS> sunlight through thin skin (skin_through.frag; RKSkinGlow, percent and red depth in mm). Added before the softening, which smooths it. Needs the sun's cascades: not with ray traced shadows
+    {
+        if (skin_view && skin_glow_on && skin_glow_percent > 0.f && screen_target == &mRT->screen && gSkinThroughProgram.isComplete() && RenderShadowDetail > 0 && RKVkBridge::rtShadowMode() == 0)
+        {
+            LL_PROFILE_GPU_ZONE("skin through");
+            RKRenderState::DepthReadOnlyScope depth_read_only(true);        // (samples the depth, writes none)
+            RKRenderState::DepthScope depth(false);
+            RKRenderState::BlendScope blend(true);
+            gRender.setSceneBlendType(LLRender::BT_ADD);
+            gRender.setColorMask(true, false);          // (the screen's alpha is the glow)
+            bindDeferredShader(gSkinThroughProgram);
+            LLEnvironment& environment = LLEnvironment::instance();
+            gSkinThroughProgram.uniform1i(LLShaderMgr::SUN_UP_FACTOR, environment.getIsSunUp() ? 1 : 0);
+            gSkinThroughProgram.uniform3fv(LLShaderMgr::LIGHTNORM, 1, environment.getClampedLightNorm().mV);
+            static LLStaticHashedString strength_s("through_strength"), depth_s("through_depth");
+            const F32 strength = 0.01f * llclamp((F32)skin_glow_percent, 0.f, 400.f);
+            const F32 red_depth = 0.001f * llclamp((F32)skin_glow_mm, 0.1f, 100.f);
+            gSkinThroughProgram.uniform1f(strength_s, strength);
+            gSkinThroughProgram.uniform1f(depth_s, red_depth);
+            mScreenTriangleVB->setBuffer();
+            mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+            unbindDeferredShader(gSkinThroughProgram);
+            gRender.setColorMask(true, true);
+            gRender.setSceneBlendType(LLRender::BT_ALPHA);
+        }
+    }
+
+    // <FS> skin softening (skin_soften.frag; RKSkinSoftening, percent and radius in mm). Over the lit picture, before everything blended, the haze and the water
+    {
+        if (skin_view && skin_softening_on && skin_softening_percent > 0.f && screen_target == &mRT->screen && gSkinSoftenAcrossProgram.isComplete() && gSkinSoftenProgram.isComplete())
+        {
+            static LLStaticHashedString radius_s("soften_radius"), strength_s("soften_strength");
+            const F32 radius = 0.001f * llclamp((F32)skin_softening_mm, 0.1f, 50.f);
+            const F32 strength = 0.01f * llclamp((F32)skin_softening_percent, 0.f, 100.f);
+            screen_pass.end();
+            const U32 width = screen_target->getWidth(), height = screen_target->getHeight();
+            if (mSkinBlur.getWidth() != width || mSkinBlur.getHeight() != height || mSkinBlur.getNumTextures() != 2)
+            {
+                mSkinBlur.release();
+                if (!mSkinBlur.allocate(width, height, TexelFormat::RGBA16F) || !mSkinBlur.addColorAttachment(TexelFormat::RGBA16F))
+                {
+                    mSkinBlur.release();
+                }
+            }
+            const bool have_blur = mSkinBlur.isComplete() && mSkinBlur.getNumTextures() == 2;
+            LL_PROFILE_GPU_ZONE("skin soften");
+            if (have_blur)
+            {
+                // along the rows: the weighted colours and albedos of the lit picture
+                RenderPassScope pass(mSkinBlur, RenderPass::Clear(0, 0, 0, 0, ClearBits::Color));
+                RKRenderState::DepthScope depth(false, false);
+                RKRenderState::BlendScope blend(false);
+                bindDeferredShader(gSkinSoftenAcrossProgram);
+                gSkinSoftenAcrossProgram.bindTexture(LLShaderMgr::DIFFUSE_MAP, screen_target, false, LLTexUnit::TFO_POINT);
+                gSkinSoftenAcrossProgram.uniform1f(radius_s, radius);
+                gSkinSoftenAcrossProgram.uniform1f(strength_s, strength);
+                mScreenTriangleVB->setBuffer();
+                mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+                unbindDeferredShader(gSkinSoftenAcrossProgram);
+            }
+            screen_pass.begin(*screen_target, RenderPass::LoadOp::Load);
+            if (have_blur)
+            {
+                // down the columns, blended over the picture by the strength the program gives
+                RKRenderState::DepthReadOnlyScope depth_read_only(true);        // (the pass samples the depth and writes none, as the haze does)
+                RKRenderState::DepthScope depth(false);
+                RKRenderState::BlendScope blend(true);
+                gRender.setSceneBlendType(LLRender::BT_ALPHA);
+                gRender.setColorMask(true, false);          // (the screen's alpha is the glow: not touched)
+                bindDeferredShader(gSkinSoftenProgram);
+                gSkinSoftenProgram.bindTexture(LLShaderMgr::DIFFUSE_MAP, &mSkinBlur, false, LLTexUnit::TFO_POINT, 0);
+                gSkinSoftenProgram.bindTexture(LLShaderMgr::SPECULAR_MAP, &mSkinBlur, false, LLTexUnit::TFO_POINT, 1);
+                gSkinSoftenProgram.uniform1f(radius_s, radius);
+                gSkinSoftenProgram.uniform1f(strength_s, strength);
+                mScreenTriangleVB->setBuffer();
+                mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+                unbindDeferredShader(gSkinSoftenProgram);
+                gRender.setColorMask(true, true);
+            }
+        }
+    }
+
+    // <FS> the skin's highlight (skin_sheen.frag; RKSkinSheen, percent), added over the (softened) picture so that it stays crisp
+    {
+        if (skin_sheen_draws && screen_target == &mRT->screen)
+        {
+            LL_PROFILE_GPU_ZONE("skin sheen");
+            RKRenderState::DepthReadOnlyScope depth_read_only(true);        // (samples the depth, writes none)
+            RKRenderState::DepthScope depth(false);
+            RKRenderState::BlendScope blend(true);
+            gRender.setSceneBlendType(LLRender::BT_ADD);
+            gRender.setColorMask(true, false);          // (the screen's alpha is the glow)
+            bindDeferredShader(gSkinSheenProgram);
+            LLEnvironment& environment = LLEnvironment::instance();
+            gSkinSheenProgram.uniform1i(LLShaderMgr::SUN_UP_FACTOR, environment.getIsSunUp() ? 1 : 0);
+            gSkinSheenProgram.uniform3fv(LLShaderMgr::LIGHTNORM, 1, environment.getClampedLightNorm().mV);
+            static LLStaticHashedString strength_s("sheen_strength");
+            const F32 strength = 0.01f * llclamp((F32)skin_sheen_percent, 0.f, 400.f);
+            gSkinSheenProgram.uniform1f(strength_s, strength);
+            mScreenTriangleVB->setBuffer();
+            mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+            unbindDeferredShader(gSkinSheenProgram);
+            gRender.setColorMask(true, true);
+            gRender.setSceneBlendType(LLRender::BT_ALPHA);
+        }
+    }
 
     // <FS> the lit colour before the blended surfaces: the upscaler's reactive mask is where the post-deferred draws changed it (see snapshotOpaqueColor). The pass on the screen is closed for the
     // copy and opened again on the same target with its content kept

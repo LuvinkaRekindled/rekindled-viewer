@@ -2623,6 +2623,127 @@
       <key>Value</key>
       <integer>0</integer>
     </map>
+    <key>RKContactShadows</key>
+    <map>
+      <key>Comment</key>
+      <string>Optional effect (Realism): the sun's or moon's shadow close to its caster, which the normal shadow maps lose, found in the visible depth. Needs shadows on; not with ray traced shadows.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
+    <key>RKContactShadowStrength</key>
+    <map>
+      <key>Comment</key>
+      <string>Contact shadows: strength in percent (0 to 100).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>100</real>
+    </map>
+    <key>RKContactShadowLength</key>
+    <map>
+      <key>Comment</key>
+      <string>Contact shadows: how far toward the light a caster is looked for, millimetres.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>40</real>
+    </map>
+    <key>RKSkinSoftening</key>
+    <map>
+      <key>Comment</key>
+      <string>Optional effect (Realism): light that falls on skin comes out a little way off (subsurface scattering). Skin = faces showing a baked head, upper, lower, arm, leg or aux texture. Needs HDR.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
+    <key>RKSkinSofteningStrength</key>
+    <map>
+      <key>Comment</key>
+      <string>Skin softening: percent of the softened light (0 to 100).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>100</real>
+    </map>
+    <key>RKSkinSofteningRadius</key>
+    <map>
+      <key>Comment</key>
+      <string>Skin softening: about how far red light spreads, millimetres (green and blue spread less).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>7</real>
+    </map>
+    <key>RKSkinSheen</key>
+    <map>
+      <key>Comment</key>
+      <string>Optional effect (Realism): a skin highlight from the sun and nearby lights, following the surface's shine map where it has one; the surface's own direct highlight is left out on skin while it is on. Needs HDR.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
+    <key>RKSkinSheenStrength</key>
+    <map>
+      <key>Comment</key>
+      <string>Skin sheen: strength in percent.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>100</real>
+    </map>
+    <key>RKSkinGlow</key>
+    <map>
+      <key>Comment</key>
+      <string>Optional effect (Realism): sunlight coming through thin skin (ears, fingers). Needs HDR and the sun's shadows; not with ray traced shadows.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
+    <key>RKSkinGlowStrength</key>
+    <map>
+      <key>Comment</key>
+      <string>Light through thin skin: strength in percent.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>125</real>
+    </map>
+    <key>RKSkinGlowDepth</key>
+    <map>
+      <key>Comment</key>
+      <string>Light through thin skin: how far red light travels (falls to 1/e), millimetres.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>10</real>
+    </map>
     <key>RKVkPresentMode</key>
     <map>
       <key>Comment</key>

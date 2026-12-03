@@ -19,6 +19,7 @@ layout(location = 9) flat in uvec4 vary_slots;
 layout(location = 10) flat in vec2 vary_factors;
 layout(location = 11) flat in vec3 vary_emissive;
 layout(location = 12) flat in float vary_cutoff;
+layout(location = 12, component = 1) flat in float vary_body_skin;
 
 #ifdef GB_MOTION
 #include "lib/motion.glsl"
@@ -79,6 +80,6 @@ void main()
     {
         emissive_out = vary_emissive * srgb_to_linear(textureGrad(rk_tbl2d[nonuniformEXT(RK_HM(vary_slots.w))], vary_tc_emissive, emissive_dx, emissive_dy).rgb);
     }
-    frag_emissive = max(vec4(emissive_out, 0.0), vec4(0.0));
+    frag_emissive = max(vec4(emissive_out, vary_body_skin * 0.5), vec4(0.0));       // (alpha 0.5: skin, read only for the optional skin effects)
 #endif
 }

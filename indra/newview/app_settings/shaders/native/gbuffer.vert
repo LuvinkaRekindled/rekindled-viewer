@@ -11,6 +11,7 @@ layout(location = 2) out vec2 vary_texcoord0;
 layout(location = 3) flat out uint vary_slot;
 layout(location = 4) out vec3 vary_normal;
 layout(location = 5) flat out float vary_cutoff;
+layout(location = 5, component = 1) flat out float vary_body_skin;     // 1: the draw shows a baked body texture (the row's flag 4096): the fragment program marks its pixels as skin
 #ifdef GB_MATERIAL
 // a legacy material draw (the materials family): tangent frame and the second and third texture coordinates for the maps, the slots of the maps, and the draw's own values
 layout(location = 6) out vec3 vary_tangent;
@@ -148,6 +149,7 @@ void main()
     vary_slot = row_texture_slot(row, position.w);
 #endif
     vary_cutoff = row.cutoff;
+    vary_body_skin = (row.flags & 4096u) != 0u ? 1.0 : 0.0;
 #ifdef GB_MATERIAL
     vary_specular = row.specular;
     vary_matparams = vec2(row.envIntensity, row.brightness);

@@ -11,6 +11,25 @@
 		<string>FSLimitTextureVRAMUsage</string>
 		<string>FSRenderVignette</string>
 		<string>FullScreen</string>
+		<string>RKContactShadowLength</string>
+		<string>RKContactShadowStrength</string>
+		<string>RKContactShadows</string>
+		<string>RKSSRSurfaceTrace</string>
+		<string>RKSSRWaterTrace</string>
+		<string>RKSkinGlow</string>
+		<string>RKSkinGlowDepth</string>
+		<string>RKSkinGlowStrength</string>
+		<string>RKSkinSheen</string>
+		<string>RKSkinSheenStrength</string>
+		<string>RKSkinSoftening</string>
+		<string>RKSkinSofteningRadius</string>
+		<string>RKSkinSofteningStrength</string>
+		<string>RKVkDLSS</string>
+		<string>RKVkDLSSQuality</string>
+		<string>RKVkMirrorQuality</string>
+		<string>RKVkPresentMode</string>
+		<string>RKVkRTWater</string>
+		<string>RKVkRayTracing</string>
 		<string>RenderAnisotropic</string>
 		<string>RenderAttachedLights</string>
 		<string>RenderAttachedParticles</string>

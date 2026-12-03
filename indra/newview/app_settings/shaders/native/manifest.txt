@@ -105,6 +105,11 @@ override | World Depth Snapshot | fullscreen.vert | depth_snap.frag | post | def
 override | Opaque Colour Snapshot | fullscreen.vert | opaque_snap.frag | post | default on
 override | Coverage Clear | fullscreen.vert | coverage_clear.frag | post | default on
 override | Reactive Mask | fullscreen.vert | reactive_mask.frag | post | default on
+override | Skin Soften Across | fullscreen.vert | skin_soften.frag | post | define SKIN_ACROSS=1 | default on
+override | Skin Soften | fullscreen.vert | skin_soften.frag | post | default on
+override | Skin Sheen | fullscreen.vert | skin_sheen.frag | post | default on
+override | Skin Through | fullscreen.vert | skin_through.frag | post | default on
+override | Contact Shadows | fullscreen.vert | contact_shadow.frag | post | default on
 override | Deferred Tonemap Post Process | fullscreen.vert | tonemap.frag | post | default on
 override | No Post Tonemap Post Process | fullscreen.vert | tonemap.frag | post | define NO_POST=1 | default on
 override | Deferred Tonemap Gamma Post Process | fullscreen.vert | tonemap.frag | post | define GAMMA_CORRECT=1 | default on

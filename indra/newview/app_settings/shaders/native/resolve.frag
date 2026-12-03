@@ -431,7 +431,13 @@ void main()
             const float nl = clamp(dot(norm, l), eps, 1.0);
             const float nv = clamp(dot(norm, v), eps, 1.0);
             const float vh = clamp(dot(v, h), eps, 1.0);
-            if (nl > 0.0 && nh > 0.0 && (abl & 2) == 0)
+#ifdef HAS_EMISSIVE
+            // skin under the sheen pass: its highlight is drawn there (skin_sheen.frag), not here (the reflection of the surroundings below stays)
+            const bool sheen_draws = skin_sheen_on != 0 && abs(textureLod(G_TAP(rk_ti_emissiveRect), tc, 0.0).a - 0.5) < 0.1;
+#else
+            const bool sheen_draws = false;
+#endif
+            if (nl > 0.0 && nh > 0.0 && (abl & 2) == 0 && !sheen_draws)
             {
                 const float lit = min(nl * 6.0, 1.0);
                 const float fres = pow(1.0 - vh, 5.0) * 0.4 + 0.5;

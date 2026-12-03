@@ -40,6 +40,7 @@ layout(std140, set = 0, binding = 0) uniform RKLooseUniforms
     float max_probe_lod;
     int cube_snapshot;
     int resolve_dbg;            // live debug view of the resolve (rt-debug.txt resolve_dbg), 0 = none
+    int skin_sheen_on;          // 1: the skin sheen pass draws this view's skin highlights, so a legacy surface marked as skin gets no sun highlight here
     vec4 clipPlane;             // the hero probe fades in across a mirror's clip plane
     int rt_glossy_reflections;  // 0: no traced reflection for this view (the RT Reflection pass did not run), 1-2: it replaces the probe result, 3, 4 and 7, 8: debug views of it
 
