@@ -13,6 +13,9 @@
 		<string>FullScreen</string>
 		<string>RKContactShadowLength</string>
 		<string>RKContactShadowStrength</string>
+		<string>RKFineOcclusion</string>
+		<string>RKFineOcclusionRadius</string>
+		<string>RKFineOcclusionStrength</string>
 		<string>RKContactShadows</string>
 		<string>RKSSRSurfaceTrace</string>
 		<string>RKSSRWaterTrace</string>

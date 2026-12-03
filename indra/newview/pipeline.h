@@ -221,6 +221,8 @@ public:
     bool                    mWorldDepthValid = false;           // <FS> the snapshot was made this frame
     LLRenderTarget          mOpaqueColorMap;                    // <FS> the screen's format, render size: the lit scene colour before the post-deferred geometry (snapshotOpaqueColor)
     LLRenderTarget          mSkinBlur;                          // <FS> two RGBA16F, render size: the skin softening's row sums (colour, albedo); made when the pass first runs, freed with the screen buffers
+    LLRenderTarget          mFineOcclusion;                     // <FS> R16F, half the render size: the fine occlusion before its blur; made when the pass first runs
+    LLRenderTarget          mFineOcclusionBlurred;              // <FS> RGBA16F, half the render size: (1, blurred, 1, 1), upsampled and multiplied into the lightmap
     LLRenderTarget          mReactiveMap;                       // <FS> R8, render size: the upscaler's reactive mask (generateReactiveMask)
     LLRenderTarget          mReactivePrev;                      // <FS> R8, render size: last frame's reactive mask (a pixel a moving blended surface has just left stays marked for a few frames: fsrtrail)
     bool                    mReactiveHave = false;              // <FS> mReactivePrev holds the mask of the frame before

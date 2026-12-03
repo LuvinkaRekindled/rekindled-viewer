@@ -241,6 +241,8 @@ RKShaderProgram            gSkinSoftenProgram;             // <FS> ... and the s
 RKShaderProgram            gSkinSheenProgram;              // <FS> the skin's highlight, added after the softening (native/skin_sheen.frag)
 RKShaderProgram            gSkinThroughProgram;            // <FS> sunlight through thin skin (native/skin_through.frag)
 RKShaderProgram            gContactShadowProgram;          // <FS> the sun's shadow close to its caster (native/contact_shadow.frag)
+RKShaderProgram            gFineOcclusionProgram;          // <FS> small scale ambient occlusion (native/fine_occlusion.frag)
+RKShaderProgram            gFineOcclusionApplyProgram;     // <FS> ... blurred into the lightmap (FINE_APPLY)
 RKShaderProgram            gCoverageClearProgram;          // <FS> sets the blended pass's coverage attachment to 0 (native/coverage_clear.frag)
 RKShaderProgram            gReactiveMaskProgram;           // <FS> the upscaler's reactive mask from the opaque colour and the finished one (native/reactive_mask.frag)
 RKShaderProgram            gWorldDepthSnapProgram;        // <FS> the world pass's depth as a colour texture, for the motion pass (native/depth_snap.frag)
@@ -2060,6 +2062,18 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         if (!gSkinSheenProgram.createShader())
         {
             LL_WARNS("ShaderLoading") << "the skin sheen program was not made; RKSkinSheen does nothing" << LL_ENDL;
+        }
+    }
+
+    if (success)
+    {
+        gFineOcclusionProgram.mName = "Fine Occlusion";        // <FS> native only (family post); optional, setting RKFineOcclusion
+        gFineOcclusionProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
+        gFineOcclusionApplyProgram.mName = "Fine Occlusion Apply";
+        gFineOcclusionApplyProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
+        if (!gFineOcclusionProgram.createShader() || !gFineOcclusionApplyProgram.createShader())
+        {
+            LL_WARNS("ShaderLoading") << "the fine occlusion programs were not made; RKFineOcclusion does nothing" << LL_ENDL;
         }
     }
 
