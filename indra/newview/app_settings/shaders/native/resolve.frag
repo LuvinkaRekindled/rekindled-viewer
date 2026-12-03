@@ -437,7 +437,11 @@ void main()
 #else
             const bool sheen_draws = false;
 #endif
-            if (nl > 0.0 && nh > 0.0 && (abl & 2) == 0 && !sheen_draws)
+            if (highlight_ggx > 0.0 && (abl & 2) == 0 && !sheen_draws)
+            {
+                color += (min(nl * 6.0, 1.0) * scol * 3.0 * highlight_ggx) * sun_light * rk_legacy_ggx(norm, v, l, specular.rgb, glossiness);
+            }
+            else if (nl > 0.0 && nh > 0.0 && (abl & 2) == 0 && !sheen_draws)
             {
                 const float lit = min(nl * 6.0, 1.0);
                 const float fres = pow(1.0 - vh, 5.0) * 0.4 + 0.5;

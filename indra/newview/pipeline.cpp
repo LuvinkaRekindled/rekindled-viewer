@@ -24865,6 +24865,13 @@ void LLPipeline::renderDeferredLighting()
     static LLStaticHashedString skin_sheen_on_s("skin_sheen_on");
     const S32 skin_sheen_on = skin_sheen_draws ? 1 : 0;
 
+    // <FS> better highlights (RKBetterHighlights, off by default): the legacy surfaces' sun, lamp and projector highlights drawn with the glTF terms (rk_legacy_ggx, lib/pbr_core.glsl). Main view only
+    static LLCachedControl<bool> highlights_on(gSavedSettings, "RKBetterHighlights", false);
+    static LLCachedControl<F32> highlights_percent(gSavedSettings, "RKBetterHighlightsStrength", 150.f);
+    static LLStaticHashedString highlight_ggx_s("highlight_ggx");
+    const bool highlights_view = mRT == &mMainRT && !gCubeSnapshot && !sImpostorRender && !sRenderingHUDs;
+    const F32 highlight_ggx = highlights_view && highlights_on ? 0.01f * llclamp((F32)highlights_percent, 0.f, 500.f) : 0.f;      // (to 500: stronger than real for pictures, the user 2026-12-03)
+
     LLRenderTarget *screen_target         = &mRT->screen;
     LLRenderTarget* deferred_light_target = &mRT->deferredLight;
     RKRenderState::DepthReadOnlyScope lighting_depth_read_only{RKRenderState::Keep{}};      // F3.5c: the lighting stage samples the depth and writes none: enabled where it starts, disabled before the geometry that writes it
@@ -25589,6 +25596,7 @@ void LLPipeline::renderDeferredLighting()
             LL_PROFILE_GPU_ZONE("atmospherics");
             bindDeferredShader(soften_shader);
             soften_shader.uniform1i(skin_sheen_on_s, skin_sheen_on);
+            soften_shader.uniform1f(highlight_ggx_s, highlight_ggx);
 
             // <FS> the live debug view of the native resolve (rt-debug.txt resolve_dbg, 0 = none): the program is native only now, so the pass writes it (the loader did on the swap path)
             static LLStaticHashedString resolve_dbg_str("resolve_dbg");
@@ -25667,6 +25675,7 @@ void LLPipeline::renderDeferredLighting()
                 light_rows.clear();
                 bindDeferredShader(light_program);
                 light_program.uniform1i(skin_sheen_on_s, skin_sheen_on);
+                light_program.uniform1f(highlight_ggx_s, highlight_ggx);
 
                 if (mCubeVB.isNull())
                 {
@@ -25862,6 +25871,7 @@ void LLPipeline::renderDeferredLighting()
                     spot_rows.clear();
                     bindDeferredShader(gDeferredSpotLightPullProgram);
                     gDeferredSpotLightPullProgram.uniform1i(skin_sheen_on_s, skin_sheen_on);
+                    gDeferredSpotLightPullProgram.uniform1f(highlight_ggx_s, highlight_ggx);
                     for (LLDrawable::drawable_list_t::iterator iter = spot_lights.begin(); iter != spot_lights.end(); ++iter)
                     {
                         LLDrawable *drawablep = *iter;
@@ -25932,6 +25942,7 @@ void LLPipeline::renderDeferredLighting()
                         // (one program for any number of lights: it loops to light_count, up to the 16 the arrays hold)
                         bindDeferredShader(gDeferredMultiLightProgram);
                         gDeferredMultiLightProgram.uniform1i(skin_sheen_on_s, skin_sheen_on);
+                        gDeferredMultiLightProgram.uniform1f(highlight_ggx_s, highlight_ggx);
                         gDeferredMultiLightProgram.uniform1i(LLShaderMgr::MULTI_LIGHT_COUNT, count);
                         gDeferredMultiLightProgram.uniform4fv(LLShaderMgr::MULTI_LIGHT, count, (F32*)light);
                         gDeferredMultiLightProgram.uniform4fv(LLShaderMgr::MULTI_LIGHT_COL, count, (F32*)col);
@@ -25947,6 +25958,7 @@ void LLPipeline::renderDeferredLighting()
 
                 bindDeferredShader(gDeferredMultiSpotLightProgram);
                 gDeferredMultiSpotLightProgram.uniform1i(skin_sheen_on_s, skin_sheen_on);
+                gDeferredMultiSpotLightProgram.uniform1f(highlight_ggx_s, highlight_ggx);
 
                 gDeferredMultiSpotLightProgram.enableTexture(LLShaderMgr::DEFERRED_PROJECTION);
 

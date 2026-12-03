@@ -2358,11 +2358,50 @@ If you do not understand the distinction then leave this control alone."
        word_wrap="true">
         Contact shadows need shadows on and ray traced shadows off. Fine occlusion needs Ambient Occlusion.
       </text>
+      <text
+       type="string"
+       length="1"
+       follows="left|top"
+       font="SansSerif"
+       font.style="BOLD"
+       height="16"
+       layout="topleft"
+       left="280"
+       name="RKRealismSurfaceHeading"
+       top_pad="8"
+       width="200">
+        Surfaces
+      </text>
+      <check_box
+       control_name="RKBetterHighlights"
+       height="16"
+       label="Better highlights"
+       layout="topleft"
+       left="280"
+       name="RKBetterHighlights"
+       tool_tip="Shine from the sun, lamps and projectors on solid shiny surfaces that use the older (not PBR) materials is drawn the way PBR draws it: tighter centres with softer edges. Surfaces without shine do not change."
+       top_pad="8"
+       width="240"/>
+      <slider
+       control_name="RKBetterHighlightsStrength"
+       decimal_digits="0"
+       follows="left|top"
+       height="16"
+       increment="10"
+       label="Strength (%):"
+       label_width="85"
+       layout="topleft"
+       left="290"
+       max_val="500"
+       min_val="0"
+       name="RKBetterHighlightsStrength"
+       top_pad="6"
+       width="235"/>
       <view_border
        bevel_style="none"
        border_thickness="1"
        follows="left|top"
-       height="296"
+       height="310"
        layout="topleft"
        left="265"
        name="RKRealismDivide"

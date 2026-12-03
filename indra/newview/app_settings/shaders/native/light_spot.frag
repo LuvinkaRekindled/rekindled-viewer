@@ -227,7 +227,12 @@ void main()
             final_color += s.diffuse * amb_rgb * max(dot(-l, s.n), 0.0);
         }
 
-        if (s.spec.a > 0.0 && dlit != vec3(0.0))
+        if (highlight_ggx > 0.0 && s.spec.a > 0.0 && dlit != vec3(0.0))
+        {
+            const vec3 mirrored = rk_legacy_ggx(s.n, s.v, l, s.spec.rgb, s.spec.a);
+            final_color += clamp(dlit * mirrored * (min(nl * 6.0, 1.0) * dist_atten * 3.25 * shadow * highlight_ggx), vec3(0.0), vec3(1.0));
+        }
+        else if (s.spec.a > 0.0 && dlit != vec3(0.0))
         {
             dlit *= min(nl * 6.0, 1.0) * dist_atten;
             const vec3 h = normalize(l + s.v);

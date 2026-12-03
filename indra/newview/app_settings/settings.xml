@@ -2623,6 +2623,28 @@
       <key>Value</key>
       <integer>0</integer>
     </map>
+    <key>RKBetterHighlights</key>
+    <map>
+      <key>Comment</key>
+      <string>Optional effect (Realism): the sun, lamp and projector highlights of solid shiny surfaces on the older materials drawn with the model PBR surfaces use.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>Boolean</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
+    <key>RKBetterHighlightsStrength</key>
+    <map>
+      <key>Comment</key>
+      <string>Better highlights: strength in percent.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>F32</string>
+      <key>Value</key>
+      <real>150</real>
+    </map>
     <key>RKContactShadows</key>
     <map>
       <key>Comment</key>

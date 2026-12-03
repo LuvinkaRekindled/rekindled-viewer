@@ -48,3 +48,14 @@ vec3 pbr_punctual(PbrSurface s, vec3 l, out float nl)
     const float distribution = s.a2 / (PBR_PI * f * f);
     return (vec3(1.0) - fresnel) * s.diffuse * (1.0 / PBR_PI) + fresnel * (gl * s.gv * distribution / (4.0 * nl * s.nv));
 }
+
+// the highlight of a legacy surface by the glTF terms (the "better highlights" option, doc/vulkan/PLAN-better-highlights.md), per unit of light: the roughness whose peak is about as wide as the old table's
+// lobe (a Blinn-Phong exponent of gloss^2 * 368, RenderSpecularExponent), the shine colour (linear) as the reflectance at a fifth (the peak then comes out about as bright as the old one)
+vec3 rk_legacy_ggx(vec3 n, vec3 v, vec3 l, vec3 shine, float gloss)
+{
+    const float exponent = gloss * gloss * 368.0;
+    const PbrSurface s = pbr_surface(n, v, vec3(0.0), shine * 0.2, pow(2.0 / (exponent + 2.0), 0.25));
+    float nl;
+    const vec3 punctual = pbr_punctual(s, l, nl);
+    return clamp(nl * punctual, vec3(0.0), vec3(10.0));
+}
