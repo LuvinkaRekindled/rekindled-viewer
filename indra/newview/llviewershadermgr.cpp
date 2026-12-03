@@ -236,6 +236,11 @@ RKShaderProgram            gExposureProgramNoFade;
 RKShaderProgram            gLuminanceProgram;
 RKShaderProgram            gMotionVectorProgram;
 RKShaderProgram            gOpaqueSnapProgram;             // <FS> the lit scene colour before the post-deferred geometry (native/opaque_snap.frag)
+RKShaderProgram            gSkinSoftenAcrossProgram;       // <FS> the skin softening's first direction (native/skin_soften.frag, SKIN_ACROSS)
+RKShaderProgram            gSkinSoftenProgram;             // <FS> ... and the second, blended over the lit picture (doc/vulkan/PLAN-skin-trial.md)
+RKShaderProgram            gSkinSheenProgram;              // <FS> the skin's highlight, added after the softening (native/skin_sheen.frag)
+RKShaderProgram            gSkinThroughProgram;            // <FS> sunlight through thin skin (native/skin_through.frag)
+RKShaderProgram            gContactShadowProgram;          // <FS> the sun's shadow close to its caster (native/contact_shadow.frag)
 RKShaderProgram            gCoverageClearProgram;          // <FS> sets the blended pass's coverage attachment to 0 (native/coverage_clear.frag)
 RKShaderProgram            gReactiveMaskProgram;           // <FS> the upscaler's reactive mask from the opaque colour and the finished one (native/reactive_mask.frag)
 RKShaderProgram            gWorldDepthSnapProgram;        // <FS> the world pass's depth as a colour texture, for the motion pass (native/depth_snap.frag)
@@ -2034,6 +2039,48 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         gOpaqueSnapProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
         success = gOpaqueSnapProgram.createShader();
         llassert(success);
+    }
+
+    if (success)
+    {
+        gSkinSoftenAcrossProgram.mName = "Skin Soften Across";
+        gSkinSoftenAcrossProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
+        gSkinSoftenProgram.mName = "Skin Soften";       // <FS> native only (native/manifest.txt, family post); optional, setting RKSkinSoftening
+        gSkinSoftenProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
+        if (!gSkinSoftenAcrossProgram.createShader() || !gSkinSoftenProgram.createShader())
+        {
+            LL_WARNS("ShaderLoading") << "the skin softening program was not made; RKSkinSoftening does nothing" << LL_ENDL;      // (a failure here must not stop the programs that follow)
+        }
+    }
+
+    if (success)
+    {
+        gSkinSheenProgram.mName = "Skin Sheen";         // <FS> native only (family post); optional, setting RKSkinSheen
+        gSkinSheenProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
+        if (!gSkinSheenProgram.createShader())
+        {
+            LL_WARNS("ShaderLoading") << "the skin sheen program was not made; RKSkinSheen does nothing" << LL_ENDL;
+        }
+    }
+
+    if (success)
+    {
+        gContactShadowProgram.mName = "Contact Shadows";        // <FS> native only (family post); optional, setting RKContactShadows
+        gContactShadowProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
+        if (!gContactShadowProgram.createShader())
+        {
+            LL_WARNS("ShaderLoading") << "the contact shadow program was not made; RKContactShadows does nothing" << LL_ENDL;
+        }
+    }
+
+    if (success)
+    {
+        gSkinThroughProgram.mName = "Skin Through";     // <FS> native only (family post); optional, setting RKSkinGlow
+        gSkinThroughProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
+        if (!gSkinThroughProgram.createShader())
+        {
+            LL_WARNS("ShaderLoading") << "the skin through light program was not made; RKSkinGlow does nothing" << LL_ENDL;
+        }
     }
 
     if (success)

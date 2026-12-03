@@ -12,6 +12,7 @@ layout(location = 2) in vec2 vary_texcoord0;
 layout(location = 3) flat in uint vary_slot;
 layout(location = 4) in vec3 vary_normal;
 layout(location = 5) flat in float vary_cutoff;
+layout(location = 5, component = 1) flat in float vary_body_skin;
 layout(location = 6) in vec3 vary_tangent;
 layout(location = 7) flat in float vary_sign;
 layout(location = 8) in vec2 vary_texcoord1;
@@ -83,6 +84,6 @@ void main()
     frag_spec = max(vec4(spec.rgb, glossiness), vec4(0.0));
     frag_normal = vec4(norm.xy / sqrt(8.0 * norm.z + 8.0) + 0.5, env, 0.34);
 #if defined(HAS_EMISSIVE)
-    frag_emissive = vec4(0.0);
+    frag_emissive = vec4(0.0, 0.0, 0.0, vary_body_skin * 0.5);       // (alpha 0.5: skin, read only for the optional skin effects)
 #endif
 }

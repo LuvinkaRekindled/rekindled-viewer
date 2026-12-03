@@ -10,6 +10,7 @@ layout(location = 1) in vec4 vertex_color;
 layout(location = 2) in vec2 vary_texcoord0;
 layout(location = 3) flat in uint vary_slot;
 layout(location = 4) in vec3 vary_normal;
+layout(location = 5, component = 1) flat in float vary_body_skin;
 
 #ifdef GB_MOTION
 #include "lib/motion.glsl"
@@ -41,6 +42,6 @@ void main()
     // the octahedral encoding of the viewer (encodeNormal in globalF.glsl)
     frag_normal = vec4(n.xy / sqrt(8.0 * n.z + 8.0) + 0.5, vertex_color.a, 0.34);
 #if defined(HAS_EMISSIVE)
-    frag_emissive = vec4(0.0);
+    frag_emissive = vec4(0.0, 0.0, 0.0, vary_body_skin * 0.5);       // (alpha 0.5: skin, read only for the optional skin effects)
 #endif
 }

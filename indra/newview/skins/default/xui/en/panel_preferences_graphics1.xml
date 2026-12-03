@@ -2079,6 +2079,191 @@ If you do not understand the distinction then leave this control alone."
         Some of these options take effect after restarting the viewer.
       </text>
     </panel>
+
+<!--Realism (experimental): optional looks, all off by default, so the picture is the normal one until one is switched on-->
+    <panel
+     top_pad="5"
+     bottom="-1"
+     left="1"
+     right="-1"
+     follows="all"
+     label="Realism"
+     name="Realism panel" >
+      <text
+       type="string"
+       length="1"
+       follows="left|top"
+       height="32"
+       layout="topleft"
+       left="10"
+       name="RKRealismNote"
+       top="16"
+       width="440"
+       word_wrap="true">
+        Experimental effects, all off by default. They show best close up and in photos. Changes apply at once.
+      </text>
+      <check_box
+       control_name="RKSkinSoftening"
+       height="16"
+       label="Skin softening"
+       layout="topleft"
+       left="10"
+       name="RKSkinSoftening"
+       tool_tip="Light that falls on skin comes out a little way off, as in real skin: softer, warmer shadow edges. Textures, freckles and makeup stay sharp. Works on bake on mesh skin."
+       top_pad="8"
+       width="400"/>
+      <slider
+       control_name="RKSkinSofteningStrength"
+       decimal_digits="0"
+       follows="left|top"
+       height="16"
+       increment="5"
+       label="Strength (%):"
+       label_width="90"
+       layout="topleft"
+       left="30"
+       max_val="100"
+       min_val="0"
+       name="RKSkinSofteningStrength"
+       top_pad="6"
+       width="330"/>
+      <slider
+       control_name="RKSkinSofteningRadius"
+       decimal_digits="1"
+       follows="left|top"
+       height="16"
+       increment="0.5"
+       label="Spread (mm):"
+       label_width="90"
+       layout="topleft"
+       left="30"
+       max_val="20"
+       min_val="1"
+       name="RKSkinSofteningRadius"
+       tool_tip="How far red light spreads inside the skin."
+       top_pad="4"
+       width="330"/>
+      <check_box
+       control_name="RKSkinSheen"
+       height="16"
+       label="Skin sheen"
+       layout="topleft"
+       left="10"
+       name="RKSkinSheen"
+       tool_tip="A skin highlight from the sun and nearby lights, the same on head and body. It follows the surface's shine map where there is one, and takes the place of that map's own highlight on skin."
+       top_pad="14"
+       width="400"/>
+      <slider
+       control_name="RKSkinSheenStrength"
+       decimal_digits="0"
+       follows="left|top"
+       height="16"
+       increment="5"
+       label="Strength (%):"
+       label_width="90"
+       layout="topleft"
+       left="30"
+       max_val="250"
+       min_val="0"
+       name="RKSkinSheenStrength"
+       top_pad="6"
+       width="330"/>
+      <check_box
+       control_name="RKSkinGlow"
+       height="16"
+       label="Light through thin skin (ears, fingers)"
+       layout="topleft"
+       left="10"
+       name="RKSkinGlow"
+       tool_tip="Sunlight comes through thin parts lit from behind, mostly red. The sun only. Needs shadows; not with ray traced shadows."
+       top_pad="14"
+       width="400"/>
+      <slider
+       control_name="RKSkinGlowStrength"
+       decimal_digits="0"
+       follows="left|top"
+       height="16"
+       increment="5"
+       label="Strength (%):"
+       label_width="90"
+       layout="topleft"
+       left="30"
+       max_val="250"
+       min_val="0"
+       name="RKSkinGlowStrength"
+       top_pad="6"
+       width="330"/>
+      <slider
+       control_name="RKSkinGlowDepth"
+       decimal_digits="1"
+       follows="left|top"
+       height="16"
+       increment="0.5"
+       label="Depth (mm):"
+       label_width="90"
+       layout="topleft"
+       left="30"
+       max_val="30"
+       min_val="2"
+       name="RKSkinGlowDepth"
+       tool_tip="How far red light travels through the skin."
+       top_pad="4"
+       width="330"/>
+      <check_box
+       control_name="RKContactShadows"
+       height="16"
+       label="Contact shadows (sun and moon)"
+       layout="topleft"
+       left="10"
+       name="RKContactShadows"
+       tool_tip="Adds the small shadows close to what casts them (a collar, strap or necklace), which the normal shadows lose. Only what is on screen casts, and see-through surfaces take no part. Looks best on skin together with skin softening."
+       top_pad="14"
+       width="400"/>
+      <slider
+       control_name="RKContactShadowStrength"
+       decimal_digits="0"
+       follows="left|top"
+       height="16"
+       increment="5"
+       label="Strength (%):"
+       label_width="90"
+       layout="topleft"
+       left="30"
+       max_val="100"
+       min_val="0"
+       name="RKContactShadowStrength"
+       top_pad="6"
+       width="330"/>
+      <slider
+       control_name="RKContactShadowLength"
+       decimal_digits="0"
+       follows="left|top"
+       height="16"
+       increment="5"
+       label="Length (mm):"
+       label_width="90"
+       layout="topleft"
+       left="30"
+       max_val="150"
+       min_val="10"
+       name="RKContactShadowLength"
+       tool_tip="How far toward the sun something may be and still cast one of these shadows."
+       top_pad="4"
+       width="330"/>
+      <text
+       type="string"
+       length="1"
+       follows="left|top"
+       height="32"
+       layout="topleft"
+       left="10"
+       name="RKRealismNeedsNote"
+       top_pad="14"
+       width="440"
+       word_wrap="true">
+        The skin effects need HDR. Light through thin skin and contact shadows need shadows on and ray traced shadows off.
+      </text>
+    </panel>
 </tab_container>
 
 <!-- These two check boxes are dummies and will never be displayed.  They are here so the control variables

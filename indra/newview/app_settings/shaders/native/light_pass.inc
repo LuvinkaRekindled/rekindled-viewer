@@ -22,6 +22,7 @@ layout(std140, set = 0, binding = 0) uniform RKLooseUniforms
 #endif
     mat4 inv_proj;
     vec2 screen_res;
+    int skin_sheen_on;              // 1: the skin sheen pass draws this view's skin highlights, so a legacy surface marked as skin gets none here (doc/vulkan/PLAN-skin-trial.md)
 
 #ifdef LIGHT_MULTI
     int light_count;
@@ -58,6 +59,9 @@ layout(std140, set = 0, binding = 5) uniform RKLooseDraw
     uint rk_ti_diffuseRect;
     uint rk_ti_specularRect;
     uint rk_ti_lightFunc;
+#ifdef HAS_EMISSIVE
+    uint rk_ti_emissiveRect;        // alpha 0.5 = skin (read only when skin_sheen_on)
+#endif
 #if defined(LIGHT_SPOT) || defined(LIGHT_MULTI_SPOT)
     uint rk_ti_lightMap;            // the spot shadows (b and a)
 #endif

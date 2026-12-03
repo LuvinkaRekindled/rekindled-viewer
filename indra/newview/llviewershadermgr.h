@@ -241,6 +241,11 @@ extern RKShaderProgram         gExposureProgramNoFade;
 extern RKShaderProgram         gLuminanceProgram;
 extern RKShaderProgram         gMotionVectorProgram;
 extern RKShaderProgram         gOpaqueSnapProgram;            // <FS> the lit scene colour before the post-deferred geometry (opaque_snap.frag)
+extern RKShaderProgram         gSkinSoftenAcrossProgram;      // <FS> the skin softening pass (skin_soften.frag): along the rows
+extern RKShaderProgram         gSkinSoftenProgram;            // <FS> ... and down the columns, over the picture
+extern RKShaderProgram         gSkinSheenProgram;             // <FS> the skin's highlight (skin_sheen.frag)
+extern RKShaderProgram         gSkinThroughProgram;           // <FS> sunlight through thin skin (skin_through.frag)
+extern RKShaderProgram         gContactShadowProgram;         // <FS> contact shadows (contact_shadow.frag)
 extern RKShaderProgram         gCoverageClearProgram;         // <FS> sets the blended pass's coverage attachment to 0 (coverage_clear.frag)
 extern RKShaderProgram         gReactiveMaskProgram;          // <FS> the upscaler's reactive mask (reactive_mask.frag)
 extern RKShaderProgram         gWorldDepthSnapProgram;       // <FS> the world pass's depth as a colour texture (depth_snap.frag)

@@ -1462,6 +1462,10 @@ bool LLRenderPass::pbrAlphaEntry(const RKDrawBatch& params, RKVkBridge::GeoEntry
     e.mColorOffset = vb->getOffset(LLVertexBuffer::TYPE_COLOR);
     e.mTangentOffset = vb->getOffset(LLVertexBuffer::TYPE_TANGENT);
     e.mEmissiveOffset = vb->hasDataType(LLVertexBuffer::TYPE_EMISSIVE) ? vb->getOffset(LLVertexBuffer::TYPE_EMISSIVE) : 0;       // S5e: the glow draw
+    if (params.mBodySkin)
+    {
+        e.mFlags |= RKVkBridge::GEO_BODY_SKIN;
+    }
     if (rigged)
     {
         e.mFlags |= RKVkBridge::GEO_RIGGED;
@@ -1558,6 +1562,10 @@ bool LLRenderPass::geometryEntry(const RKDrawBatch& params, const RKGeometryPass
         }
     }
     e.mFlags |= (U32)params.mTieRank << 16;       // the size rank of the tie break of nearly coplanar surfaces (rkreversez.h): bits 16 to 22 of the row's flags
+    if (params.mBodySkin)
+    {
+        e.mFlags |= RKVkBridge::GEO_BODY_SKIN;
+    }
     if (!materials && params.mTextureList.size() > 1)
     {
         for (size_t t = 0; t < params.mTextureList.size() && t < 4; ++t)

@@ -47,6 +47,7 @@
 #include "lleventtimer.h"
 #include "llfeaturemanager.h"
 #include "llfocusmgr.h"
+#include "rkvkbridge.h" // <RK/> whether ray traced shadows are on, for the Realism tab
 //#include "llfirstuse.h"
 #include "llfloaterreg.h"
 #include "llfloaterabout.h"
@@ -4019,15 +4020,34 @@ bool LLPanelPreferenceGraphics::postBuild()
 }
 void LLPanelPreferenceGraphics::draw()
 {
-    // <FS> DLSS-NR: the checkbox is enabled only when DLSS is on and the device said the feature is usable (the DLL next to the viewer, an RTX 50 card, driver 615+)
-    static LLCachedControl<bool> vk_dlss(gSavedSettings, "RKVkDLSS", false);
-    for (const char* name : { "RKVkNeuralRenderMode", "RKVkNeuralRenderModeText" })
+    // <FS> the Realism tab: the three skin effects need HDR (the G-buffer's skin mark lives in the float emissive target); the light through thin skin and the contact shadows need the sun's shadow maps
+    // (shadows on, not ray traced ones). A slider also needs its own check box
+    static LLCachedControl<bool> hdr(gSavedSettings, "RenderHDREnabled", true);
+    static LLCachedControl<S32> shadow_detail(gSavedSettings, "RenderShadowDetail", 2);
+    static LLCachedControl<bool> soften_on(gSavedSettings, "RKSkinSoftening", false);
+    static LLCachedControl<bool> sheen_on(gSavedSettings, "RKSkinSheen", false);
+    static LLCachedControl<bool> glow_on(gSavedSettings, "RKSkinGlow", false);
+    static LLCachedControl<bool> contact_on(gSavedSettings, "RKContactShadows", false);
+    const bool cascades = shadow_detail() > 0 && RKVkBridge::rtShadowMode() == 0;
+    const bool glow_possible = hdr() && cascades;
+    const auto enable = [this](const char* name, bool on)
     {
-        if (LLView* nr = findChild<LLView>(name))
+        if (LLView* view = findChild<LLView>(name))
         {
-            nr->setEnabled(vk_dlss() && gDeviceCaps.mHasNeuralRender);
+            view->setEnabled(on);
         }
-    }
+    };
+    enable("RKSkinSoftening", hdr());
+    enable("RKSkinSofteningStrength", hdr() && soften_on());
+    enable("RKSkinSofteningRadius", hdr() && soften_on());
+    enable("RKSkinSheen", hdr());
+    enable("RKSkinSheenStrength", hdr() && sheen_on());
+    enable("RKSkinGlow", glow_possible);
+    enable("RKSkinGlowStrength", glow_possible && glow_on());
+    enable("RKSkinGlowDepth", glow_possible && glow_on());
+    enable("RKContactShadows", cascades);
+    enable("RKContactShadowStrength", cascades && contact_on());
+    enable("RKContactShadowLength", cascades && contact_on());
     LLPanelPreference::draw();
 }
 

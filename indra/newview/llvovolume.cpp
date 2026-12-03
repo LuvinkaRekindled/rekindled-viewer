@@ -6340,9 +6340,17 @@ void LLVolumeGeometryManager::registerFace(LLSpatialGroup* group, LLFace* facep,
         }
     }
 
+    // the skin mark (doc/vulkan/PLAN-skin-trial.md): the face shows a baked body texture. A bake on mesh face keeps the bake's magic id (changeTEImage swaps only the image); a glTF face names it as its base colour.
+    // Head, upper, lower, the left arm and leg, and the three aux bakes are skin (aux: mesh heads put ears with their own skin there, e.g. Evo X compatible ones; the user 2026-12-02. Aux is free for anything, so
+    // something that is not skin can end up marked); eyes, hair and skirt are not
+    const LLUUID& base_id = gltf_mat ? gltf_mat->mTextureId[LLGLTFMaterial::GLTF_TEXTURE_INFO_BASE_COLOR] : te->getID();
+    const U8 body_skin = (base_id == IMG_USE_BAKED_HEAD || base_id == IMG_USE_BAKED_UPPER || base_id == IMG_USE_BAKED_LOWER || base_id == IMG_USE_BAKED_LEFTARM || base_id == IMG_USE_BAKED_LEFTLEG
+                          || base_id == IMG_USE_BAKED_AUX1 || base_id == IMG_USE_BAKED_AUX2 || base_id == IMG_USE_BAKED_AUX3) ? 1 : 0;
+
     if (info &&
         info->mVertexBuffer == facep->getVertexBuffer() &&
         info->mEnd == facep->getGeomIndex()-1 &&
+        info->mBodySkin == body_skin &&
         (LLPipeline::sTextureBindTest || draw_vec[idx]->mTexture == tex || batchable) &&
 #if LL_DARWIN
         info->mEnd - draw_vec[idx]->mStart + facep->getGeomCount() <= (U32) gDeviceCaps.mVertexRangeLimit &&
@@ -6381,6 +6389,7 @@ void LLVolumeGeometryManager::registerFace(LLSpatialGroup* group, LLFace* facep,
 
         draw_vec.push_back(draw_info);
         draw_info->mMeshLevel = mesh_level;
+        draw_info->mBodySkin = body_skin;
         draw_info->mTextureMatrix = tex_mat;
         draw_info->mModelMatrix = model_mat;
         {

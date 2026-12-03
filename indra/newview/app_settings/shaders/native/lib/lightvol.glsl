@@ -57,6 +57,13 @@ void light_surface_material(vec2 uv, inout LightSurface s)
     {
         s.diffuse = srgb_to_linear(albedo.rgb);
         s.spec = vec4(srgb_to_linear(spec.rgb), spec.a);
+#ifdef HAS_EMISSIVE
+        // skin under the sheen pass: its highlight is drawn there (skin_sheen.frag, which reads the same shine map), not here
+        if (skin_sheen_on != 0 && abs(textureLod(LV_TAP(rk_ti_emissiveRect), uv, 0.0).a - 0.5) < 0.1)
+        {
+            s.spec = vec4(0.0);
+        }
+#endif
     }
 }
 
