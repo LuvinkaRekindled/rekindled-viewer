@@ -82,7 +82,11 @@ vec3 light_legacy(LightSurface s, vec3 lv, float dist, vec3 light_color, float f
     const vec3 l = normalize(lv);
     const float nl = clamp(dot(s.n, l), 1e-6, 1.0);
     vec3 col = light_color * (nl * atten) * s.diffuse;
-    if (s.spec.a > 0.0)
+    if (highlight_ggx > 0.0 && s.spec.a > 0.0)
+    {
+        col += (min(nl * 6.0, 1.0) * atten * 3.25 * highlight_ggx) * light_color * rk_legacy_ggx(s.n, s.v, l, s.spec.rgb, s.spec.a);
+    }
+    else if (s.spec.a > 0.0)
     {
         const vec3 h = normalize(l + s.v);
         const float nh = clamp(dot(s.n, h), 1e-6, 1.0);

@@ -4053,6 +4053,8 @@ void LLPanelPreferenceGraphics::draw()
     enable("RKFineOcclusion", ssao());
     enable("RKFineOcclusionStrength", ssao() && fine_on());
     enable("RKFineOcclusionRadius", ssao() && fine_on());
+    static LLCachedControl<bool> highlights_on(gSavedSettings, "RKBetterHighlights", false);
+    enable("RKBetterHighlightsStrength", highlights_on());
     LLPanelPreference::draw();
 }
 

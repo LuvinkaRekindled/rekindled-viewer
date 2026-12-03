@@ -11,6 +11,8 @@
 		<string>FSLimitTextureVRAMUsage</string>
 		<string>FSRenderVignette</string>
 		<string>FullScreen</string>
+		<string>RKBetterHighlights</string>
+		<string>RKBetterHighlightsStrength</string>
 		<string>RKContactShadowLength</string>
 		<string>RKContactShadowStrength</string>
 		<string>RKFineOcclusion</string>

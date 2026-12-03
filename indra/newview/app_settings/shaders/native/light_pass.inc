@@ -23,6 +23,7 @@ layout(std140, set = 0, binding = 0) uniform RKLooseUniforms
     mat4 inv_proj;
     vec2 screen_res;
     int skin_sheen_on;              // 1: the skin sheen pass draws this view's skin highlights, so a legacy surface marked as skin gets none here (doc/vulkan/PLAN-skin-trial.md)
+    float highlight_ggx;        // above 0: a legacy highlight is drawn with the glTF terms (rk_legacy_ggx, lib/pbr_core.glsl) at this strength
 
 #ifdef LIGHT_MULTI
     int light_count;
