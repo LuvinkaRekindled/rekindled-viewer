@@ -4048,6 +4048,11 @@ void LLPanelPreferenceGraphics::draw()
     enable("RKContactShadows", cascades);
     enable("RKContactShadowStrength", cascades && contact_on());
     enable("RKContactShadowLength", cascades && contact_on());
+    static LLCachedControl<bool> ssao(gSavedSettings, "RenderDeferredSSAO", true);
+    static LLCachedControl<bool> fine_on(gSavedSettings, "RKFineOcclusion", false);
+    enable("RKFineOcclusion", ssao());
+    enable("RKFineOcclusionStrength", ssao() && fine_on());
+    enable("RKFineOcclusionRadius", ssao() && fine_on());
     LLPanelPreference::draw();
 }
 

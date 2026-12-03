@@ -1592,6 +1592,8 @@ void LLPipeline::releaseScreenBuffers()
     mWorldDepthValid = false;
     mOpaqueColorMap.release();
     mSkinBlur.release();
+    mFineOcclusion.release();
+    mFineOcclusionBlurred.release();
 
     mReactiveMap.release();
     mReactivePrev.release();
@@ -24852,7 +24854,7 @@ void LLPipeline::renderDeferredLighting()
     static LLCachedControl<F32> skin_softening_percent(gSavedSettings, "RKSkinSofteningStrength", 100.f);
     static LLCachedControl<F32> skin_softening_mm(gSavedSettings, "RKSkinSofteningRadius", 7.f);
     static LLCachedControl<bool> skin_sheen_enabled(gSavedSettings, "RKSkinSheen", false);
-    static LLCachedControl<F32> skin_sheen_percent(gSavedSettings, "RKSkinSheenStrength", 100.f);
+    static LLCachedControl<F32> skin_sheen_percent(gSavedSettings, "RKSkinSheenStrength", 50.f);
     static LLCachedControl<bool> skin_glow_on(gSavedSettings, "RKSkinGlow", false);
     static LLCachedControl<F32> skin_glow_percent(gSavedSettings, "RKSkinGlowStrength", 125.f);
     static LLCachedControl<F32> skin_glow_mm(gSavedSettings, "RKSkinGlowDepth", 10.f);
@@ -25287,6 +25289,76 @@ void LLPipeline::renderDeferredLighting()
                 mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
                 unbindDeferredShader(gContactShadowProgram);
                 gRender.setSceneBlendType(LLRender::BT_ALPHA);
+            }
+        }
+
+        // <FS> fine occlusion (fine_occlusion.frag; RKFineOcclusion, percent and radius in mm, off by default). Made in a target of its own, then blurred and multiplied into the occlusion channel of the
+        // finished lightmap, which the lighting reads for the ambient light. The main view only; needs the Ambient Occlusion setting
+        {
+            static LLCachedControl<bool> fine_on(gSavedSettings, "RKFineOcclusion", false);
+            static LLCachedControl<F32> fine_percent(gSavedSettings, "RKFineOcclusionStrength", 100.f);
+            static LLCachedControl<F32> fine_mm(gSavedSettings, "RKFineOcclusionRadius", 50.f);
+            if (fine_on && fine_percent > 0.f && mRT == &mMainRT && !gCubeSnapshot && !sImpostorRender && !sRenderingHUDs && RenderDeferredSSAO && gFineOcclusionProgram.isComplete()
+                && gFineOcclusionApplyProgram.isComplete() && gNativeLightUpsampleProgram.isComplete() && deferred_light_target->isComplete())
+            {
+                // computed at half resolution, then upsampled along the surfaces
+                const U32 width = deferred_light_target->getWidth(), height = deferred_light_target->getHeight();
+                const U32 half_width = (width + 1) / 2, half_height = (height + 1) / 2;
+                if (mFineOcclusion.getWidth() != half_width || mFineOcclusion.getHeight() != half_height || !mFineOcclusionBlurred.isComplete())
+                {
+                    mFineOcclusion.release();
+                    mFineOcclusionBlurred.release();
+                    if (!mFineOcclusion.allocate(half_width, half_height, TexelFormat::R16F) || !mFineOcclusionBlurred.allocate(half_width, half_height, TexelFormat::RGBA16F))
+                    {
+                        mFineOcclusion.release();
+                        mFineOcclusionBlurred.release();
+                    }
+                }
+                if (mFineOcclusion.isComplete() && mFineOcclusionBlurred.isComplete())
+                {
+                    LL_PROFILE_GPU_ZONE("fine occlusion");
+                    static LLStaticHashedString radius_s("occlusion_radius"), strength_s("occlusion_strength");
+                    const F32 strength = 0.01f * llclamp((F32)fine_percent, 0.f, 100.f);
+                    const F32 radius = 0.001f * llclamp((F32)fine_mm, 2.f, 200.f);
+                    RKRenderState::DepthReadOnlyScope depth_read_only(true);        // (samples the depth, writes none)
+                    RKRenderState::DepthScope depth(false);
+                    {
+                        RenderPassScope pass(mFineOcclusion, RenderPass::Clear(1, 1, 1, 1, ClearBits::Color));
+                        RKRenderState::BlendScope blend(false);
+                        bindDeferredShader(gFineOcclusionProgram);
+                        gFineOcclusionProgram.uniform1f(radius_s, radius);
+                        gFineOcclusionProgram.uniform1f(strength_s, strength);
+                        mScreenTriangleVB->setBuffer();
+                        mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+                        unbindDeferredShader(gFineOcclusionProgram);
+                    }
+                    {
+                        RenderPassScope pass(mFineOcclusionBlurred, RenderPass::Clear(1, 1, 1, 1, ClearBits::Color));
+                        RKRenderState::BlendScope blend(false);
+                        bindDeferredShader(gFineOcclusionApplyProgram);
+                        gFineOcclusionApplyProgram.bindTexture(LLShaderMgr::DIFFUSE_MAP, &mFineOcclusion, false, LLTexUnit::TFO_POINT);
+                        gFineOcclusionApplyProgram.uniform1f(radius_s, radius);
+                        gFineOcclusionApplyProgram.uniform1f(strength_s, strength);
+                        mScreenTriangleVB->setBuffer();
+                        mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+                        unbindDeferredShader(gFineOcclusionApplyProgram);
+                    }
+                    {
+                        // to full resolution by the half resolution lightmap's upsample (it keeps to the surfaces), multiplied into the lightmap: (1, open, 1, 1) changes g alone
+                        RenderPassScope pass(*deferred_light_target);
+                        RKRenderState::BlendScope blend(true);
+                        gRender.setSceneBlendType(LLRender::BT_MULT);
+                        bindDeferredShader(gNativeLightUpsampleProgram, &mFineOcclusionBlurred);
+                        gNativeLightUpsampleProgram.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, (F32)width, (F32)height);
+                        static const LLStaticHashedString ups_mode_s("ups_mode"), half_offset_s("half_offset");
+                        gNativeLightUpsampleProgram.uniform1i(ups_mode_s, 0);
+                        gNativeLightUpsampleProgram.uniform2f(half_offset_s, 0.f, 0.f);
+                        mScreenTriangleVB->setBuffer();
+                        mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+                        unbindDeferredShader(gNativeLightUpsampleProgram);
+                        gRender.setSceneBlendType(LLRender::BT_ALPHA);
+                    }
+                }
             }
         }
 

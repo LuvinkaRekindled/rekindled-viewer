@@ -2098,9 +2098,23 @@ If you do not understand the distinction then leave this control alone."
        left="10"
        name="RKRealismNote"
        top="16"
-       width="440"
+       width="510"
        word_wrap="true">
         Experimental effects, all off by default. They show best close up and in photos. Changes apply at once.
+      </text>
+      <text
+       type="string"
+       length="1"
+       follows="left|top"
+       font="SansSerif"
+       font.style="BOLD"
+       height="16"
+       layout="topleft"
+       left="10"
+       name="RKRealismSkinHeading"
+       top_pad="10"
+       width="200">
+        Skin
       </text>
       <check_box
        control_name="RKSkinSoftening"
@@ -2111,7 +2125,7 @@ If you do not understand the distinction then leave this control alone."
        name="RKSkinSoftening"
        tool_tip="Light that falls on skin comes out a little way off, as in real skin: softer, warmer shadow edges. Textures, freckles and makeup stay sharp. Works on bake on mesh skin."
        top_pad="8"
-       width="400"/>
+       width="240"/>
       <slider
        control_name="RKSkinSofteningStrength"
        decimal_digits="0"
@@ -2119,14 +2133,14 @@ If you do not understand the distinction then leave this control alone."
        height="16"
        increment="5"
        label="Strength (%):"
-       label_width="90"
+       label_width="85"
        layout="topleft"
-       left="30"
+       left="20"
        max_val="100"
        min_val="0"
        name="RKSkinSofteningStrength"
        top_pad="6"
-       width="330"/>
+       width="235"/>
       <slider
        control_name="RKSkinSofteningRadius"
        decimal_digits="1"
@@ -2134,15 +2148,15 @@ If you do not understand the distinction then leave this control alone."
        height="16"
        increment="0.5"
        label="Spread (mm):"
-       label_width="90"
+       label_width="85"
        layout="topleft"
-       left="30"
+       left="20"
        max_val="20"
        min_val="1"
        name="RKSkinSofteningRadius"
        tool_tip="How far red light spreads inside the skin."
        top_pad="4"
-       width="330"/>
+       width="235"/>
       <check_box
        control_name="RKSkinSheen"
        height="16"
@@ -2151,8 +2165,8 @@ If you do not understand the distinction then leave this control alone."
        left="10"
        name="RKSkinSheen"
        tool_tip="A skin highlight from the sun and nearby lights, the same on head and body. It follows the surface's shine map where there is one, and takes the place of that map's own highlight on skin."
-       top_pad="14"
-       width="400"/>
+       top_pad="10"
+       width="240"/>
       <slider
        control_name="RKSkinSheenStrength"
        decimal_digits="0"
@@ -2160,14 +2174,14 @@ If you do not understand the distinction then leave this control alone."
        height="16"
        increment="5"
        label="Strength (%):"
-       label_width="90"
+       label_width="85"
        layout="topleft"
-       left="30"
+       left="20"
        max_val="250"
        min_val="0"
        name="RKSkinSheenStrength"
        top_pad="6"
-       width="330"/>
+       width="235"/>
       <check_box
        control_name="RKSkinGlow"
        height="16"
@@ -2176,8 +2190,8 @@ If you do not understand the distinction then leave this control alone."
        left="10"
        name="RKSkinGlow"
        tool_tip="Sunlight comes through thin parts lit from behind, mostly red. The sun only. Needs shadows; not with ray traced shadows."
-       top_pad="14"
-       width="400"/>
+       top_pad="10"
+       width="240"/>
       <slider
        control_name="RKSkinGlowStrength"
        decimal_digits="0"
@@ -2185,14 +2199,14 @@ If you do not understand the distinction then leave this control alone."
        height="16"
        increment="5"
        label="Strength (%):"
-       label_width="90"
+       label_width="85"
        layout="topleft"
-       left="30"
+       left="20"
        max_val="250"
        min_val="0"
        name="RKSkinGlowStrength"
        top_pad="6"
-       width="330"/>
+       width="235"/>
       <slider
        control_name="RKSkinGlowDepth"
        decimal_digits="1"
@@ -2200,56 +2214,28 @@ If you do not understand the distinction then leave this control alone."
        height="16"
        increment="0.5"
        label="Depth (mm):"
-       label_width="90"
+       label_width="85"
        layout="topleft"
-       left="30"
+       left="20"
        max_val="30"
        min_val="2"
        name="RKSkinGlowDepth"
        tool_tip="How far red light travels through the skin."
        top_pad="4"
-       width="330"/>
-      <check_box
-       control_name="RKContactShadows"
-       height="16"
-       label="Contact shadows (sun and moon)"
+       width="235"/>
+      <text
+       type="string"
+       length="1"
+       follows="left|top"
+       height="46"
        layout="topleft"
        left="10"
-       name="RKContactShadows"
-       tool_tip="Adds the small shadows close to what casts them (a collar, strap or necklace), which the normal shadows lose. Only what is on screen casts, and see-through surfaces take no part. Looks best on skin together with skin softening."
+       name="RKRealismNeedsNote"
        top_pad="14"
-       width="400"/>
-      <slider
-       control_name="RKContactShadowStrength"
-       decimal_digits="0"
-       follows="left|top"
-       height="16"
-       increment="5"
-       label="Strength (%):"
-       label_width="90"
-       layout="topleft"
-       left="30"
-       max_val="100"
-       min_val="0"
-       name="RKContactShadowStrength"
-       top_pad="6"
-       width="330"/>
-      <slider
-       control_name="RKContactShadowLength"
-       decimal_digits="0"
-       follows="left|top"
-       height="16"
-       increment="5"
-       label="Length (mm):"
-       label_width="90"
-       layout="topleft"
-       left="30"
-       max_val="150"
-       min_val="10"
-       name="RKContactShadowLength"
-       tool_tip="How far toward the sun something may be and still cast one of these shadows."
-       top_pad="4"
-       width="330"/>
+       width="245"
+       word_wrap="true">
+        These need HDR. Light through thin skin also needs shadows on and ray traced shadows off.
+      </text>
       <text
        type="string"
        length="1"
@@ -2257,12 +2243,131 @@ If you do not understand the distinction then leave this control alone."
        height="32"
        layout="topleft"
        left="10"
-       name="RKRealismNeedsNote"
-       top_pad="14"
-       width="440"
+       name="RKRealismGlowNote"
+       top_pad="6"
+       width="245"
        word_wrap="true">
-        The skin effects need HDR. Light through thin skin and contact shadows need shadows on and ray traced shadows off.
+        Recommended to use Skin softening when using Light through thin skin.
       </text>
+      <text
+       type="string"
+       length="1"
+       follows="left|top"
+       font="SansSerif"
+       font.style="BOLD"
+       height="16"
+       layout="topleft"
+       left="280"
+       name="RKRealismShadowHeading"
+       top="58"
+       width="200">
+        Shadows
+      </text>
+      <check_box
+       control_name="RKContactShadows"
+       height="16"
+       label="Contact shadows (sun and moon)"
+       layout="topleft"
+       left="280"
+       name="RKContactShadows"
+       tool_tip="Adds the small shadows close to what casts them (a collar, strap or necklace), which the normal shadows lose. Only what is on screen casts, and see-through surfaces take no part. Looks best on skin together with skin softening."
+       top_pad="10"
+       width="240"/>
+      <slider
+       control_name="RKContactShadowStrength"
+       decimal_digits="0"
+       follows="left|top"
+       height="16"
+       increment="5"
+       label="Strength (%):"
+       label_width="85"
+       layout="topleft"
+       left="290"
+       max_val="100"
+       min_val="0"
+       name="RKContactShadowStrength"
+       top_pad="6"
+       width="235"/>
+      <slider
+       control_name="RKContactShadowLength"
+       decimal_digits="0"
+       follows="left|top"
+       height="16"
+       increment="5"
+       label="Length (mm):"
+       label_width="85"
+       layout="topleft"
+       left="290"
+       max_val="150"
+       min_val="10"
+       name="RKContactShadowLength"
+       tool_tip="How far toward the sun something may be and still cast one of these shadows."
+       top_pad="4"
+       width="235"/>
+      <check_box
+       control_name="RKFineOcclusion"
+       height="16"
+       label="Fine occlusion (folds, seams, straps)"
+       layout="topleft"
+       left="280"
+       name="RKFineOcclusion"
+       tool_tip="Soft shading where surfaces meet closely, in closer views. It darkens the ambient light only, so it shows in shade and daylight more than under lamps. Only what is on screen counts, and see-through surfaces take no part."
+       top_pad="10"
+       width="240"/>
+      <slider
+       control_name="RKFineOcclusionStrength"
+       decimal_digits="0"
+       follows="left|top"
+       height="16"
+       increment="5"
+       label="Strength (%):"
+       label_width="85"
+       layout="topleft"
+       left="290"
+       max_val="100"
+       min_val="0"
+       name="RKFineOcclusionStrength"
+       top_pad="6"
+       width="235"/>
+      <slider
+       control_name="RKFineOcclusionRadius"
+       decimal_digits="0"
+       follows="left|top"
+       height="16"
+       increment="5"
+       label="Size (mm):"
+       label_width="85"
+       layout="topleft"
+       left="290"
+       max_val="100"
+       min_val="10"
+       name="RKFineOcclusionRadius"
+       tool_tip="How far around a point something counts."
+       top_pad="4"
+       width="235"/>
+      <text
+       type="string"
+       length="1"
+       follows="left|top"
+       height="60"
+       layout="topleft"
+       left="280"
+       name="RKRealismShadowNote"
+       top_pad="14"
+       width="245"
+       word_wrap="true">
+        Contact shadows need shadows on and ray traced shadows off. Fine occlusion needs Ambient Occlusion.
+      </text>
+      <view_border
+       bevel_style="none"
+       border_thickness="1"
+       follows="left|top"
+       height="296"
+       layout="topleft"
+       left="265"
+       name="RKRealismDivide"
+       top="58"
+       width="0"/>
     </panel>
 </tab_container>
 
