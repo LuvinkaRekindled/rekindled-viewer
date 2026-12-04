@@ -42,6 +42,6 @@ void main()
     // the octahedral encoding of the viewer (encodeNormal in globalF.glsl)
     frag_normal = vec4(n.xy / sqrt(8.0 * n.z + 8.0) + 0.5, vertex_color.a, 0.34);
 #if defined(HAS_EMISSIVE)
-    frag_emissive = vec4(0.0, 0.0, 0.0, vary_body_skin * 0.5);       // (alpha 0.5: skin, read only for the optional skin effects)
+    frag_emissive = vec4(0.0, 0.0, 0.0, vary_body_skin * 0.5);       // (alpha 0.5: skin, 0.25: worn and not skin; read only for the optional Realism effects)
 #endif
 }

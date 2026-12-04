@@ -4055,6 +4055,9 @@ void LLPanelPreferenceGraphics::draw()
     enable("RKFineOcclusionRadius", ssao() && fine_on());
     static LLCachedControl<bool> highlights_on(gSavedSettings, "RKBetterHighlights", false);
     enable("RKBetterHighlightsStrength", highlights_on());
+    static LLCachedControl<bool> cloth_on(gSavedSettings, "RKFabricSheen", false);
+    enable("RKFabricSheen", hdr());
+    enable("RKFabricSheenStrength", hdr() && cloth_on());
     LLPanelPreference::draw();
 }
 

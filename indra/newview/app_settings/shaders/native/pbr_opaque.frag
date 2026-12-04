@@ -80,6 +80,6 @@ void main()
     {
         emissive_out = vary_emissive * srgb_to_linear(textureGrad(rk_tbl2d[nonuniformEXT(RK_HM(vary_slots.w))], vary_tc_emissive, emissive_dx, emissive_dy).rgb);
     }
-    frag_emissive = max(vec4(emissive_out, vary_body_skin * 0.5), vec4(0.0));       // (alpha 0.5: skin, read only for the optional skin effects)
+    frag_emissive = max(vec4(emissive_out, vary_body_skin * 0.5), vec4(0.0));       // (alpha 0.5: skin, 0.25: worn and not skin; read only for the optional Realism effects)
 #endif
 }

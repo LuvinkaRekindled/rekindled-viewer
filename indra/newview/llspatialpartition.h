@@ -151,7 +151,7 @@ public:
     RKVBRef mVertexBuffer;     // <FS> C3.5: a handle (llvertexbuffer.h), not a counted pointer
     U8 mTieRank = 0;           // 8 * log2(64 m / the radius of the object), 0 to 127: the size rank of the tie break of nearly coplanar surfaces (rkreversez.h, the row's flags bits 16 to 22)
     U8 mMeshLevel = 0;         // a rigged draw: the lowest mesh level (0 to 3) among its faces, of the level asked for and the level in use: only a draw at 3 may be simplified in the main view (set by registerFace)
-    U8 mBodySkin = 0;          // 1: the batch's faces show a baked body texture (bake on mesh: head, upper, lower, left arm, left leg, aux 1 to 3): the G-buffer marks their pixels as skin (set by registerFace; "skin" elsewhere in this struct means rigging)
+    U8 mBodySkin = 0;          // what the batch's faces show: 1 a baked body texture (bake on mesh: head, upper, lower, left arm, left leg, aux 1 to 3), whose pixels the G-buffer marks as skin; 2 the baked eyes or hair; 0 anything else (set by registerFace; "skin" elsewhere in this struct means rigging)
     U16 mStart = 0;
     U16 mEnd = 0;
     U32 mCount = 0;

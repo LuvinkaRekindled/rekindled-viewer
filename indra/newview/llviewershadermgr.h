@@ -246,6 +246,7 @@ extern RKShaderProgram         gSkinSoftenProgram;            // <FS> ... and do
 extern RKShaderProgram         gSkinSheenProgram;             // <FS> the skin's highlight (skin_sheen.frag)
 extern RKShaderProgram         gSkinThroughProgram;           // <FS> sunlight through thin skin (skin_through.frag)
 extern RKShaderProgram         gContactShadowProgram;         // <FS> contact shadows (contact_shadow.frag)
+extern RKShaderProgram         gFabricSheenProgram;           // <FS> fabric sheen (fabric_sheen.frag)
 extern RKShaderProgram         gFineOcclusionProgram;         // <FS> fine occlusion (fine_occlusion.frag)
 extern RKShaderProgram         gFineOcclusionApplyProgram;    // <FS> ... its blur into the lightmap
 extern RKShaderProgram         gCoverageClearProgram;         // <FS> sets the blended pass's coverage attachment to 0 (coverage_clear.frag)

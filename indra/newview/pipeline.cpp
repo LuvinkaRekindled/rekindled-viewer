@@ -26113,6 +26113,34 @@ void LLPipeline::renderDeferredLighting()
         }
     }
 
+    // <FS> fabric sheen (fabric_sheen.frag; RKFabricSheen, off by default): the soft glow of cloth at edges and folds on worn surfaces that are not skin
+    {
+        static LLCachedControl<bool> cloth_on(gSavedSettings, "RKFabricSheen", false);
+        static LLCachedControl<F32> cloth_percent(gSavedSettings, "RKFabricSheenStrength", 100.f);
+        if (cloth_on && cloth_percent > 0.f && skin_view && screen_target == &mRT->screen && gFabricSheenProgram.isComplete())
+        {
+            LL_PROFILE_GPU_ZONE("fabric sheen");
+            RKRenderState::DepthReadOnlyScope depth_read_only(true);        // (samples the depth, writes none)
+            RKRenderState::DepthScope depth(false);
+            RKRenderState::BlendScope blend(true);
+            gRender.setSceneBlendType(LLRender::BT_ADD);
+            gRender.setColorMask(true, false);          // (the screen's alpha is the glow)
+            bindDeferredShader(gFabricSheenProgram);
+            LLEnvironment& environment = LLEnvironment::instance();
+            gFabricSheenProgram.uniform1i(LLShaderMgr::SUN_UP_FACTOR, environment.getIsSunUp() ? 1 : 0);
+            gFabricSheenProgram.uniform3fv(LLShaderMgr::LIGHTNORM, 1, environment.getClampedLightNorm().mV);
+            static LLStaticHashedString strength_s("cloth_strength");
+            // (100 percent is three times the shader's own unit: at one it was hardly visible, the user chose three on stills 2026-12-03)
+            const F32 strength = 0.03f * llclamp((F32)cloth_percent, 0.f, 300.f);
+            gFabricSheenProgram.uniform1f(strength_s, strength);
+            mScreenTriangleVB->setBuffer();
+            mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+            unbindDeferredShader(gFabricSheenProgram);
+            gRender.setColorMask(true, true);
+            gRender.setSceneBlendType(LLRender::BT_ALPHA);
+        }
+    }
+
     // <FS> the lit colour before the blended surfaces: the upscaler's reactive mask is where the post-deferred draws changed it (see snapshotOpaqueColor). The pass on the screen is closed for the
     // copy and opened again on the same target with its content kept
     mOpaqueColorValid = false;

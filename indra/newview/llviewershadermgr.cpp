@@ -241,6 +241,7 @@ RKShaderProgram            gSkinSoftenProgram;             // <FS> ... and the s
 RKShaderProgram            gSkinSheenProgram;              // <FS> the skin's highlight, added after the softening (native/skin_sheen.frag)
 RKShaderProgram            gSkinThroughProgram;            // <FS> sunlight through thin skin (native/skin_through.frag)
 RKShaderProgram            gContactShadowProgram;          // <FS> the sun's shadow close to its caster (native/contact_shadow.frag)
+RKShaderProgram            gFabricSheenProgram;            // <FS> the soft glow of cloth on worn surfaces (native/fabric_sheen.frag)
 RKShaderProgram            gFineOcclusionProgram;          // <FS> small scale ambient occlusion (native/fine_occlusion.frag)
 RKShaderProgram            gFineOcclusionApplyProgram;     // <FS> ... blurred into the lightmap (FINE_APPLY)
 RKShaderProgram            gCoverageClearProgram;          // <FS> sets the blended pass's coverage attachment to 0 (native/coverage_clear.frag)
@@ -2074,6 +2075,16 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         if (!gFineOcclusionProgram.createShader() || !gFineOcclusionApplyProgram.createShader())
         {
             LL_WARNS("ShaderLoading") << "the fine occlusion programs were not made; RKFineOcclusion does nothing" << LL_ENDL;
+        }
+    }
+
+    if (success)
+    {
+        gFabricSheenProgram.mName = "Fabric Sheen";        // <FS> native only (family post); optional, setting RKFabricSheen
+        gFabricSheenProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
+        if (!gFabricSheenProgram.createShader())
+        {
+            LL_WARNS("ShaderLoading") << "the fabric sheen program was not made; RKFabricSheen does nothing" << LL_ENDL;
         }
     }
 
