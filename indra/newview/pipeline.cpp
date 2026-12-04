@@ -25305,6 +25305,12 @@ void LLPipeline::renderDeferredLighting()
             static LLCachedControl<bool> fine_on(gSavedSettings, "RKFineOcclusion", false);
             static LLCachedControl<F32> fine_percent(gSavedSettings, "RKFineOcclusionStrength", 100.f);
             static LLCachedControl<F32> fine_mm(gSavedSettings, "RKFineOcclusionRadius", 50.f);
+            // switched off: the targets go (by the setting alone: probe, mirror and HUD views must not free and remake them)
+            if ((!fine_on || fine_percent <= 0.f) && mFineOcclusion.getWidth() != 0)
+            {
+                mFineOcclusion.release();
+                mFineOcclusionBlurred.release();
+            }
             if (fine_on && fine_percent > 0.f && mRT == &mMainRT && !gCubeSnapshot && !sImpostorRender && !sRenderingHUDs && RenderDeferredSSAO && gFineOcclusionProgram.isComplete()
                 && gFineOcclusionApplyProgram.isComplete() && gNativeLightUpsampleProgram.isComplete() && deferred_light_target->isComplete())
             {
@@ -26035,6 +26041,10 @@ void LLPipeline::renderDeferredLighting()
 
     // <FS> skin softening (skin_soften.frag; RKSkinSoftening, percent and radius in mm). Over the lit picture, before everything blended, the haze and the water
     {
+        if ((!skin_softening_on || skin_softening_percent <= 0.f) && mSkinBlur.getWidth() != 0)
+        {
+            mSkinBlur.release();        // switched off: the target goes (by the setting alone, as above)
+        }
         if (skin_view && skin_softening_on && skin_softening_percent > 0.f && screen_target == &mRT->screen && gSkinSoftenAcrossProgram.isComplete() && gSkinSoftenProgram.isComplete())
         {
             static LLStaticHashedString radius_s("soften_radius"), strength_s("soften_strength");
