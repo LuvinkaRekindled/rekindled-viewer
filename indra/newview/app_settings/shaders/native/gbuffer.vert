@@ -150,6 +150,13 @@ void main()
 #endif
     vary_cutoff = row.cutoff;
     vary_body_skin = (row.flags & 4096u) != 0u ? 1.0 : 0.0;
+#ifdef HAS_SKIN
+    // worn (a rigged draw) and not skin, eyes or hair: half the mark (the fragment programs write 0.25 into the emissive alpha), for the fabric sheen
+    if ((row.flags & (4096u | 8192u)) == 0u)
+    {
+        vary_body_skin = 0.5;
+    }
+#endif
 #ifdef GB_MATERIAL
     vary_specular = row.specular;
     vary_matparams = vec2(row.envIntensity, row.brightness);

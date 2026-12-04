@@ -294,6 +294,7 @@ namespace RKVkBridge
         GEO_CONST_COLOR = 1024,     // D4 1b-1: the draw's vertices all have the colour in the entry's mConstColor (the row's pad.y): the pull shader does not read the colour array
         GEO_VERIFY_COLOR = 2048,    // D4 1b-1 (RK_VK_ROWCONST=2): with GEO_CONST_COLOR, the shader also reads the array and paints a vertex magenta where the two differ
         GEO_BODY_SKIN = 4096,       // the draw shows a baked body texture: its G-buffer pixels are marked as skin (the emissive target's alpha, 0.5) for the skin effects
+        GEO_NOT_CLOTH = 8192,       // a face with the baked eyes or baked hair: a rigged draw of it is not marked as worn (the fabric sheen)
         GEO_DOUBLE_SIDED = 512      // P3: a double sided glTF draw of the table's G-buffer passes: the worker keeps these commands apart (after the single sided ones of the type) and a kind 22 with mFragment = 1 draws them, culling off
     };
     struct GeoEntry

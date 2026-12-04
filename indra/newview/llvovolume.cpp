@@ -6344,8 +6344,10 @@ void LLVolumeGeometryManager::registerFace(LLSpatialGroup* group, LLFace* facep,
     // Head, upper, lower, the left arm and leg, and the three aux bakes are skin (aux: mesh heads put ears with their own skin there, e.g. Evo X compatible ones; the user 2026-12-02. Aux is free for anything, so
     // something that is not skin can end up marked); eyes, hair and skirt are not
     const LLUUID& base_id = gltf_mat ? gltf_mat->mTextureId[LLGLTFMaterial::GLTF_TEXTURE_INFO_BASE_COLOR] : te->getID();
+    // (2: the baked eyes and hair: not skin, and not clothes either, so the fabric sheen leaves them)
     const U8 body_skin = (base_id == IMG_USE_BAKED_HEAD || base_id == IMG_USE_BAKED_UPPER || base_id == IMG_USE_BAKED_LOWER || base_id == IMG_USE_BAKED_LEFTARM || base_id == IMG_USE_BAKED_LEFTLEG
-                          || base_id == IMG_USE_BAKED_AUX1 || base_id == IMG_USE_BAKED_AUX2 || base_id == IMG_USE_BAKED_AUX3) ? 1 : 0;
+                          || base_id == IMG_USE_BAKED_AUX1 || base_id == IMG_USE_BAKED_AUX2 || base_id == IMG_USE_BAKED_AUX3) ? 1
+                         : ((base_id == IMG_USE_BAKED_EYES || base_id == IMG_USE_BAKED_HAIR) ? 2 : 0);
 
     if (info &&
         info->mVertexBuffer == facep->getVertexBuffer() &&
