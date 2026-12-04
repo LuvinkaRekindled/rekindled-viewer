@@ -77,7 +77,10 @@ namespace
 {
 
 bool gReady = false;
-bool gFailed = false;       // a context could not be made (a pipeline the driver refuses, ...): the viewer is told, it draws at the window size from then on
+bool gFailed = false;       // no context could EVER be made (a pipeline the driver refuses, ...): the viewer is told, it draws at the window size from then on
+bool gEverMade = false;     // a context has been made on this device: a later failure is a size that does not fit (memory), not a device that cannot run FSR
+U32 gNoRoomW = 0, gNoRoomH = 0;       // the output size a context was last refused for, and until which frame it is not asked for again
+U64 gNoRoomUntil = 0;
 VkInstance gInstance = VK_NULL_HANDLE;
 VkPhysicalDevice gPhysical = VK_NULL_HANDLE;
 VkDevice gDevice = VK_NULL_HANDLE;
@@ -252,6 +255,7 @@ Ctx* context_for(U32 flags, const RKVkUpscale::Params& p)
         return nullptr;
     }
     c.mMade = true;
+    gEverMade = true;
 
     // the viewer's reactive mask (where blended surfaces changed the pixel) at full strength made the upscaler throw its history away there and the blended screen jittered (the user 2026-11-21): the
     // motion pass gives those pixels the camera's motion so the history is good, and the mask only helps a little. RK_VK_FSR_REACTIVE_SCALE (default 0.3) scales it (the SDK's fReactivenessScale)
@@ -305,6 +309,71 @@ FfxResource resource_of(const RKVk::Image& image, bool write, const wchar_t* nam
     info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | (write ? VK_IMAGE_USAGE_STORAGE_BIT : 0);
     const FfxResourceDescription desc = ffxGetImageResourceDescriptionVK(image.mImage, info, write ? FFX_RESOURCE_USAGE_UAV : FFX_RESOURCE_USAGE_READ_ONLY);
     return ffxGetResourceVK((void*)image.mImage, desc, name, write ? FFX_RESOURCE_STATE_UNORDERED_ACCESS : FFX_RESOURCE_STATE_COMPUTE_READ);
+}
+
+// every context but the most recently used one goes to the retired list; those whose last frame has completed are destroyed at once (the others when theirs has). The one kept is the window's (the window
+// draws between any two snapshots): released with the rest it could not be made again while a huge snapshot's memory was still taken, and the world lost its anti aliasing for some 20 s (2026-12-03)
+void release_contexts()
+{
+    Ctx* keep = nullptr;
+    for (Ctx* c : gContexts)
+    {
+        if (!keep || c->mLastFrame > keep->mLastFrame)
+        {
+            keep = c;
+        }
+    }
+    for (Ctx* c : gContexts)
+    {
+        if (c != keep)
+        {
+            gRetired.push_back(c);
+        }
+    }
+    gContexts.clear();
+    gCurrent = ~(size_t)0;
+    if (keep)
+    {
+        gContexts.push_back(keep);
+        gCurrent = 0;
+    }
+    reap();
+}
+
+// no context for this picture: the input goes to the output as it is (scaled if the sizes differ), so the picture is whole, only without the upscaler's anti aliasing. The images are in the layouts the
+// caller put them in for FSR (inputLayout / outputLayout) and are left in them
+void copy_without_upscaling(VkCommandBuffer cmd, const RKVkUpscale::Params& p)
+{
+    auto turn = [cmd](VkImage image, VkImageLayout from, VkImageLayout to)
+    {
+        VkImageMemoryBarrier2 barrier = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
+        barrier.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        barrier.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        barrier.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+        barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        barrier.oldLayout = from;
+        barrier.newLayout = to;
+        barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        barrier.image = image;
+        barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+        VkDependencyInfo dependency = { VK_STRUCTURE_TYPE_DEPENDENCY_INFO };
+        dependency.imageMemoryBarrierCount = 1;
+        dependency.pImageMemoryBarriers = &barrier;
+        vkCmdPipelineBarrier2(cmd, &dependency);
+    };
+    const VkImageLayout in_layout = inputLayout(*p.mColor), out_layout = outputLayout();
+    turn(p.mColor->mImage, in_layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    turn(p.mOutput->mImage, out_layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageBlit blit = {};
+    blit.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    blit.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    blit.srcOffsets[1] = { (S32)p.mRenderWidth, (S32)p.mRenderHeight, 1 };
+    blit.dstOffsets[1] = { (S32)p.mOutputWidth, (S32)p.mOutputHeight, 1 };
+    const bool same = p.mRenderWidth == p.mOutputWidth && p.mRenderHeight == p.mOutputHeight;
+    vkCmdBlitImage(cmd, p.mColor->mImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, p.mOutput->mImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, same ? VK_FILTER_NEAREST : VK_FILTER_LINEAR);
+    turn(p.mColor->mImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, in_layout);
+    turn(p.mOutput->mImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, out_layout);
 }
 
 }
@@ -378,15 +447,36 @@ bool evaluate(VkCommandBuffer cmd, const RKVkUpscale::Params& p)
         flags |= FFX_FSR3UPSCALER_ENABLE_HIGH_DYNAMIC_RANGE;
     }
     flags |= FFX_FSR3UPSCALER_ENABLE_DEPTH_INVERTED;       // the depth buffer holds 1.0 at the near plane and 0.0 at the far plane (rkreversez.h)
-    Ctx* context = context_for(flags, p);
+    const U64 frame_now = Context::instance().getFrameNumber();
+    const bool refused_lately = p.mOutputWidth == gNoRoomW && p.mOutputHeight == gNoRoomH && frame_now < gNoRoomUntil;
+    Ctx* context = refused_lately ? nullptr : context_for(flags, p);
+    if (!context && !refused_lately && gEverMade)
+    {
+        // <RK/> a size that does not fit, often a huge snapshot with the contexts of earlier sizes still held: let those go and ask once more
+        release_contexts();
+        context = context_for(flags, p);
+    }
     if (!context)
     {
-        if (!gFailed)
+        if (!gEverMade)
         {
-            gFailed = true;
-            LL_WARNS("VkFsr") << "FSR cannot make its context on this device: the upscaler is given up, the world is drawn at the window size instead" << LL_ENDL;
+            if (!gFailed)
+            {
+                gFailed = true;
+                LL_WARNS("VkFsr") << "FSR cannot make its context on this device: the upscaler is given up, the world is drawn at the window size instead" << LL_ENDL;
+            }
+            return false;
         }
-        return false;
+        // <RK/> FSR has worked here: only this picture goes without it (a 7680x4320 snapshot took the anti aliasing away for the whole session, 2026-12-03)
+        if (!refused_lately)
+        {
+            gNoRoomW = p.mOutputWidth;
+            gNoRoomH = p.mOutputHeight;
+            gNoRoomUntil = frame_now + 60;        // (frames: soon again, a window that goes without it must not stay so)
+            LL_WARNS("VkFsr") << "no FSR context for " << p.mOutputWidth << "x" << p.mOutputHeight << " (video memory?): this size is drawn without the upscaler; other sizes keep it" << LL_ENDL;
+        }
+        copy_without_upscaling(cmd, p);
+        return true;
     }
     context->mLastFrame = Context::instance().getFrameNumber();
 
