@@ -4676,7 +4676,6 @@ static void buffer_info_of(const Buf& b, BufferInfo& out)
     }
 }
 
-static void note_rt_caster_ref(U32 pass, U32 vb, U32 ib, const Buf& vbuf, const Buf& ibuf, U32 first, U32 count, U32 matrix_id, U32 kind, const F32* model, RKVk::Rt::CasterRef* ref);
 static void note_rt_caster(U32 pass, U32 vb, U32 ib, const Buf& vbuf, const Buf& ibuf, U32 first, U32 count, U32 matrix_id, U32 kind, const F32* model, const Rt::AlphaInfo* alpha = nullptr, RKVk::Rt::CasterRef* ref = nullptr)
 {
     Rt::Caster c;
@@ -4703,11 +4702,6 @@ static void note_rt_caster(U32 pass, U32 vb, U32 ib, const Buf& vbuf, const Buf&
     buffer_info_of(vbuf, c.mVi);
     buffer_info_of(ibuf, c.mIi);
     Rt::noteCaster(c, ref);
-}
-
-static void note_rt_caster_ref(U32 pass, U32 vb, U32 ib, const Buf& vbuf, const Buf& ibuf, U32 first, U32 count, U32 matrix_id, U32 kind, const F32* model, RKVk::Rt::CasterRef* ref)
-{
-    note_rt_caster(pass, vb, ib, vbuf, ibuf, first, count, matrix_id, kind, model, nullptr, ref);
 }
 
 // <FS> skin catcher: the palettes of a frame live in scratch memory the worker wrote (the shared list's segments, or a packet's own list); the device address a job reads is paired here with
@@ -6706,7 +6700,7 @@ struct ResFrag
     bool mAlphaRes = false;
 };
 // one row per fragment, contiguous, for the sphere test of the ray notes (a sweep over 5,000 fragments must not touch their scattered nodes): centre in region space, radius, the region matrix slot
-struct ResCullItem { F32 mC[3]; F32 mR; U32 mSlot; U32 mId; ResFrag* mFrag; bool mHeld; bool mHasAlpha; };
+struct ResCullItem { F32 mC[3]; F32 mR; U32 mSlot; U32 mId; ResFrag* mFrag; bool mHeld; bool mHasAlpha; bool mHasMaterial; };     // mHasMaterial: an opaque entry names a ray scene material
 static std::unordered_multimap<U32, struct ResPair*> sResPairByName;     // the fragments' buffer pairs by the names of their buffers (to drop their cached pointers when a buffer goes)
 static const U32 kResCapacity = 131072;
 static const U32 kResMatrixSlots = 256;
@@ -7017,7 +7011,18 @@ static void res_full_note(ResFrag& f, size_t i)
     ResPair& pair = f.mPairs[f.mPairOf[i]];
     const RKVkBridge::ShadowPacketEntry& e = f.mEntries[i];
     void* before = f.mRefs[i].mGroup;
-    note_rt_caster_ref(0, e.mVertexBuffer, e.mIndexBuffer, *pair.mPvb, *pair.mPib, e.mFirstIndex, e.mIndexCount, e.mMatrixId, 0, e.mMatrix ? sRes.mMatrixCpu.data() + 16 * (size_t)e.mMatrix : nullptr, &f.mRefs[i]);
+    // ray scene materials: an opaque entry names its material and the arrays the hit shading reads; without them a traced hit on it is a neutral grey
+    Rt::AlphaInfo info;
+    const bool with_material = Rt::materialsOn() && e.mMaterial;
+    if (with_material)
+    {
+        info.mFlags = (e.mTexcoordOffset ? 8u : 0u) | (e.mColorOffset ? 16u : 0u);
+        info.mTexcoordOffset = e.mTexcoordOffset;
+        info.mColorOffset = e.mColorOffset;
+        info.mNormalOffset = e.mNormalOffset;
+        info.mMaterial = e.mMaterial;
+    }
+    note_rt_caster(0, e.mVertexBuffer, e.mIndexBuffer, *pair.mPvb, *pair.mPib, e.mFirstIndex, e.mIndexCount, e.mMatrixId, 0, e.mMatrix ? sRes.mMatrixCpu.data() + 16 * (size_t)e.mMatrix : nullptr, with_material ? &info : nullptr, &f.mRefs[i]);
     ++(!before ? sRes.mHandleFirst[0] : (before != f.mRefs[i].mGroup ? sRes.mHandleReplaced[0] : sRes.mHandleSame[0]));
 }
 
@@ -7184,7 +7189,12 @@ static void res_retain(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
     res_register_pairs(stored);
     if (!stored.mSlots.empty())
     {
-        ResCullItem item = { { stored.mBounds[0], stored.mBounds[1], stored.mBounds[2] }, stored.mBounds[3], stored.mEntries[0].mMatrix, h.mFragment, &stored, false, false };
+        bool has_material = false;
+        for (const RKVkBridge::ShadowPacketEntry& e : stored.mEntries)
+        {
+            has_material = has_material || e.mMaterial != 0;
+        }
+        ResCullItem item = { { stored.mBounds[0], stored.mBounds[1], stored.mBounds[2] }, stored.mBounds[3], stored.mEntries[0].mMatrix, h.mFragment, &stored, false, false, has_material };
         stored.mCullIndex = sRes.mCull.size();
         stored.mInCull = true;
         sRes.mCull.push_back(item);
@@ -7365,7 +7375,7 @@ static void res_retain_alpha(const RKVkBridge::ShadowPacketsHeader& h, const U8*
     }
     if (!f->mInCull)
     {
-        ResCullItem item = { { f->mBounds[0], f->mBounds[1], f->mBounds[2] }, f->mBounds[3], f->mAlpha[0].mMatrix, h.mFragment, f, false, true };
+        ResCullItem item = { { f->mBounds[0], f->mBounds[1], f->mBounds[2] }, f->mBounds[3], f->mAlpha[0].mMatrix, h.mFragment, f, false, true, false };
         f->mCullIndex = sRes.mCull.size();
         f->mInCull = true;
         sRes.mCull.push_back(item);
@@ -8360,10 +8370,12 @@ static void res_ray_membership(U64 frame)
         held += item.mHeld ? 1 : 0;
     }
     sRes.mHeldNow = held;
-    // the alpha test reads the vertex data of a held alpha caster while the lighting traces: its buffers count as in use this frame (a CPU rewrite of a host-written range renames it first)
+    // the alpha test reads the vertex data of a held alpha caster while the lighting traces, and the hit shading that of a held opaque caster with a material: its buffers count as in use this frame
+    // (a CPU rewrite of a host-written range renames it first)
+    const bool materials = Rt::materialsOn();
     for (const ResCullItem& item : sRes.mCull)
     {
-        if (item.mHeld && item.mHasAlpha)
+        if (item.mHeld && (item.mHasAlpha || (materials && item.mHasMaterial)))
         {
             for (ResPair& p : item.mFrag->mPairs)
             {
