@@ -2859,7 +2859,19 @@ bool LLVOVolume::updateGeometry(LLDrawable *drawable)
 
     // Generate bounding boxes if needed, and update the object's size in the
     // octree
+    // <FS> a live prim that is in no group is put into one by genBBoxes only, and only when its shape or position is being rebuilt. A prim that left its group (inferred: a linkset built in the world, then worn)
+    // and got a texture or colour update only stayed out of every group, and was not drawn, until something selected it (a champagne glass handed out by a script, 2026-12-05).
+    const bool unplaced = !drawable->getSpatialGroup() && !drawable->isDead() && !drawable->isState(LLDrawable::FORCE_INVISIBLE | LLDrawable::FOR_UNLOAD);
+    if (unplaced)
+    {
+        drawable->setState(LLDrawable::REBUILD_POSITION);
+        should_update_octree_bounds = true;
+    }
     genBBoxes(false, should_update_octree_bounds);
+    if (unplaced)
+    {
+        dirtySpatialGroup();        // (the group it is now in builds its draw lists again)
+    }
 
     // Update face flags
     updateFaceFlags();
