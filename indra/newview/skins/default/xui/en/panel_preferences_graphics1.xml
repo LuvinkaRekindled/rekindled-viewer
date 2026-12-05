@@ -2182,72 +2182,18 @@ If you do not understand the distinction then leave this control alone."
        name="RKSkinSheenStrength"
        top_pad="6"
        width="235"/>
-      <check_box
-       control_name="RKSkinGlow"
-       height="16"
-       label="Light through thin skin (ears, fingers)"
-       layout="topleft"
-       left="10"
-       name="RKSkinGlow"
-       tool_tip="Sunlight comes through thin parts lit from behind, mostly red. The sun only. Needs shadows; not with ray traced shadows."
-       top_pad="10"
-       width="240"/>
-      <slider
-       control_name="RKSkinGlowStrength"
-       decimal_digits="0"
-       follows="left|top"
-       height="16"
-       increment="5"
-       label="Strength (%):"
-       label_width="85"
-       layout="topleft"
-       left="20"
-       max_val="250"
-       min_val="0"
-       name="RKSkinGlowStrength"
-       top_pad="6"
-       width="235"/>
-      <slider
-       control_name="RKSkinGlowDepth"
-       decimal_digits="1"
-       follows="left|top"
-       height="16"
-       increment="0.5"
-       label="Depth (mm):"
-       label_width="85"
-       layout="topleft"
-       left="20"
-       max_val="30"
-       min_val="2"
-       name="RKSkinGlowDepth"
-       tool_tip="How far red light travels through the skin."
-       top_pad="4"
-       width="235"/>
       <text
        type="string"
        length="1"
        follows="left|top"
-       height="46"
+       height="16"
        layout="topleft"
        left="10"
        name="RKRealismNeedsNote"
        top_pad="14"
        width="245"
        word_wrap="true">
-        These need HDR. Light through thin skin also needs shadows on and ray traced shadows off.
-      </text>
-      <text
-       type="string"
-       length="1"
-       follows="left|top"
-       height="32"
-       layout="topleft"
-       left="10"
-       name="RKRealismGlowNote"
-       top_pad="6"
-       width="245"
-       word_wrap="true">
-        Recommended to use Skin softening when using Light through thin skin.
+        These need HDR.
       </text>
       <text
        type="string"
@@ -2270,7 +2216,7 @@ If you do not understand the distinction then leave this control alone."
        layout="topleft"
        left="280"
        name="RKContactShadows"
-       tool_tip="Adds the small shadows close to what casts them (a collar, strap or necklace), which the normal shadows lose. Only what is on screen casts, and see-through surfaces take no part. Looks best on skin together with skin softening."
+       tool_tip="Adds the small shadows close to what casts them (a collar, strap or necklace), which the normal shadows lose. Only what is on screen casts; see-through surfaces take no part, except hair with the box below. Looks best on skin together with skin softening."
        top_pad="10"
        width="240"/>
       <slider
@@ -2304,6 +2250,16 @@ If you do not understand the distinction then leave this control alone."
        tool_tip="How far toward the sun something may be and still cast one of these shadows."
        top_pad="4"
        width="235"/>
+      <check_box
+       control_name="RKContactShadowHair"
+       height="16"
+       label="See-through hair too"
+       layout="topleft"
+       left="290"
+       name="RKContactShadowHair"
+       tool_tip="Hair and other see-through worn items cast contact shadows on skin and clothes too, for avatars within 6 m of the camera. They do not shade each other. Their shapes are drawn once more, which costs some frame rate."
+       top_pad="4"
+       width="230"/>
       <check_box
        control_name="RKFineOcclusion"
        height="16"
@@ -2349,11 +2305,11 @@ If you do not understand the distinction then leave this control alone."
        type="string"
        length="1"
        follows="left|top"
-       height="60"
+       height="46"
        layout="topleft"
        left="280"
        name="RKRealismShadowNote"
-       top_pad="14"
+       top_pad="8"
        width="245"
        word_wrap="true">
         Contact shadows need shadows on and ray traced shadows off. Fine occlusion needs Ambient Occlusion.

@@ -67,6 +67,8 @@ public:
     void renderGroupAlpha(LLSpatialGroup* group, U32 type, U32 mask, bool texture = true);
     void renderAlpha(U32 mask, bool depth_only = false, bool rigged = false);
     void renderAlphaHighlight();
+    // <FS> the depth of the see-through rigged items near the camera, for the contact shadows (before the lighting, into the caller's target)
+    void renderContactHairDepth(F32 max_distance, F32 cutoff);
 
     static bool sShowDebugAlpha;
     static bool sShowDebugAlphaRigged;
@@ -77,6 +79,7 @@ private:
     F32 mWaterSign = 1.f;                               // <FS> S5g: the water sign of the pass being drawn (renderPostDeferred), for the lazy priming of the pull programs
     F32 mDepthCutoff = 0.f;                             // <FS> alpha cutoff of the depth only pass of the rigged alpha, 0 outside of it
     std::vector<RKShaderProgram*> mDepthCutoffShaders;     // <FS> the shaders that drew in it (they get the usual cutoff back)
+    F32 mContactHairDistance = 0.f;                     // <FS> renderContactHairDepth is drawing: avatars farther than this (metres) and custom blends are left out; 0 outside of it
     // our 'normal' alpha blend function for this pass
     LLRender::eBlendFactor mColorSFactor;
     LLRender::eBlendFactor mColorDFactor;

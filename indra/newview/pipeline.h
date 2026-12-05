@@ -221,6 +221,7 @@ public:
     bool                    mWorldDepthValid = false;           // <FS> the snapshot was made this frame
     LLRenderTarget          mOpaqueColorMap;                    // <FS> the screen's format, render size: the lit scene colour before the post-deferred geometry (snapshotOpaqueColor)
     LLRenderTarget          mSkinBlur;                          // <FS> two RGBA16F, render size: the skin softening's row sums (colour, albedo); made when the pass first runs, freed when the setting goes off and with the screen buffers
+    LLRenderTarget          mContactHairDepth;                  // <FS> depth only, render size: the see-through rigged items near the camera, for the contact shadows (RKContactShadowHair); made when first needed, freed as mSkinBlur is
     LLRenderTarget          mFineOcclusion;                     // <FS> R16F, half the render size: the fine occlusion before its blur; made when the pass first runs, freed as mSkinBlur is (both)
     LLRenderTarget          mFineOcclusionBlurred;              // <FS> RGBA16F, half the render size: (1, blurred, 1, 1), upsampled and multiplied into the lightmap
     LLRenderTarget          mReactiveMap;                       // <FS> R8, render size: the upscaler's reactive mask (generateReactiveMask)

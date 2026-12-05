@@ -244,7 +244,6 @@ extern RKShaderProgram         gOpaqueSnapProgram;            // <FS> the lit sc
 extern RKShaderProgram         gSkinSoftenAcrossProgram;      // <FS> the skin softening pass (skin_soften.frag): along the rows
 extern RKShaderProgram         gSkinSoftenProgram;            // <FS> ... and down the columns, over the picture
 extern RKShaderProgram         gSkinSheenProgram;             // <FS> the skin's highlight (skin_sheen.frag)
-extern RKShaderProgram         gSkinThroughProgram;           // <FS> sunlight through thin skin (skin_through.frag)
 extern RKShaderProgram         gContactShadowProgram;         // <FS> contact shadows (contact_shadow.frag)
 extern RKShaderProgram         gFabricSheenProgram;           // <FS> fabric sheen (fabric_sheen.frag)
 extern RKShaderProgram         gFineOcclusionProgram;         // <FS> fine occlusion (fine_occlusion.frag)

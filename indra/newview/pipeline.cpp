@@ -1592,6 +1592,7 @@ void LLPipeline::releaseScreenBuffers()
     mWorldDepthValid = false;
     mOpaqueColorMap.release();
     mSkinBlur.release();
+    mContactHairDepth.release();
     mFineOcclusion.release();
     mFineOcclusionBlurred.release();
 
@@ -24855,9 +24856,6 @@ void LLPipeline::renderDeferredLighting()
     static LLCachedControl<F32> skin_softening_mm(gSavedSettings, "RKSkinSofteningRadius", 7.f);
     static LLCachedControl<bool> skin_sheen_enabled(gSavedSettings, "RKSkinSheen", false);
     static LLCachedControl<F32> skin_sheen_percent(gSavedSettings, "RKSkinSheenStrength", 50.f);
-    static LLCachedControl<bool> skin_glow_on(gSavedSettings, "RKSkinGlow", false);
-    static LLCachedControl<F32> skin_glow_percent(gSavedSettings, "RKSkinGlowStrength", 125.f);
-    static LLCachedControl<F32> skin_glow_mm(gSavedSettings, "RKSkinGlowDepth", 10.f);
     const bool skin_view = skin_hdr && mRT == &mMainRT && !gCubeSnapshot && !sImpostorRender && !sRenderingHUDs && mRT->deferredScreen.getNumTextures() >= 4;
 
     // where the sheen draws this view's skin highlights (the pass further down), the lighting passes leave the surface's own highlight out on skin
@@ -25276,6 +25274,14 @@ void LLPipeline::renderDeferredLighting()
             static LLCachedControl<bool> contact_on(gSavedSettings, "RKContactShadows", false);
             static LLCachedControl<F32> contact_percent(gSavedSettings, "RKContactShadowStrength", 100.f);
             static LLCachedControl<F32> contact_mm(gSavedSettings, "RKContactShadowLength", 40.f);
+            // <FS> see-through hair casts these shadows too (RKContactShadowHair, off by default; doc/vulkan/PLAN-contact-hair.md): the depth of the see-through rigged items of the avatars near the camera is
+            // drawn once more for it. A contact shadow is some centimetres long: farther off there is nothing to see of it
+            static LLCachedControl<bool> hair_on(gSavedSettings, "RKContactShadowHair", false);
+            constexpr F32 HAIR_METRES = 6.f;
+            if ((!contact_on || contact_percent <= 0.f || !hair_on) && mContactHairDepth.getWidth() != 0)
+            {
+                mContactHairDepth.release();        // switched off: the target goes
+            }
             if (contact_on && contact_percent > 0.f && mRT == &mMainRT && !gCubeSnapshot && !sImpostorRender && !sRenderingHUDs && RenderShadowDetail > 0 && RKVkBridge::rtShadowMode() == 0
                 && gContactShadowProgram.isComplete() && deferred_light_target->isComplete())
             {
@@ -25283,6 +25289,32 @@ void LLPipeline::renderDeferredLighting()
                 static LLStaticHashedString strength_s("contact_strength"), length_s("contact_length");
                 const F32 strength = 0.01f * llclamp((F32)contact_percent, 0.f, 100.f);
                 const F32 walk = 0.001f * llclamp((F32)contact_mm, 5.f, 300.f);
+                bool have_hair = false;
+                if (hair_on && mAlphaPoolPostWater && hasRenderType(LLDrawPool::POOL_ALPHA_POST_WATER))
+                {
+                    const U32 width = deferred_light_target->getWidth(), height = deferred_light_target->getHeight();
+                    if (mContactHairDepth.getWidth() != width || mContactHairDepth.getHeight() != height)
+                    {
+                        mContactHairDepth.release();
+                        if (!mContactHairDepth.allocate(width, height, TexelFormat::None, true))
+                        {
+                            mContactHairDepth.release();
+                        }
+                    }
+                    if (mContactHairDepth.isComplete())
+                    {
+                        RK_CPU_ZONE("contact hair depth");
+                        RK_GPU_TIMER_ZONE("contact: hair depth");
+                        RenderPassScope hair_pass(mContactHairDepth, RenderPass::LoadOp::Clear);
+                        RKRenderState::DepthReadOnlyScope hair_depth_written(true, false);
+                        RKRenderState::DepthScope hair_depth(true, true, RKRenderState::CompareOp::LessEqual);
+                        RKRenderState::CullScope hair_cull(true);
+                        gRenderLastMatrix = NULL;
+                        RKRenderMatrix::load(RKRenderMatrix::Kind::Modelview, gRenderModelView);
+                        mAlphaPoolPostWater->renderContactHairDepth(HAIR_METRES, 0.6f);        // (the cascades take blended texels over 0.598)
+                        have_hair = true;
+                    }
+                }
                 RenderPassScope pass(*deferred_light_target);
                 RKRenderState::DepthReadOnlyScope depth_read_only(true);        // (samples the depth, writes none)
                 RKRenderState::DepthScope depth(false);
@@ -25292,6 +25324,12 @@ void LLPipeline::renderDeferredLighting()
                 gContactShadowProgram.uniform1i(LLShaderMgr::SUN_UP_FACTOR, LLEnvironment::instance().getIsSunUp() ? 1 : 0);
                 gContactShadowProgram.uniform1f(strength_s, strength);
                 gContactShadowProgram.uniform1f(length_s, walk);
+                static LLStaticHashedString hair_s("contact_hair");
+                gContactShadowProgram.uniform1i(hair_s, have_hair ? 1 : 0);
+                if (have_hair)
+                {
+                    gContactShadowProgram.bindTexture(LLShaderMgr::DIFFUSE_MAP, &mContactHairDepth, true, LLTexUnit::TFO_POINT);
+                }
                 mScreenTriangleVB->setBuffer();
                 mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
                 unbindDeferredShader(gContactShadowProgram);
@@ -26011,33 +26049,6 @@ void LLPipeline::renderDeferredLighting()
     const bool alpha_list_on = sAlphaLightsBuilt && RKVkBridge::nativeKey("alpha_list", 1) != 0;       // (rt-debug.txt alpha_list=0: the hardware slots, for a comparison)
     const S32 alpha_list_limit = alpha_list_on ? RKVkBridge::nativeKey("alpha_list_max", LLRender::kAlphaLightMax) : -1;        // (alpha_list_max: a measuring key, the cost of the loop by its length; -1 = no list)
     gRender.setAlphaLights(sAlphaLights, alpha_list_limit >= 0 ? llmin(sAlphaLightCount, alpha_list_limit) : -1);
-
-    // <FS> sunlight through thin skin (skin_through.frag; RKSkinGlow, percent and red depth in mm). Added before the softening, which smooths it. Needs the sun's cascades: not with ray traced shadows
-    {
-        if (skin_view && skin_glow_on && skin_glow_percent > 0.f && screen_target == &mRT->screen && gSkinThroughProgram.isComplete() && RenderShadowDetail > 0 && RKVkBridge::rtShadowMode() == 0)
-        {
-            LL_PROFILE_GPU_ZONE("skin through");
-            RKRenderState::DepthReadOnlyScope depth_read_only(true);        // (samples the depth, writes none)
-            RKRenderState::DepthScope depth(false);
-            RKRenderState::BlendScope blend(true);
-            gRender.setSceneBlendType(LLRender::BT_ADD);
-            gRender.setColorMask(true, false);          // (the screen's alpha is the glow)
-            bindDeferredShader(gSkinThroughProgram);
-            LLEnvironment& environment = LLEnvironment::instance();
-            gSkinThroughProgram.uniform1i(LLShaderMgr::SUN_UP_FACTOR, environment.getIsSunUp() ? 1 : 0);
-            gSkinThroughProgram.uniform3fv(LLShaderMgr::LIGHTNORM, 1, environment.getClampedLightNorm().mV);
-            static LLStaticHashedString strength_s("through_strength"), depth_s("through_depth");
-            const F32 strength = 0.01f * llclamp((F32)skin_glow_percent, 0.f, 400.f);
-            const F32 red_depth = 0.001f * llclamp((F32)skin_glow_mm, 0.1f, 100.f);
-            gSkinThroughProgram.uniform1f(strength_s, strength);
-            gSkinThroughProgram.uniform1f(depth_s, red_depth);
-            mScreenTriangleVB->setBuffer();
-            mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
-            unbindDeferredShader(gSkinThroughProgram);
-            gRender.setColorMask(true, true);
-            gRender.setSceneBlendType(LLRender::BT_ALPHA);
-        }
-    }
 
     // <FS> skin softening (skin_soften.frag; RKSkinSoftening, percent and radius in mm). Over the lit picture, before everything blended, the haze and the water
     {

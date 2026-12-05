@@ -1,7 +1,7 @@
 // contact_shadow.frag: the sun's (or moon's) shadow close to its caster, which the cascades cannot hold: their bias moves the receiver toward the light by 8 to 48 mm and the offset by up to 20 mm more
 // (doc/vulkan/PLAN-contact-shadows.md). For each lit pixel the visible depth is walked a short way toward the light; if something stands in that way the sun channel of the lightmap is darkened.
 // Written as (shadow, 1, 1, 1) and MULTIPLIED into the lightmap, so occlusion and the projector shadows stay. After the lightmap's blur and upsample, at full resolution; every opaque surface; only what is
-// on screen can cast. Settings RKContactShadows, RKContactShadowStrength (percent), RKContactShadowLength (how far the walk goes, millimetres). Not with ray traced shadows (their rays start a few mm off the surface). pairs with fullscreen.vert.
+// on screen can cast. Settings RKContactShadows, RKContactShadowStrength (percent), RKContactShadowLength (how far the walk goes, millimetres), RKContactShadowHair (the see-through hair near the camera casts too). Not with ray traced shadows (their rays start a few mm off the surface). pairs with fullscreen.vert.
 #include "lib/flags.glsl"
 #include "lib/gbuffer.glsl"
 #include "lib/viewpos.glsl"
@@ -15,12 +15,14 @@ layout(std140, set = 0, binding = 0) uniform RKLooseUniforms
     int sun_up_factor;
     float contact_strength;     // 0 none, 1 a full shadow where the walk is blocked
     float contact_length;       // metres the walk goes toward the light
+    int contact_hair;           // 1: a second depth (rk_ti_diffuseMap) holds the see-through hair near the camera, drawn before this pass
 };
 
 layout(std140, set = 0, binding = 5) uniform RKLooseDraw
 {
     uint rk_ti_normalMap;
     uint rk_ti_depthMap;
+    uint rk_ti_diffuseMap;      // the see-through hair's depth (contact_hair 1 only)
 };
 
 layout(location = 0) in vec2 vary_fragcoord;
@@ -47,6 +49,18 @@ vec2 pixel_of(vec3 p)
     const float w_over = inv_proj[3][2] / p.z;       // 1 / rw
     const vec2 sc = (p.xy * w_over - vec2(inv_proj[3][0], inv_proj[3][1])) / vec2(inv_proj[0][0], inv_proj[1][1]);
     return (sc * 0.5 + 0.5) * screen_res;
+}
+
+// does what was seen at a pixel (a depth) stand in the walk's way at p? start, plane, tolerance: the surface the walk started from
+bool blocks(ivec2 px, float seen, vec3 p, vec3 start, vec3 plane, float tolerance)
+{
+    if (rk_depth_is_far(seen))
+    {
+        return false;
+    }
+    const vec3 q = rk_view_pos(inv_proj, (vec2(px) + 0.5) / screen_res, seen);
+    const float in_front = q.z - p.z;       // view z grows toward the eye: positive = the surface there is nearer than the walk
+    return in_front > tolerance && in_front < THICKNESS && dot(q - start, plane) > tolerance;
 }
 
 void main()
@@ -117,14 +131,9 @@ void main()
         {
             continue;
         }
-        const float seen = texelFetch(CS_TAP(rk_ti_depthMap), px, 0).r;     // read once a step
-        if (rk_depth_is_far(seen))
-        {
-            continue;
-        }
-        const vec3 q = rk_view_pos(inv_proj, (vec2(px) + 0.5) / screen_res, seen);
-        const float in_front = q.z - p.z;       // view z grows toward the eye: positive = the surface there is nearer than the walk
-        if (in_front > tolerance && in_front < THICKNESS && dot(q - pos, plane) > tolerance)
+        // the opaque surfaces (read once a step), then, if they leave the way free, the see-through hair
+        if (blocks(px, texelFetch(CS_TAP(rk_ti_depthMap), px, 0).r, p, pos, plane, tolerance)
+            || (contact_hair == 1 && blocks(px, texelFetch(CS_TAP(rk_ti_diffuseMap), px, 0).r, p, pos, plane, tolerance)))
         {
             hit = 1.0 - smoothstep(0.6, 1.0, along);        // fades out toward the end of the walk
             break;

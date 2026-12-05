@@ -267,6 +267,45 @@ void LLDrawPoolAlpha::renderPostDeferred(S32 pass)
     }
 }
 
+// <FS> contact shadows from see-through hair (doc/vulkan/PLAN-contact-hair.md): the rigged alpha's depth, as the depth only pass of forwardRender draws it, but before the lighting and into the target the caller
+// bound, with the camera's matrices. Only avatars within max_distance (a contact shadow is some centimetres long), only texels of at least `cutoff` alpha, only the plain blend (a glow like blend is given a
+// minimum alpha of 0: its whole card would cast)
+void LLDrawPoolAlpha::renderContactHairDepth(F32 max_distance, F32 cutoff)
+{
+    LL_PROFILE_ZONE_SCOPED_CATEGORY_DRAWPOOL;
+
+    mWaterSign = LLPipeline::sUnderWaterRender ? -1.f : 1.f;
+    mFringePass = false;
+    mDepthCutoff = cutoff;
+    mDepthCutoffShaders.clear();
+    mContactHairDistance = max_distance;
+
+    mColorSFactor = LLRender::BF_SOURCE_ALPHA;
+    mColorDFactor = LLRender::BF_ONE_MINUS_SOURCE_ALPHA;
+    mAlphaSFactor = LLRender::BF_ZERO;
+    mAlphaDFactor = LLRender::BF_ONE_MINUS_SOURCE_ALPHA;
+    {
+        RKRenderPresetPipelineAlpha gls_pipeline_alpha;
+        RKShaderProgram::unbind();
+        gRender.blendFunc(mColorSFactor, mColorDFactor, mAlphaSFactor, mAlphaDFactor);
+        gRender.setColorMask(false, false);
+        renderAlpha(getVertexDataMask() | LLVertexBuffer::MAP_TEXTURE_INDEX | LLVertexBuffer::MAP_TANGENT | LLVertexBuffer::MAP_TEXCOORD1 | LLVertexBuffer::MAP_TEXCOORD2, true, true);
+
+        // every shader that drew with the cutoff goes back to the usual one
+        RKShaderProgram::unbind();
+        mDepthCutoff = 0.f;
+        mContactHairDistance = 0.f;
+        for (RKShaderProgram* shader : mDepthCutoffShaders)
+        {
+            shader->bind();
+            shader->setMinimumAlpha(MINIMUM_ALPHA);
+        }
+        mDepthCutoffShaders.clear();
+        RKShaderProgram::unbind();
+        gRender.setColorMask(true, true);
+    }
+}
+
 // <FS> is there any static alpha blended draw to be drawn after the rigged ones (foliage, glass, particles...)?
 bool LLDrawPoolAlpha::hasStaticAlpha()
 {
@@ -1333,7 +1372,17 @@ void LLDrawPoolAlpha::renderAlpha(U32 mask, bool depth_only, bool rigged)
                 }
             }
 
-            if (!LLPipeline::sRenderingHUDs) // ignore above/below water for HUD render
+            if (mContactHairDistance > 0.f)
+            {   // <FS> renderContactHairDepth: the avatars near the camera only, above or under water alike
+                LLVOAvatar* owner = nullptr;
+                U32 place = 0;
+                if (!rk_rigged_group_owner(group, owner, place) || owner->mDrawable.isNull() || owner->mDrawable->mDistanceWRTCamera * LLPipeline::farDistanceScale() > mContactHairDistance)
+                {
+                    continue;
+                }
+            }
+
+            if (!LLPipeline::sRenderingHUDs && mContactHairDistance <= 0.f) // ignore above/below water for HUD render
             {
                 if (above_water)
                 { // reject any spatial groups that have no part above water
@@ -1438,6 +1487,10 @@ void LLDrawPoolAlpha::renderAlpha(U32 mask, bool depth_only, bool rigged)
                 {
                     key |= 1 << 18;         // (particle groups draw with culling off)
                 }
+                if (mContactHairDistance > 0.f && ((key >> 8) & 0xFF) != 0)
+                {
+                    return true;            // <FS> renderContactHairDepth: a custom blend casts nothing
+                }
                 if (pending_key != key || !pending.empty())
                 {
                     run_flush();
@@ -1465,6 +1518,10 @@ void LLDrawPoolAlpha::renderAlpha(U32 mask, bool depth_only, bool rigged)
                     const RKAlphaPlanSeg& seg = plan.mSegs[sg];
                     if (seg.mServed)
                     {
+                        if (mContactHairDistance > 0.f && ((seg.mKey >> 8) & 0xFF) != 0)
+                        {
+                            continue;       // <FS> renderContactHairDepth: a custom blend casts nothing
+                        }
                         if (pending_key != run_key(seg.mKey) || !tr.mEntries.empty())
                         {
                             run_flush();
