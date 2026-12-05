@@ -13,6 +13,7 @@
 		<string>FullScreen</string>
 		<string>RKBetterHighlights</string>
 		<string>RKBetterHighlightsStrength</string>
+		<string>RKContactShadowHair</string>
 		<string>RKContactShadowLength</string>
 		<string>RKContactShadowStrength</string>
 		<string>RKFabricSheen</string>
@@ -23,9 +24,6 @@
 		<string>RKContactShadows</string>
 		<string>RKSSRSurfaceTrace</string>
 		<string>RKSSRWaterTrace</string>
-		<string>RKSkinGlow</string>
-		<string>RKSkinGlowDepth</string>
-		<string>RKSkinGlowStrength</string>
 		<string>RKSkinSheen</string>
 		<string>RKSkinSheenStrength</string>
 		<string>RKSkinSoftening</string>

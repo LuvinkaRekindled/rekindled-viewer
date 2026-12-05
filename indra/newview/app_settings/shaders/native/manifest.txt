@@ -109,7 +109,6 @@ override | Skin Soften Across | fullscreen.vert | skin_soften.frag | post | defi
 override | Skin Soften | fullscreen.vert | skin_soften.frag | post | default on
 override | Skin Sheen | fullscreen.vert | skin_sheen.frag | post | default on
 override | Fabric Sheen | fullscreen.vert | fabric_sheen.frag | post | default on
-override | Skin Through | fullscreen.vert | skin_through.frag | post | default on
 override | Contact Shadows | fullscreen.vert | contact_shadow.frag | post | default on
 override | Fine Occlusion | fullscreen.vert | fine_occlusion.frag | post | default on
 override | Fine Occlusion Apply | fullscreen.vert | fine_occlusion.frag | post | define FINE_APPLY=1 | default on

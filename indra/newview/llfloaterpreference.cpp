@@ -4020,16 +4020,14 @@ bool LLPanelPreferenceGraphics::postBuild()
 }
 void LLPanelPreferenceGraphics::draw()
 {
-    // <FS> the Realism tab: the three skin effects need HDR (the G-buffer's skin mark lives in the float emissive target); the light through thin skin and the contact shadows need the sun's shadow maps
-    // (shadows on, not ray traced ones). A slider also needs its own check box
+    // <FS> the Realism tab: the skin effects need HDR (the G-buffer's skin mark lives in the float emissive target); the contact shadows need the sun's shadow maps (shadows on, not ray traced ones).
+    // A slider or a further check box also needs its effect's own check box
     static LLCachedControl<bool> hdr(gSavedSettings, "RenderHDREnabled", true);
     static LLCachedControl<S32> shadow_detail(gSavedSettings, "RenderShadowDetail", 2);
     static LLCachedControl<bool> soften_on(gSavedSettings, "RKSkinSoftening", false);
     static LLCachedControl<bool> sheen_on(gSavedSettings, "RKSkinSheen", false);
-    static LLCachedControl<bool> glow_on(gSavedSettings, "RKSkinGlow", false);
     static LLCachedControl<bool> contact_on(gSavedSettings, "RKContactShadows", false);
     const bool cascades = shadow_detail() > 0 && RKVkBridge::rtShadowMode() == 0;
-    const bool glow_possible = hdr() && cascades;
     const auto enable = [this](const char* name, bool on)
     {
         if (LLView* view = findChild<LLView>(name))
@@ -4042,12 +4040,10 @@ void LLPanelPreferenceGraphics::draw()
     enable("RKSkinSofteningRadius", hdr() && soften_on());
     enable("RKSkinSheen", hdr());
     enable("RKSkinSheenStrength", hdr() && sheen_on());
-    enable("RKSkinGlow", glow_possible);
-    enable("RKSkinGlowStrength", glow_possible && glow_on());
-    enable("RKSkinGlowDepth", glow_possible && glow_on());
     enable("RKContactShadows", cascades);
     enable("RKContactShadowStrength", cascades && contact_on());
     enable("RKContactShadowLength", cascades && contact_on());
+    enable("RKContactShadowHair", cascades && contact_on());
     static LLCachedControl<bool> ssao(gSavedSettings, "RenderDeferredSSAO", true);
     static LLCachedControl<bool> fine_on(gSavedSettings, "RKFineOcclusion", false);
     enable("RKFineOcclusion", ssao());
