@@ -2191,13 +2191,13 @@ void report_renames()
         return;
     }
     // (every 5 s, always: the exposure of the host-block race of doc/vulkan/PLAN-texture-handles.md 17.23 is the chains: a buffer renamed again and again in one frame empties the host arena and forces a new block)
-    LL_INFOS("VkGL") << "rename chains in the last 5 s: " << sRenameStats.mCount << " renames, " << sRenameStats.mChained << " of them a repeat in the same frame, the longest chain " << sRenameStats.mMaxChain
+    RK_DIAG("VkGL") << "rename chains in the last 5 s: " << sRenameStats.mCount << " renames, " << sRenameStats.mChained << " of them a repeat in the same frame, the longest chain " << sRenameStats.mMaxChain
                      << LL_ENDL;
     if (sRenameStats.mMicros > 20000)
     {
         U64 shadow_bytes = 0;
         for (const auto& kv : sGL.mBuffers) shadow_bytes += kv.second.mShadow.size();
-        LL_INFOS("VkGL") << "buffer renames in the last 5 s: " << sRenameStats.mCount << " copies, " << (sRenameStats.mBytes >> 20) << " MB, "
+        RK_DIAG("VkGL") << "buffer renames in the last 5 s: " << sRenameStats.mCount << " copies, " << (sRenameStats.mBytes >> 20) << " MB, "
                          << sRenameStats.mMicros / 1000 << " ms on the main thread (" << sRenameStats.mShadowlessCopies << " read from video memory); system memory copies hold "
                          << (shadow_bytes >> 20) << " MB" << LL_ENDL;
     }
@@ -3311,7 +3311,7 @@ void ui_describe_diff(const char* what, const std::vector<UiRec>& base, const st
                  a.mCount != b.mCount ? "count " : "", a.mOk != b.mOk ? "refused-or-not " : "", a.mMinX, a.mMinY, a.mMaxX, a.mMaxY, b.mMinX, b.mMinY, b.mMaxX, b.mMaxY, a.mCol0, b.mCol0);
         text += buf;
     }
-    LL_INFOS("VkUiDiff") << what << " (frame " << sUiFrames << ", " << base.size() << " immediate draws):" << text << LL_ENDL;
+    RK_DIAG("VkUiDiff") << what << " (frame " << sUiFrames << ", " << base.size() << " immediate draws):" << text << LL_ENDL;
 }
 
 void uidiff_frame_end()
@@ -3339,7 +3339,7 @@ void uidiff_frame_end()
     }
     if (sUiFrames % 1800 == 0)
     {
-        LL_INFOS("VkUiDiff") << sUiFrames << " frames seen, " << sUiEvents << " events logged" << LL_ENDL;
+        RK_DIAG("VkUiDiff") << sUiFrames << " frames seen, " << sUiEvents << " events logged" << LL_ENDL;
     }
 }
 }
@@ -3443,7 +3443,7 @@ void draw_elements(unsigned topo, unsigned start, unsigned end, int count, unsig
     {
         // A draw reads the index range and the vertices up to `end` from the buffers it names; a range that is not inside them (a name that was recycled or deleted since the draw was recorded, a
         // record from before a buffer changed) would read memory that belongs to something else, and a bad index there is a page fault: the device is lost. Left out and reported instead.
-        static const bool check_on = getenv("RK_VK_DRAW_RANGE_CHECK") ? atoi(getenv("RK_VK_DRAW_RANGE_CHECK")) != 0 : (getenv("RK_VK_DIAG") && atoi(getenv("RK_VK_DIAG")) != 0);       // (on with RK_VK_DIAG)
+        static const bool check_on = !getenv("RK_VK_DRAW_RANGE_CHECK") || atoi(getenv("RK_VK_DRAW_RANGE_CHECK")) != 0;       // (a safety net, on in every session since the release sweep of 2026-12-05; RK_VK_DRAW_RANGE_CHECK=0 is for measuring its cost)
         if (check_on)
         {
             const U64 index_end = (U64)indices + (U64)count * index_bytes;
@@ -5633,7 +5633,7 @@ static void on_rigged_note_packets(const RKVkBridge::ShadowPacketsHeader& h, con
             static std::string examples;
             if (i == 0 && ++packets % 600 == 0)
             {
-                LL_INFOS("VkRt") << "rigged alpha packets (main view naming): no vertex buffer " << why[0] << ", no index buffer " << why[1] << ", vertex buffer not valid " << why[2] << ", index buffer not valid " << why[3]
+                RK_DIAG("VkRt") << "rigged alpha packets (main view naming): no vertex buffer " << why[0] << ", no index buffer " << why[1] << ", vertex buffer not valid " << why[2] << ", index buffer not valid " << why[3]
                     << ", no address " << why[4] << ", noted " << why[5] << "; skipped examples (triangles vb/ib name):" << examples << LL_ENDL;
                 memset(why, 0, sizeof(why));
                 examples.clear();
@@ -5780,10 +5780,10 @@ static S32 worker_debug_key(WorkerDebugKey& k)
         return k.mValue;
     }
     k.mRead = now;
-    static const char* path = []() { const char* e = getenv("RK_VK_RT_DEBUG_FILE"); return e && e[0] ? e : "D:/claude/rt-debug.txt"; }();
+    const char* path = rk_debug_file().c_str();
     S32 value = k.mValue;
     bool found = false;
-    if (FILE* f = fopen(path, "r"))
+    if (FILE* f = *path ? fopen(path, "r") : nullptr)
     {
         char line[256];
         const size_t len = strlen(k.mKey);
@@ -5898,7 +5898,7 @@ static void alpha_split_note(int part, std::chrono::steady_clock::time_point sin
         total_entries += entries;
         if (++calls % 600 == 0)
         {
-            LL_INFOS("VkOps") << "kind 1 split over 600 calls (" << (double)total_entries / 600.0 << " entries a call): rows " << (double)ns[0] / 600.0 / 1000.0 << " us, state " << (double)ns[1] / 600.0 / 1000.0
+            RK_DIAG("VkOps") << "kind 1 split over 600 calls (" << (double)total_entries / 600.0 << " entries a call): rows " << (double)ns[0] / 600.0 / 1000.0 << " us, state " << (double)ns[1] / 600.0 / 1000.0
                 << " us, draws " << (double)ns[2] / 600.0 / 1000.0 << " us a call; rows per entry " << (double)ns[0] / std::max<double>(1.0, (double)total_entries) << " ns" << LL_ENDL;
             ns[0] = ns[1] = ns[2] = 0;
             total_entries = 0;
@@ -5968,6 +5968,11 @@ static void on_shadow_alpha_packets(const RKVkBridge::ShadowPacketsHeader& h, co
         if (!vb || !ib || !vb->mVk.valid() || !ib->mVk.valid() || !vb->mVk.mAddress || !ib->mVk.mAddress)
         {
             continue;       // not created (yet): the draw is skipped, as a draw from an empty buffer is
+        }
+        U32 vertex_limit = 0;       // (unused here: the 80 byte alpha record has no room for it, shadow_alpha.vert does not clamp)
+        if (!shadow_pull_range("alpha tested", e.mVertexBuffer, e.mIndexBuffer, *vb, *ib, e.mFirstIndex, e.mIndexCount, vertex_limit))
+        {
+            continue;
         }
         if (Rt::active() && !(e.mFlags & RKVkBridge::ALPHA_RIGGED) && !h.mDrawOnly)       // (mDrawOnly: step 3d, the viewer names these casters to the ray scene itself, with their materials)
         {
@@ -6543,6 +6548,18 @@ static void on_shadow_skin_packets(const RKVkBridge::ShadowPacketsHeader& h, con
         {
             continue;       // (a palette the list does not hold: not drawn)
         }
+        U32 vertex_limit = 0;
+        if (!shadow_pull_range("rigged", e.mVertexBuffer, e.mIndexBuffer, *vb, *ib, e.mFirstIndex, e.mIndexCount, vertex_limit))
+        {
+            continue;       // (the entry's indices do not lie in its index buffer: not drawn, and not named to the ray scene either)
+        }
+        // the weights are read by the same index, 16 bytes a vertex like the positions, further into the buffer: the limit is what both can supply
+        const U64 behind_weights = (U64)vb->mVk.mSize > (U64)e.mWeightOffset ? ((U64)vb->mVk.mSize - (U64)e.mWeightOffset) / 16 : 0;
+        vertex_limit = (U32)std::min<U64>(vertex_limit, behind_weights);
+        if (vertex_limit == 0)
+        {
+            continue;
+        }
         g.mPositions[0] = (U32)pa;
         g.mPositions[1] = (U32)(pa >> 32);
         g.mIndices[0] = (U32)ia;
@@ -6554,6 +6571,7 @@ static void on_shadow_skin_packets(const RKVkBridge::ShadowPacketsHeader& h, con
         g.mFirst = e.mFirstIndex;
         g.mJoints = e.mJoints;
         g.mModel = e.mMatrix;
+        g.mPad = vertex_limit;      // shadow.vert clamps an index to it
         if (Rt::active())
         {
             note_rt_skinned(h.mPass, e, *vb, *ib, pal, e.mMatrix ? matrices + 16 * (size_t)e.mMatrix : nullptr);
@@ -6827,7 +6845,7 @@ static int res_pair_check(ResPair& p)
         ++epoch_changed;
         if (log_on && (epoch_changed <= 40 || epoch_changed % 1000 == 0))
         {
-            LL_INFOS("VkResident") << "a pair's entries are written again after its buffers' epoch changed: vb " << p.mVb << " ib " << p.mIb << ", vb epoch " << p.mBaseEvb << " -> " << p.mPvb->mEpoch << ", ib epoch " << p.mBaseEib
+            RK_DIAG("VkResident") << "a pair's entries are written again after its buffers' epoch changed: vb " << p.mVb << " ib " << p.mIb << ", vb epoch " << p.mBaseEvb << " -> " << p.mPvb->mEpoch << ", ib epoch " << p.mBaseEib
                                    << " -> " << p.mPib->mEpoch << " (the entries keep their ranges); " << epoch_changed << " so far" << LL_ENDL;
         }
     }
@@ -7136,6 +7154,7 @@ static void res_retain(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
         {
             if (sRes.mOverflow++ == 0)
             {
+                RKVkBridge::noteSceneTableFull();
                 LL_WARNS("VkScene") << "resident shadow entries: the table is full (" << kResCapacity << " entries): the rest are not drawn" << LL_ENDL;
             }
             for (U32 s : f.mSlots) { sRes.mRetired.push_back({ s, Context::instance().getFrameNumber() }); }
@@ -8970,6 +8989,7 @@ void geo_retain(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
         {
             if (sGeo.mS.mOverflow++ == 0)
             {
+                RKVkBridge::noteSceneTableFull();
                 LL_WARNS("VkScene") << "scene geometry table is full (" << kGeoCapacity << " entries): the rest are not drawn from it" << LL_ENDL;
             }
             for (U32 s : f->mSlots)
@@ -9016,6 +9036,7 @@ void geo_retain(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
             }
             else
             {
+                RKVkBridge::noteSceneTableFull();
                 continue;       // (the table is full: that item has no PBR row and is not drawn)
             }
             if (pbr[k].mItem < h.mEntries)
@@ -9667,7 +9688,7 @@ static bool geo_palid_table_refresh(Renderer& r)
     static U64 refreshes = 0;
     if (rk_diag_on() && (++refreshes <= 5 || refreshes % 1200 == 0))
     {
-        LL_INFOS("VkPalIdTable") << "the frame's palette id table was made again for the rigged alpha pass: " << n << " ids, frame " << gFrameState.mPalFrame << " (" << refreshes << " so far)" << LL_ENDL;
+        RK_DIAG("VkPalIdTable") << "the frame's palette id table was made again for the rigged alpha pass: " << n << " ids, frame " << gFrameState.mPalFrame << " (" << refreshes << " so far)" << LL_ENDL;
     }
     return true;
 }
@@ -12079,7 +12100,7 @@ void on_hiz_boxes(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
     {
         s.mLast = s.mRecords;
         const double n = (double)s.mRecords;
-        LL_INFOS("VkHiz") << "Hi-Z worker over " << s.mRecords << " records: " << (double)s.mBoxes / n << " boxes a record, " << (double)s.mDispatches / n << " dispatches a record, depth " << w << "x" << hgt << " (pyramid "
+        RK_DIAG("VkHiz") << "Hi-Z worker over " << s.mRecords << " records: " << (double)s.mBoxes / n << " boxes a record, " << (double)s.mDispatches / n << " dispatches a record, depth " << w << "x" << hgt << " (pyramid "
             << s.mPyramid.mExtent.width << "x" << s.mPyramid.mExtent.height << ", " << levels << " levels, " << s.mPyramidBuilds << " builds), published " << s.mPublished << ", still pending " << s.mPending.size()
             << "; refused: no depth target " << s.mNoDepth << ", no pipeline/other " << s.mNoPipeline << ", too many boxes " << s.mTooMany << LL_ENDL;
     }
@@ -12712,7 +12733,7 @@ void flash_watch(const CullShadowState& s, const RKVkBridge::CullParams& P, bool
     }
     if (views % 600 == 0)
     {
-        LL_INFOS("VkFlash") << "watching: " << views << " views of the main view's derive, " << count << " groups now, " << events << " changes beyond " << jump * 100.0 << " percent so far" << (test ? " (RK_VK_FLASH_TEST)" : "") << LL_ENDL;
+        RK_DIAG("VkFlash") << "watching: " << views << " views of the main view's derive, " << count << " groups now, " << events << " changes beyond " << jump * 100.0 << " percent so far" << (test ? " (RK_VK_FLASH_TEST)" : "") << LL_ENDL;
     }
     prev_vis = vis_words;
     prev_count = count;
@@ -12897,7 +12918,7 @@ void view_request_run(const CullShadowState& s, U32 id, U32 frame, const RKVkBri
     RKVkBridge::viewSetPublish(std::move(set));
     if (++answered % 600 == 1)
     {
-        LL_INFOS("VkCullDerive") << "view requests (stage 10a): " << asked << " asked, " << answered << " answered" << LL_ENDL;
+        RK_DIAG("VkCullDerive") << "view requests (stage 10a): " << asked << " asked, " << answered << " answered" << LL_ENDL;
     }
 }
 
@@ -12923,6 +12944,8 @@ struct DeriveThread
     CullShadowState mS;                 // (only mTable and mMap are used)
     U64 mDropped = 0;
     bool mStarted = false;
+    bool mStop = false;             // <FS> the viewer is exiting: the thread ends (it used to be detached and still waiting)
+    std::thread mThread;
 
     void push(Job&& job)
     {
@@ -12937,7 +12960,7 @@ struct DeriveThread
             if (!mStarted)
             {
                 mStarted = true;
-                std::thread([this] { run(); }).detach();
+                mThread = std::thread([this] { run(); });
             }
         }
         mCv.notify_one();
@@ -12980,7 +13003,11 @@ struct DeriveThread
         {
             {
                 std::unique_lock<std::mutex> lock(mMutex);
-                mCv.wait(lock, [this] { return !mQueue.empty(); });
+                mCv.wait(lock, [this] { return mStop || !mQueue.empty(); });
+                if (mStop)
+                {
+                    return;     // (what is queued was for frames that will not be drawn)
+                }
                 batch.swap(mQueue);
             }
             for (Job& j : batch)
@@ -13001,12 +13028,30 @@ struct DeriveThread
             batch.clear();
         }
     }
+
+    void stop()
+    {
+        {
+            std::lock_guard<std::mutex> lock(mMutex);
+            mStop = true;
+        }
+        mCv.notify_all();
+        if (mThread.joinable())
+        {
+            mThread.join();
+        }
+    }
 };
 
 DeriveThread& derive_thread()
 {
-    static DeriveThread* t = new DeriveThread();        // (never destroyed: the thread is detached and may be waiting at exit)
+    static DeriveThread* t = new DeriveThread();        // (never destroyed; its thread is ended by stop_derive_thread)
     return *t;
+}
+
+void stop_derive_thread()
+{
+    derive_thread().stop();
 }
 
 void derive_publish_dispatch(DerivePub&& job)
@@ -13432,6 +13477,32 @@ void on_particle_sort(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
             ++s.mBad;
             continue;
         }
+        {
+            // <FS> the shader reads slots 0 .. count - 1 of every array of the store and writes the same of every array of the rows: a count that does not fit would read and write past the buffers (release sweep
+            // 2026-12-05; the viewer no longer sends one). Element sizes as the shader declares them
+            static const U32 store_bytes[7] = { 16, 16, 16, 8, 8, 8, 4 };      // normal, tangent, weight4, texcoord0, texcoord1, texcoord2, colour
+            static const U32 row_bytes[4] = { 16, 8, 4, 4 };                  // normal, texcoord0, colour, emissive
+            const U64 n = j[13], store_size = (U64)vb->mVk.mSize, rows_size = (U64)rb->mVk.mSize;
+            bool fits = n * 16 <= store_size && n * 16 <= rows_size;          // (the positions, at the start of both)
+            for (int k = 0; fits && k < 7; ++k)
+            {
+                fits = (U64)j[2 + k] + n * store_bytes[k] <= store_size;
+            }
+            for (int k = 0; fits && k < 4; ++k)
+            {
+                fits = (U64)j[9 + k] + n * row_bytes[k] <= rows_size;
+            }
+            if (!fits)
+            {
+                static U32 told = 0;
+                if (told++ < 10)
+                {
+                    LL_WARNS("VkScene") << "a particle sort job does not fit its buffers and is not run: " << n << " particles, store " << store_size << " bytes, rows " << rows_size << " bytes" << LL_ENDL;
+                }
+                ++s.mBad;
+                continue;
+            }
+        }
         const U64 pa = (U64)vb->mVk.mAddress, ra = (U64)rb->mVk.mAddress;
         U32* o = out + 32ull * valid;
         memset(o, 0, 128);
@@ -13688,7 +13759,7 @@ void on_shadow_packets(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
     }
 }
 
-// DIAGNOSTIC (never a setting): D:/claude/rt-debug.txt norigshadow=1 leaves the rigged casters (kinds 2 and 4: attachments and avatar bodies) out of the four sun cascades, so one lap can
+// DIAGNOSTIC (never a setting): the switch file's norigshadow=1 leaves the rigged casters (kinds 2 and 4: attachments and avatar bodies) out of the four sun cascades, so one lap can
 // read what they cost the GPU (a same-lap A/B with the key driver; the shadows of the avatars are missing while it is on). Read here once per half second: the ray scene's reader only runs with RT on.
 static bool rigged_shadow_skipped()
 {
@@ -13699,7 +13770,7 @@ static bool rigged_shadow_skipped()
     {
         last = now;
         bool v = false;
-        if (FILE* f = fopen("D:/claude/rt-debug.txt", "rb"))
+        if (FILE* f = rk_debug_file().empty() ? nullptr : fopen(rk_debug_file().c_str(), "rb"))
         {
             char line[256];
             while (fgets(line, sizeof(line), f))
@@ -14095,7 +14166,7 @@ void rtPinUpdate()
                     ++swept;
                     if (log_on && (swept <= 30 || swept % 200 == 0))
                     {
-                        LL_INFOS("VkPins") << "the pin sweep found a texture change that no event reported: texture " << pin_name << " pin " << sPinCheckCursor << ", slot " << before_slot << " -> " << sPins[sPinCheckCursor].mSlot
+                        RK_DIAG("VkPins") << "the pin sweep found a texture change that no event reported: texture " << pin_name << " pin " << sPinCheckCursor << ", slot " << before_slot << " -> " << sPins[sPinCheckCursor].mSlot
                                            << ", refs " << sPins[sPinCheckCursor].mRefs << " (geometry " << sPins[sPinCheckCursor].mGeoRefs << "); " << swept << " so far, " << (total - 1) << " pins" << LL_ENDL;
                     }
                 }
@@ -14141,6 +14212,11 @@ void on_rt_scene(const RKVkBridge::RtSceneArgs& args)
 {
     if (!Rt::active())
     {
+        return;
+    }
+    if (args.mPhase == 3)       // <FS> the ray traced shadows were switched off: no scene call is coming
+    {
+        Rt::releaseScene();
         return;
     }
     // E2 (RK_VK_RT_EARLY=3): the value of the timeline semaphore at which the compute queue has built this frame's scene (0: nothing pending)
@@ -14657,7 +14733,8 @@ void after_frame()
             int mode = 0;
             char filter[128] = {}, sampler[128] = {};
             std::string content;
-            if (FILE* f = fopen("D:/claude/vk-debug.txt", "rb"))
+            const std::string vk_debug = rk_debug_side_file("vk-debug.txt");
+            if (FILE* f = vk_debug.empty() ? nullptr : fopen(vk_debug.c_str(), "rb"))
             {
                 char buffer[512] = {};
                 const size_t n = fread(buffer, 1, sizeof(buffer) - 1, f);
@@ -15433,6 +15510,11 @@ void on_denoise_reflections(const RKVkBridge::DenoiseArgs& a)
     {
         return;
     }
+    if (a.mRelease)
+    {
+        RKVkDenoise::release(a.mRelease);
+        return;
+    }
     if (a.mKind == RKVkDenoise::KIND_SHADOWS)
     {
         on_denoise_shadows(a);
@@ -15507,6 +15589,11 @@ void on_denoise_reflections(const RKVkBridge::DenoiseArgs& a)
 void on_upscale(const RKVkBridge::UpscaleArgs& a)
 {
     static U32 failures = 0;
+    if (a.mRelease)
+    {
+        RKVkUpscale::releaseContexts();
+        return;
+    }
     if (a.mNeuralRender)
     {
         on_neural_render(a);

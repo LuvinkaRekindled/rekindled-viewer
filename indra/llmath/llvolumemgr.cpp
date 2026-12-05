@@ -316,7 +316,7 @@ LLVolume* LLVolumeLODGroup::refLOD(const S32 lod)
             longest_us[lod] = std::max(longest_us[lod], us);
             if (t1 - window_start > std::chrono::seconds(2))
             {
-                LL_INFOS("VolStats") << "volume builds in the last " << std::chrono::duration_cast<std::chrono::milliseconds>(t1 - window_start).count() << " ms (count, total ms, longest ms): "
+                RK_DIAG("VolStats") << "volume builds in the last " << std::chrono::duration_cast<std::chrono::milliseconds>(t1 - window_start).count() << " ms (count, total ms, longest ms): "
                                      << "LOD0 " << builds[0] << " " << build_us[0] / 1000.0 << " " << longest_us[0] / 1000.0 << ", LOD1 " << builds[1] << " " << build_us[1] / 1000.0 << " " << longest_us[1] / 1000.0 << ", "
                                      << "LOD2 " << builds[2] << " " << build_us[2] / 1000.0 << " " << longest_us[2] / 1000.0 << ", LOD3 " << builds[3] << " " << build_us[3] / 1000.0 << " " << longest_us[3] / 1000.0 << LL_ENDL;
                 for (S32 i = 0; i < NUM_LODS; ++i) { builds[i] = build_us[i] = longest_us[i] = 0; }

@@ -114,6 +114,8 @@
 #include "rkitemcensus.h"
 #include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 
+void rk_skin_setup_pending();       // <FS> lldrawpool.cpp: the skins a palette job could not set up
+
 extern F32 gMinObjectDistance;
 extern bool gAnimateTextures;
 
@@ -1396,6 +1398,7 @@ void run_avatar_motion_batch(std::vector<LLPointer<LLVOAvatar> >& batch)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_AVATAR;
     LLVOAvatar::sPalJobsJoin();     // (the jobs of an earlier batch whose frame never reached display(): done before a new batch starts)
+    rk_skin_setup_pending();        // <FS> the skins a job could not set up (lldrawpool.cpp)
     const auto batch_start = gRKAvTimersOn ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
 
     static const bool av_class = getenv("RK_VK_AVCLASS") != nullptr;

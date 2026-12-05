@@ -57,6 +57,9 @@
 #include "rkshaderprogram.h"
 #include "rkrendercommonfunc.h"
 #include "llvoavatar.h"
+#include "llvoavatarself.h"
+#include "llskinningutil.h"
+#include <mutex>
 #include "llviewershadermgr.h"
 #include "rkvkbridge.h"
 #include "llviewerregion.h"
@@ -892,7 +895,7 @@ static void palette_frame_begin_locked(U64 frame)
     ++(sFramePal.mArenaOn ? sFramePal.mArenaFrames : sFramePal.mArenaFallbackFrames);
     if (palette_arena_mode() != 0 && ((sFramePal.mArenaFrames + sFramePal.mArenaFallbackFrames) % 1200) == 0)
     {
-        LL_INFOS("PalArena") << "palette arenas: frames served from an arena " << sFramePal.mArenaFrames << ", frames with none free (copied as before) " << sFramePal.mArenaFallbackFrames << ", palettes that did not fit "
+        RK_DIAG("PalArena") << "palette arenas: frames served from an arena " << sFramePal.mArenaFrames << ", frames with none free (copied as before) " << sFramePal.mArenaFallbackFrames << ", palettes that did not fit "
             << sFramePal.mArenaOverflows << ", written by the palette jobs " << sArenaJobWrites.load() << ", requests refused in the idle phase " << sFramePal.mIdleRequests << LL_ENDL;
     }
 }
@@ -1040,6 +1043,28 @@ bool rk_frame_palette_write(const F32* floats, const F32* prev_floats, F32 movin
 
 // census (a rigged outfit that disappears for a frame now and then): why a palette request fails. An item without a palette is not drawn (the old path draws nothing for it either)
 static std::atomic<U64> sPalFailNoAvatar{ 0 }, sPalFailEmpty{ 0 }, sPalFailShort{ 0 }, sPalRequests{ 0 }, sPalFastRequests{ 0 };
+// <FS> a skin whose joint numbers are not set up yet is set up on the main thread only (release sweep 2026-12-05, 2.12): the setup looks joints up by name, which adds to a map of the avatar that the main thread
+// reads without a lock. A job that meets such a skin leaves it out for this frame and puts it here; the main thread sets it up before the next frame's jobs
+static std::mutex sSkinSetupLock;
+static std::vector<LLPointer<LLMeshSkinInfo>> sSkinSetupLater;
+
+void rk_skin_setup_pending()
+{
+    std::vector<LLPointer<LLMeshSkinInfo>> pending;
+    {
+        std::lock_guard<std::mutex> lock(sSkinSetupLock);
+        pending.swap(sSkinSetupLater);
+    }
+    if (!isAgentAvatarValid())
+    {
+        return;     // (asked for again)
+    }
+    for (LLPointer<LLMeshSkinInfo>& skin : pending)
+    {
+        LLSkinningUtil::initJointNums(skin.get(), gAgentAvatarp);      // (every avatar has the same skeleton and aliases: the numbers are the same from any)
+    }
+}
+
 bool rk_frame_palette(LLVOAvatar* avatar, const LLMeshSkinInfo* skin, U32& offset, U32& joints)
 {
     ++sPalRequests;
@@ -1050,6 +1075,12 @@ bool rk_frame_palette(LLVOAvatar* avatar, const LLMeshSkinInfo* skin, U32& offse
         {
             LL_INFOS("VkScene") << "[palette] request failed, frame " << gFrameCount << ": " << (avatar ? "an avatar without a skin" : "no avatar") << " (" << n << " so far)" << LL_ENDL;
         }
+        return false;
+    }
+    if (!skin->mJointNumsInitialized && !on_main_thread())
+    {
+        std::lock_guard<std::mutex> lock(sSkinSetupLock);
+        sSkinSetupLater.emplace_back(const_cast<LLMeshSkinInfo*>(skin));
         return false;
     }
     const LLVOAvatar::MatrixPaletteCache& mpc = avatar->updateSkinInfoMatrixPalette(skin);       // (one at a time inside, and the entry is not written again in this frame)
@@ -1086,7 +1117,7 @@ bool rk_frame_palette(LLVOAvatar* avatar, const LLMeshSkinInfo* skin, U32& offse
             }
             if (checked % 200000 == 0)
             {
-                LL_INFOS("VkScene") << "[palette] list slots checked " << checked.load() << ", wrong " << wrong.load() << LL_ENDL;
+                RK_DIAG("VkScene") << "[palette] list slots checked " << checked.load() << ", wrong " << wrong.load() << LL_ENDL;
             }
         }
         offset = mpc.mPaletteId.load(std::memory_order_acquire);        // (a stamped entry has an id: it was logged when it was stamped)
@@ -1485,7 +1516,7 @@ static int rk_rowconst_mode()
 static void rk_rowconst_try(const LLVertexBuffer* vb, const RKDrawBatch& params, RKVkBridge::GeoEntry& e)
 {
     static std::atomic<U64> considered{ 0 }, qualified{ 0 }, unreadable{ 0 };
-    static const bool diag = getenv("RK_VK_DIAG") != nullptr;
+    static const bool diag = rk_diag_on();
     LLStrider<LLColor4U> col;
     const S32 n = (S32)params.mEnd - (S32)params.mStart + 1;
     if (n <= 0 || !vb->hasDataType(LLVertexBuffer::TYPE_COLOR) || !const_cast<LLVertexBuffer*>(vb)->getColorStrider(col, params.mStart, n))
@@ -1508,7 +1539,7 @@ static void rk_rowconst_try(const LLVertexBuffer* vb, const RKDrawBatch& params,
     }
     if (diag && c % 2000 == 0)
     {
-        LL_INFOS("RowConst") << "rigged G-buffer draws looked at: " << c << ", with one colour for every vertex (carried in the entry) " << qualified.load() << ", colour array unreadable " << unreadable.load() << LL_ENDL;
+        RK_DIAG("RowConst") << "rigged G-buffer draws looked at: " << c << ", with one colour for every vertex (carried in the entry) " << qualified.load() << ", colour array unreadable " << unreadable.load() << LL_ENDL;
     }
 }
 

@@ -4518,7 +4518,7 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
                         fx_inactive += !drawable->isActive();
                         if (fx_n <= 3 || (fx_n % 2000) == 0)
                         {
-                            LL_INFOS("FlexiMove") << "flexible attachment refused by the fast move " << fx_n.load() << " times: object changed MOVED " << fx_moved.load() << ", position differs " << fx_pos.load() << ", rotation differs " << fx_rot.load()
+                            RK_DIAG("FlexiMove") << "flexible attachment refused by the fast move " << fx_n.load() << " times: object changed MOVED " << fx_moved.load() << ", position differs " << fx_pos.load() << ", rotation differs " << fx_rot.load()
                                 << ", scale differs " << fx_scale.load() << ", drawable invisible or animated child " << fx_state.load() << ", not active " << fx_inactive.load() << LL_ENDL;
                         }
                     }
@@ -4847,7 +4847,7 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
             if (loops % 20000 == 0)
             {
                 // kinds: 0 moved list, 1 moved bridge, 2 partition move, 3 bridge move, 4 render order, 5 make active shared, 6 update text, 7 dirty group
-                LL_INFOS("RowOps") << "attachment loops " << loops.load() << " (with rows " << row_loops.load() << ", plain rigid attachments moved by rows " << row_atts.load() << "); ops by kind [list, bridge, partition, bridge move, order, active, text, dirty], rows: "
+                RK_DIAG("RowOps") << "attachment loops " << loops.load() << " (with rows " << row_loops.load() << ", plain rigid attachments moved by rows " << row_atts.load() << "); ops by kind [list, bridge, partition, bridge move, order, active, text, dirty], rows: "
                     << by_kind[0][0].load() << " " << by_kind[0][1].load() << " " << by_kind[0][2].load() << " " << by_kind[0][3].load() << " " << by_kind[0][4].load() << " " << by_kind[0][5].load() << " " << by_kind[0][6].load() << " " << by_kind[0][7].load()
                     << "; walk: " << by_kind[1][0].load() << " " << by_kind[1][1].load() << " " << by_kind[1][2].load() << " " << by_kind[1][3].load() << " " << by_kind[1][4].load() << " " << by_kind[1][5].load() << " " << by_kind[1][6].load() << " " << by_kind[1][7].load() << LL_ENDL;
             }
@@ -5572,7 +5572,7 @@ void LLVOAvatar::idleUpdateNameTagText(bool new_name)
     ++(poll ? polled : skipped);
     if (poll_mode != 0 && ((polled + skipped) % 400000) == 0)
     {
-        LL_INFOS("NameTagPoll") << "name tag inputs looked at " << polled.load() << " times, left for later " << skipped.load() << "; rebuilds found only by the sweep (mode 2) " << found_by_sweep.load() << LL_ENDL;
+        RK_DIAG("NameTagPoll") << "name tag inputs looked at " << polled.load() << " times, left for later " << skipped.load() << "; rebuilds found only by the sweep (mode 2) " << found_by_sweep.load() << LL_ENDL;
     }
     if (poll)
     {
@@ -5771,7 +5771,7 @@ void LLVOAvatar::idleUpdateNameTagText(bool new_name)
             }
             if (found_by_sweep % 200 == 1)
             {
-                LL_INFOS("NameTagPoll") << "rebuilds no event flagged, so far " << found_by_sweep.load() << " by input: away/dnd/auto " << by_input[0].load() << ", appearance " << by_input[1].load() << ", mute " << by_input[2].load()
+                RK_DIAG("NameTagPoll") << "rebuilds no event flagged, so far " << found_by_sweep.load() << " by input: away/dnd/auto " << by_input[0].load() << ", appearance " << by_input[1].load() << ", mute " << by_input[2].load()
                     << ", friend " << by_input[3].load() << ", missing parts " << by_input[4].load() << ", colour " << by_input[5].load() << ", typing " << by_input[6].load() << ", distance text " << by_input[7].load()
                     << ", complexity " << by_input[8].load() << ", title " << by_input[9].load() << ", names " << by_input[10].load() << ", none of these " << by_input[11].load() << LL_ENDL;
             }
@@ -8005,7 +8005,7 @@ U32 LLVOAvatar::farUpdatePeriod()
             ++reasons[reason];
             if (++calls % (600 * 40) == 0)
             {
-                LL_INFOS("FarUpdate") << "far avatar update rule, avatar visits a frame (about 40 avatars): off " << reasons[0] / 600.0 << ", self " << reasons[1] / 600.0 << ", dummy/control/animesh/UI " << reasons[2] / 600.0
+                RK_DIAG("FarUpdate") << "far avatar update rule, avatar visits a frame (about 40 avatars): off " << reasons[0] / 600.0 << ", self " << reasons[1] / 600.0 << ", dummy/control/animesh/UI " << reasons[2] / 600.0
                                       << ", sitting " << reasons[3] / 600.0 << ", fast " << reasons[4] / 600.0 << ", no drawable or not visible " << reasons[5] / 600.0 << ", near " << reasons[6] / 600.0
                                       << ", period 2 " << reasons[7] / 600.0 << ", period 3 " << reasons[8] / 600.0 << LL_ENDL;
                 memset(reasons, 0, sizeof(reasons));
@@ -8565,7 +8565,7 @@ void LLVOAvatar::runDeferredMotionBlend()
         static std::atomic<U64> in_job{ 0 };
         if (++in_job % 200000 == 0)
         {
-            LL_INFOS("RootJob") << "root position and rotation worked out in the avatar's pool job: " << in_job.load() << " so far" << LL_ENDL;
+            RK_DIAG("RootJob") << "root position and rotation worked out in the avatar's pool job: " << in_job.load() << " so far" << LL_ENDL;
         }
     }
     if (rk_av_imp_on())
@@ -14348,7 +14348,7 @@ static void rk_flat_report()
     {
         const double frames = (double)std::max<U32>(1, gFrameCount - sFlatLast.load());
         sFlatLast = gFrameCount;
-        LL_INFOS("SkelFlat") << "flat skeleton per frame over " << (U32)frames << " frames: world arrays filled " << sFlatFills.exchange(0) / frames << ", palettes made from the array " << sFlatPalettes.load() / frames
+        RK_DIAG("SkelFlat") << "flat skeleton per frame over " << (U32)frames << " frames: world arrays filled " << sFlatFills.exchange(0) / frames << ", palettes made from the array " << sFlatPalettes.load() / frames
             << ", fell back to the old build " << sFlatFallbacks.exchange(0) / frames << LL_ENDL;
         sFlatPalettes = 0;
     }
@@ -14510,7 +14510,7 @@ static bool rk_flat_rel_fill(RKFlatSkeleton& flat, const F32* anchor)
         }
         if (++arrays % 3000 == 0)
         {
-            LL_INFOS("RigRebase") << "relative world arrays checked " << arrays.load() << ", joints " << joints_checked.load() << ", differing by more than 2 mm " << joints_differ.load() << ", worst " << worst_micro.load() / 1.0e6 << " m" << LL_ENDL;
+            RK_DIAG("RigRebase") << "relative world arrays checked " << arrays.load() << ", joints " << joints_checked.load() << ", differing by more than 2 mm " << joints_differ.load() << ", worst " << worst_micro.load() / 1.0e6 << " m" << LL_ENDL;
         }
     }
     return true;
@@ -14589,7 +14589,7 @@ void rk_paltime_report()
     {
         const double frames = (double)std::max<U32>(1, gFrameCount - sPalTimeLast.load());
         sPalTimeLast = gFrameCount;
-        LL_INFOS("PalTime") << "palettes a frame over " << (U32)frames << " frames: requests " << sPalRequests2.exchange(0) / frames << " (hits " << sPalHits.exchange(0) / frames << "); built on request " << sPalBuilds[0].load() / frames
+        RK_DIAG("PalTime") << "palettes a frame over " << (U32)frames << " frames: requests " << sPalRequests2.exchange(0) / frames << " (hits " << sPalHits.exchange(0) / frames << "); built on request " << sPalBuilds[0].load() / frames
             << " in " << sPalBuildNs[0].exchange(0) / 1.0e6 / frames << " ms (all threads), built by the job " << sPalBuilds[1].load() / frames << " in " << sPalBuildNs[1].exchange(0) / 1.0e6 / frames
             << " ms (all threads), job wall " << sPalJobWallNs.exchange(0) / 1.0e6 / frames << " ms; waiting for the global palette lock " << sPalWaitNs.exchange(0) / 1.0e6 / frames
             << " ms (all threads); job palettes rebuilt at the request because a joint was touched after the job " << sPalStaleByTouch.exchange(0) / frames << " a frame; job palettes compared with a rebuild " << sPalCompared.load()
@@ -15054,7 +15054,7 @@ void LLVOAvatar::buildPalettesInJob()
         const U64 runs = ++sLateRuns;
         if (runs % 6000 == 0)
         {
-            LL_INFOS("AvLate") << "pose changed after the pose job, seen by the palette job: " << runs << " runs; array not filled by the job " << sLateNotFromJob.load() << ", of another frame " << sLateOtherFrame.load()
+            RK_DIAG("AvLate") << "pose changed after the pose job, seen by the palette job: " << runs << " runs; array not filled by the job " << sLateNotFromJob.load() << ", of another frame " << sLateOtherFrame.load()
                                << ", a joint dirty " << sLateDirty.load() << " (own avatar " << sLateDirtySelf.load() << ", animesh " << sLateDirtyControl.load() << ", sitting on the ground " << sLateDirtySit.load()
                                << ", not sitting " << sLateDirtyNotSit.load() << "); hover offset writes in the completion " << sLateHoverWrites.load() << ", added in the pool job " << sLateHoverInJob.load() << " (the completion found another value or state: " << sLateHoverMismatch.load() << "); attachment jobs allowed for ground sitting avatars " << sSitAttJobs.load() << LL_ENDL;
         }
@@ -15124,6 +15124,32 @@ void LLVOAvatar::buildPalettesInJob()
         {
             sPalBuildNs[1] += rk_pal_now() - t0;
             ++sPalBuilds[1];
+        }
+    }
+    // <FS> an entry was kept for every skin the avatar ever wore (release sweep 2026-12-05, section 3). One that nothing has asked for in 1800 frames is dropped, and only while the avatar has another in use: the
+    // map never empties (the flat skeleton's paths test for that). A skin asked for again makes its entry again, with one frame without motion history. The requests of a frame keep no entry beyond it
+    {
+        bool in_use = false;
+        for (const auto& kv : mMatrixPaletteCache)
+        {
+            in_use = in_use || kv.second.mFrame == target || kv.second.mFrame == gFrameCount;
+        }
+        U32 dropped = 0;
+        for (auto it = mMatrixPaletteCache.begin(); in_use && it != mMatrixPaletteCache.end();)
+        {
+            if (target - it->second.mFrame > 1800)
+            {
+                it = mMatrixPaletteCache.erase(it);
+                ++dropped;
+            }
+            else
+            {
+                ++it;
+            }
+        }
+        if (dropped)
+        {
+            RK_DIAG("PalTrim") << dropped << " palette entries not asked for in 1800 frames dropped, " << mMatrixPaletteCache.size() << " kept" << LL_ENDL;
         }
     }
     if (!palgpu_entries.empty() && mFlatSkel)
@@ -15395,7 +15421,7 @@ void LLVOAvatar::buildPaletteEntry(MatrixPaletteCache& entry, const LLMeshSkinIn
         // from (the avatar, whether it is an animated object, whether it sits, the thread, the joint, the frame). Nothing is changed here: what the picture shows lines up with the line.
         // The ray scene has its own catcher over the skinned vertices (rkvkrt.cpp, "skin catcher").
         static std::atomic<U32> palette_flagged{0};
-        if ((gFrameCount & 3u) == 0u)       // every fourth frame: a persistent fault is caught all the same, and the scan of every joint of every palette stays off the frame's budget
+        if (rk_diag_on() && (gFrameCount & 3u) == 0u)       // (with RK_VK_DIAG: it reports and changes nothing) every fourth frame: a persistent fault is caught all the same, and the scan of every joint of every palette stays off the frame's budget
         {
             static std::atomic<U32> palette_checked{0};
             ++palette_checked;

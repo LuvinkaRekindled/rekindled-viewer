@@ -1014,7 +1014,7 @@ void LLViewerTextureList::idxLog()
     static IdxStats prev;
     if (last_log > 0.f)
     {
-        LL_INFOS("VkTexIdx") << "active " << mActive.size() << ", dormant " << mDormant.size() << " | in 10 s: visited active " << sIdx.mVisitsActive - prev.mVisitsActive << ", dormant "
+        RK_DIAG("VkTexIdx") << "active " << mActive.size() << ", dormant " << mDormant.size() << " | in 10 s: visited active " << sIdx.mVisitsActive - prev.mVisitsActive << ", dormant "
                              << sIdx.mVisitsDormant - prev.mVisitsDormant << ", woken " << sIdx.mVisitsWake - prev.mVisitsWake << " | moved to dormant " << sIdx.mToDormant - prev.mToDormant << ", to active "
                              << sIdx.mToActive - prev.mToActive << " | wakes " << sIdx.mWakes - prev.mWakes << " (groups unoccluded " << sIdx.mWakeGroup - prev.mWakeGroup << " naming "
                              << sIdx.mWakeGroupTextures - prev.mWakeGroupTextures << " dormant textures)"
@@ -1026,7 +1026,7 @@ void LLViewerTextureList::idxLog()
         static RecStats pv;
         const RKTexRecs::Stats st = RKTexRecs::stats();
         static RKTexRecs::Stats ps;
-        LL_INFOS("VkTexRec") << st.mRecords << " face records in " << st.mSlots << " texture slots; in 10 s: " << st.mDeltas - ps.mDeltas << " records sent in "
+        RK_DIAG("VkTexRec") << st.mRecords << " face records in " << st.mSlots << " texture slots; in 10 s: " << st.mDeltas - ps.mDeltas << " records sent in "
                              << st.mBatches - ps.mBatches << " batches, " << st.mPasses - ps.mPasses << " worker passes (the last " << st.mPassMs << " ms over " << st.mPassRecords << " records)"
                              << " | main thread: frame() " << (F64)(st.mFrameNs - ps.mFrameNs) / 1.0e6 / llmax<U64>(st.mFrames - ps.mFrames, 1) << " ms a frame, group events "
                              << (F64)(st.mGroupNs - ps.mGroupNs) / 1.0e6 / llmax<U64>(st.mFrames - ps.mFrames, 1) << " ms a frame (" << st.mGroupEvents - ps.mGroupEvents << " events), faceChanged calls "
@@ -1969,7 +1969,7 @@ void LLViewerTextureList::updateCameraEpoch()
         const StampStats& n = sStamp;
         if (last_log > 0.f)
         {
-            LL_INFOS("VkTexStamp") << "face loops kept " << n.mHit - prev.mHit << ", run because new " << n.mMissNew - prev.mMissNew << ", faces changed "
+            RK_DIAG("VkTexStamp") << "face loops kept " << n.mHit - prev.mHit << ", run because new " << n.mMissNew - prev.mMissNew << ", faces changed "
                                    << n.mMissFaces - prev.mMissFaces << ", camera moved " << n.mMissCamera - prev.mMissCamera << ", bias changed " << n.mMissBias - prev.mMissBias << ", too old "
                                    << n.mMissAge - prev.mMissAge << "; textures not kept (moving, rigged, particle or media faces) " << n.mVolatile - prev.mVolatile
                                    << ", with faces but none on screen " << n.mOffScreen - prev.mOffScreen
@@ -2283,7 +2283,7 @@ F32 LLViewerTextureList::updateImagesFetchTextures(F32 max_time)
         sPreEntries += entries.size();
         if (++sPreFrames % 3000 == 0)
         {
-            LL_INFOS("TexPre") << "texture face loops on the pool, per frame over " << sPreFrames << " frames: " << (double)sPreEntries / sPreFrames << " textures in the slice, " << (double)sPreCandidates / sPreFrames
+            RK_DIAG("TexPre") << "texture face loops on the pool, per frame over " << sPreFrames << " frames: " << (double)sPreEntries / sPreFrames << " textures in the slice, " << (double)sPreCandidates / sPreFrames
                                << " needed a loop, " << (double)sPreComputed / sPreFrames << " computed by jobs, " << (double)sPreUsed / sPreFrames << " used, dirty joints met by the jobs " << gRKTexPreDirtyReads.load() << LL_ENDL;
         }
     }

@@ -114,6 +114,8 @@ bool active();
 // Creates the descriptor pool and sets and an empty structure per frame slot (start-up, after the renderer's layouts exist).
 bool init(VkDescriptorSetLayout set_layout);
 void shutdown();
+// <FS> the ray traced shadows were switched off: the memory of the structures goes. The groups stay as they are and their structures are built again by the next scene calls
+void releaseScene();
 
 // A handle on the group a caster was filed under (S2, resident casters): kept by the caller.
 // It names the group by its address and row; the key is kept to catch an address that was reused by another group.

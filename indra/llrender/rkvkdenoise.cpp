@@ -241,6 +241,24 @@ void shutdown()
     gReady = false;
 }
 
+void release(U32 kinds)
+{
+    if (!gReady)
+    {
+        return;
+    }
+    if ((kinds & KIND_REFLECTIONS) && gRefl.mMade)
+    {
+        release_state(gRefl);       // (waits for the device first)
+        LL_INFOS("VkDenoise") << "the reflection denoiser is switched off: its context and images are released" << LL_ENDL;
+    }
+    if ((kinds & KIND_SHADOWS) && gShad.mMade)
+    {
+        release_state(gShad);
+        LL_INFOS("VkDenoise") << "the shadow denoiser is switched off: its context and images are released" << LL_ENDL;
+    }
+}
+
 bool prepare(U32 width, U32 height, U32 kinds, std::vector<Image*>& own)
 {
     if (!gReady || !width || !height)
@@ -406,6 +424,7 @@ bool shadows(VkCommandBuffer cmd, const ShadowParams& p)
 bool init(VkInstance, VkPhysicalDevice, VkDevice) { return false; }
 bool ready() { return false; }
 void shutdown() {}
+void release(U32) {}
 bool prepare(U32, U32, U32, std::vector<Image*>&) { return false; }
 bool reflections(VkCommandBuffer, const ReflectionParams&) { return false; }
 bool shadows(VkCommandBuffer, const ShadowParams&) { return false; }

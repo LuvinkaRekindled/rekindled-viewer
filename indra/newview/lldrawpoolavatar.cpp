@@ -588,7 +588,7 @@ void LLDrawPoolAvatar::beginImpostor()
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_AVATAR;
 
-    if (!LLPipeline::sReflectionRender)
+    if (!LLPipeline::sReflectionRender && getType() == POOL_AVATAR)     // (the people's pools only: see beginDeferredImpostor)
     {
         LLVOAvatar::sNumVisibleAvatars = 0;
     }
@@ -646,7 +646,9 @@ void LLDrawPoolAvatar::beginDeferredImpostor()
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_AVATAR;
 
-    if (!LLPipeline::sReflectionRender)
+    // <FS> sNumVisibleAvatars is the PEOPLE drawn this frame. The animated objects' pools are a type of their own, drawn after the people's, and begin here too: set to zero there as well (stock does), the count
+    // held only the animated objects whenever any were about, so crowds got no detail reduction and the statistics showed the wrong number
+    if (!LLPipeline::sReflectionRender && getType() == POOL_AVATAR)
     {
         LLVOAvatar::sNumVisibleAvatars = 0;
     }
@@ -962,7 +964,7 @@ void LLDrawPoolAvatar::renderAvatars(LLVOAvatar* single_avatar, S32 pass)
     if (pass == 0)
     {
         LL_PROFILE_ZONE_NAMED_CATEGORY_AVATAR("pass 0"); // <FS:Beq/> Tracy markup
-        if (!LLPipeline::sReflectionRender)
+        if (!LLPipeline::sReflectionRender && !avatarp->isControlAvatar())     // (people only, not animated objects)
         {
             LLVOAvatar::sNumVisibleAvatars++;
         }

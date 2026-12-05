@@ -82,6 +82,10 @@ public:
         else if (s.mNext < kCapacity)
         {
             id = s.mNext++;
+            if (id == kCapacity / 4 * 3)
+            {
+                LL_WARNS("RowTable") << "the group table is three quarters full (" << id << " of " << kCapacity << " groups): the viewer stops when it is full" << LL_ENDL;
+            }
         }
         else
         {

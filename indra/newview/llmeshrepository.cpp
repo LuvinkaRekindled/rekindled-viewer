@@ -25,6 +25,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiag.h"        // <FS> the development switch files and the crash folder
 
 #include "llapr.h"
 #include "apr_portable.h"
@@ -2571,7 +2572,7 @@ bool LLMeshRepoThread::skinInfoReceived(const LLUUID& mesh_id, U8* data, S32 dat
         info = new LLMeshSkinInfo(mesh_id, skin);
 
 #if LL_WINDOWS      // (a developer diagnostic with a fixed Windows path: on Linux it made files named like the path in the folder the viewer ran from)
-        if (info->mBadBindCount > 0)
+        if (info->mBadBindCount > 0 && rk_diag_on())      // (a developer's dump: only with RK_VK_DIAG)
         {
             // <FS> the raw skin block of an asset whose inverse bind matrices the parse refused, exactly as it came (compressed, before the inflate), the inflated LLSD as this viewer read it, and the
             // matrices as parsed, into D:\claude\meshdump: a parser of another make (Python) reads the raw bytes and says whether the values are in the asset or made by this viewer (2026-11-05, the user:

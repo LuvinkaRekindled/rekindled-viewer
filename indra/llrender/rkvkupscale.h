@@ -51,6 +51,7 @@ namespace RKVkUpscale
     // the upscaler was started but could not make its context on this device (see RKVkFsr::failed)
     bool failed();
     void shutdown();
+    void releaseContexts();             // <FS> the upscaler was switched off: its contexts go, made again on the next upscale
 
     // the active backend's name ("FSR", "none")
     const char* backendName();

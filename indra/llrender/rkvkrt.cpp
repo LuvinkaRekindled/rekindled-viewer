@@ -11,6 +11,7 @@
 #include <xmmintrin.h>
 #include "rkvkrenderer.h"
 #include "rkvkbridge.h"
+#include "rkdiag.h"        // <FS> the development switch files and the crash folder
 
 #include <glslang/Public/ShaderLang.h>
 #include <glslang/Public/ResourceLimits.h>
@@ -356,26 +357,31 @@ void read_debug_switches()
         return;
     }
     sDbgRead = now;
-    static const char* path = []() { const char* e = getenv("RK_VK_RT_DEBUG_FILE"); return e && e[0] ? e : "D:/claude/rt-debug.txt"; }();
-    DebugSwitches d;
-    d.mKeep = env_u64("RK_VK_RT_KEEP_FRAMES", 8);
-    d.mAlpha = env_u64("RK_VK_RT_ALPHA", 1) != 0;
-    d.mCheck = env_u64("RK_VK_RT_CHECK", 1) != 0;       // on by default: measured 1-2 microseconds a frame in the mirror room (2026-10-13), and it keeps NaN vertices and indices past the buffer out of the structures
-    d.mSkipBad = env_u64("RK_VK_RT_SKIPBAD", 1) != 0;
-    d.mDynCasters = env_u64("RK_VK_RT_DYNAMIC", 1) != 0;
-    d.mSkinTest = env_u64("RK_VK_RT_SKINTEST", 0) != 0;
-    d.mRigged = env_u64("RK_VK_RT_RIGGED", 1) != 0;
-    d.mSkinPeriodMax = (U32)std::max<U64>(1, env_u64("RK_VK_RT_SKIN_PERIOD_MAX", 4));
-    d.mFarTris[0] = env_u64("RK_VK_RT_MID_TRIS", 250000);
-    d.mFarTris[1] = env_u64("RK_VK_RT_FAR_TRIS", 100000);
-    d.mFarDist[0] = (F32)env_u64("RK_VK_RT_MID_DIST", 20);
-    d.mSelfPeriod = (U32)std::max<U64>(1, env_u64("RK_VK_RT_SELF_PERIOD", 1));
-    d.mFarTris[2] = env_u64("RK_VK_RT_VERYFAR_TRIS", 40000);
-    d.mFarDist[1] = (F32)env_u64("RK_VK_RT_FAR_DIST", 32);
-    d.mFarDist[2] = (F32)env_u64("RK_VK_RT_VERYFAR_DIST", 64);
+    const char* path = rk_debug_file().c_str();
+    static const DebugSwitches from_environment = []()       // (the environment does not change: read once)
+    {
+        DebugSwitches d;
+        d.mKeep = env_u64("RK_VK_RT_KEEP_FRAMES", 8);
+        d.mAlpha = env_u64("RK_VK_RT_ALPHA", 1) != 0;
+        d.mCheck = env_u64("RK_VK_RT_CHECK", 1) != 0;       // on by default: measured 1-2 microseconds a frame in the mirror room (2026-10-13), and it keeps NaN vertices and indices past the buffer out of the structures
+        d.mSkipBad = env_u64("RK_VK_RT_SKIPBAD", 1) != 0;
+        d.mDynCasters = env_u64("RK_VK_RT_DYNAMIC", 1) != 0;
+        d.mSkinTest = env_u64("RK_VK_RT_SKINTEST", 0) != 0;
+        d.mRigged = env_u64("RK_VK_RT_RIGGED", 1) != 0;
+        d.mSkinPeriodMax = (U32)std::max<U64>(1, env_u64("RK_VK_RT_SKIN_PERIOD_MAX", 4));
+        d.mFarTris[0] = env_u64("RK_VK_RT_MID_TRIS", 250000);
+        d.mFarTris[1] = env_u64("RK_VK_RT_FAR_TRIS", 100000);
+        d.mFarDist[0] = (F32)env_u64("RK_VK_RT_MID_DIST", 20);
+        d.mSelfPeriod = (U32)std::max<U64>(1, env_u64("RK_VK_RT_SELF_PERIOD", 1));
+        d.mFarTris[2] = env_u64("RK_VK_RT_VERYFAR_TRIS", 40000);
+        d.mFarDist[1] = (F32)env_u64("RK_VK_RT_FAR_DIST", 32);
+        d.mFarDist[2] = (F32)env_u64("RK_VK_RT_VERYFAR_DIST", 64);
+        d.mSkinFast = env_u64("RK_VK_RT_SKIN_FAST", 1) != 0;       // on by default: builds and refits of the avatar structures 38 % cheaper, traces unchanged (measured 2026-10-12)
+        return d;
+    }();
+    DebugSwitches d = from_environment;
     d.mMats = sMatsInit;
-    d.mSkinFast = env_u64("RK_VK_RT_SKIN_FAST", 1) != 0;       // on by default: builds and refits of the avatar structures 38 % cheaper, traces unchanged (measured 2026-10-12)
-    if (FILE* f = fopen(path, "rb"))
+    if (FILE* f = *path ? fopen(path, "rb") : nullptr)
     {
         char line[256];
         while (fgets(line, sizeof(line), f))
@@ -700,6 +706,7 @@ std::vector<std::array<U32, 4>> sRecNames;      // the textures (GL names) of ea
 U32 sRecGarbage = 0;
 std::vector<Key> sDirtyKeys;
 bool sForceFull = true;                         // make everything again at the next call
+bool sPendingRebuild = false;                   // <FS> releaseScene took the structures: every group without one is a candidate again at the next call
 float sOrigin[3] = {};
 bool sOriginValid = false;
 U64 sTopoSeen = 0;
@@ -1647,6 +1654,35 @@ void shutdown()
     sInit = false;
 }
 
+void releaseScene()
+{
+    if (!sInit)
+    {
+        return;
+    }
+    Context& ctx = Context::instance();
+    const U64 bytes = sBlasStorageBytes + (sScratch.valid() ? (U64)sScratch.mSize : 0);
+    // the avatars go the way the expiry of an avatar nothing names takes them
+    for (auto& kv : sAvatars)
+    {
+        release_avatar(kv.second);
+    }
+    sAvatars.clear();
+    // every other structure gives its memory back but keeps its node: the groups point at the nodes (erasing nodes that were still pointed at crashed, see the expiry in buildScene)
+    for (auto& kv : sBlas)
+    {
+        drop_blas(kv.second);
+    }
+    if (sScratch.valid())
+    {
+        ctx.destroyBuffer(sScratch);
+        sScratch = Buffer();
+    }
+    sForceFull = true;
+    sPendingRebuild = true;
+    LL_INFOS("VkRt") << "ray traced shadows are switched off: the ray scene's structures are released (" << (bytes >> 20) << " MB)" << LL_ENDL;
+}
+
 bool materialsOn()
 {
     return sInit && sMatsInit;
@@ -1953,7 +1989,7 @@ void noteCaster(const Caster& c, CasterRef* ref)
                     ++buckets[dur <= 2 ? 0 : dur <= 8 ? 1 : dur <= 30 ? 2 : dur <= 240 ? 3 : 4];
                     if (++renewed % 500 == 0 || renewed == 20)
                     {
-                        LL_INFOS("VkRt") << "stale ranges noted again after (frames): up to 2: " << buckets[0] << ", up to 8: " << buckets[1] << ", up to 30: " << buckets[2] << ", up to 240: " << buckets[3] << ", longer: " << buckets[4] << " (" << renewed << " renewals)" << LL_ENDL;
+                        RK_DIAG("VkRt") << "stale ranges noted again after (frames): up to 2: " << buckets[0] << ", up to 8: " << buckets[1] << ", up to 30: " << buckets[2] << ", up to 240: " << buckets[3] << ", longer: " << buckets[4] << " (" << renewed << " renewals)" << LL_ENDL;
                     }
                 }
                 g.mRangeStale[k] = 0;               // noted again: not stale
@@ -2429,8 +2465,9 @@ void buildScene(const F32* view, TextureSlotFn slot_of, TexturePrefetchFn prefet
     std::vector<std::pair<float, Group*>> order;
     // the switches that decide which groups are left out changed: look at all groups once (new groups get the flag when they are made)
     static int skip_alpha_seen = -1, skip_dyn_seen = -1;
-    if (skip_alpha_seen != (alpha_on ? 1 : 0) || skip_dyn_seen != (sDbg.mDynCasters ? 1 : 0))
+    if (sPendingRebuild || skip_alpha_seen != (alpha_on ? 1 : 0) || skip_dyn_seen != (sDbg.mDynCasters ? 1 : 0))
     {
+        sPendingRebuild = false;
         skip_alpha_seen = alpha_on ? 1 : 0;
         skip_dyn_seen = sDbg.mDynCasters ? 1 : 0;
         sPending.clear();
@@ -3635,7 +3672,7 @@ void buildScene(const F32* view, TextureSlotFn slot_of, TexturePrefetchFn prefet
             static U32 snap_logged = 0;
             if (snap_logged++ < 4000)
             {
-                LL_INFOS("VkRtSnap") << "snapshot skin job: frame " << (unsigned long long)ctx.getFrameNumber() << " avatar " << (const void*)&a << (a.mSelf ? " (own)" : "") << " dist " << a.mDist << " " << (job.mUpdate ? "REFIT" : "build")
+                RK_DIAG("VkRtSnap") << "snapshot skin job: frame " << (unsigned long long)ctx.getFrameNumber() << " avatar " << (const void*)&a << (a.mSelf ? " (own)" : "") << " dist " << a.mDist << " " << (job.mUpdate ? "REFIT" : "build")
                                     << " refits so far " << b.mRefits << " draws " << cur.size() << " prims " << prims << " sig " << (sig == a.mSig ? "same" : "changed") << LL_ENDL;
             }
         }
@@ -4166,7 +4203,7 @@ void buildScene(const F32* view, TextureSlotFn slot_of, TexturePrefetchFn prefet
             }
             if (checked_calls % 1200 == 0)
             {
-                LL_INFOS("VkRt") << "stale check: " << stale_rows << " instance rows and " << stale_recs << " record sets found stale and made again in " << checked_calls << " scene calls" << LL_ENDL;
+                RK_DIAG("VkRt") << "stale check: " << stale_rows << " instance rows and " << stale_recs << " record sets found stale and made again in " << checked_calls << " scene calls" << LL_ENDL;
             }
         }
         std::vector<Key> dirty;
@@ -4712,7 +4749,7 @@ void buildScene(const F32* view, TextureSlotFn slot_of, TexturePrefetchFn prefet
         }
         if (sInstCalls % 1200 == 0)
         {
-            LL_INFOS("VkRt") << "instance deltas: " << (double)sInstRowsWritten / (double)sInstCalls << " of " << inst_base << " instances written per call, " << sInstMismatch << " verify mismatches"
+            RK_DIAG("VkRt") << "instance deltas: " << (double)sInstRowsWritten / (double)sInstCalls << " of " << inst_base << " instances written per call, " << sInstMismatch << " verify mismatches"
                              << "; skin catcher flagged " << sStats.mSkinFlagged << ", forced builds " << sStats.mSkinForced << LL_ENDL;
         }
     }

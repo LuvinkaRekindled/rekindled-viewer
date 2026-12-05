@@ -74,13 +74,13 @@ extern bool gCubeSnapshot;
 //-----------------------------------------------------------------------------
 
 
-// the body meshes the main view drew lately (main thread, ray scene naming): the avatar is held while a mesh is in the list, and a mesh that is destroyed (an avatar that rebuilds its
-// skeleton frees and remakes its meshes while it lives on) takes itself out in its destructor: no entry can point at a freed mesh
+// the body meshes the main view drew lately (main thread, ray scene naming). The avatar is NOT held (a counted pointer here kept every avatar ever seen alive once the pruning stopped, release sweep 2026-12-05):
+// its meshes are destroyed with it (~LLAvatarAppearance), or remade while it lives on, and a mesh takes itself out in its destructor: no entry can point at a freed mesh or avatar
 namespace
 {
 struct BodyMeshRecord
 {
-    LLPointer<LLVOAvatar> mAvatar;
+    LLVOAvatar* mAvatar = nullptr;      // (the mesh's owner: lives at least as long as the entry)
     U32 mFrame = 0;
 };
 auto& sRecentBodyMeshes = *new std::unordered_map<LLViewerJointMesh*, BodyMeshRecord>();     // never destroyed: mesh destructors may run at exit
@@ -243,7 +243,7 @@ void LLViewerJointMesh::noteRecentBodyMeshes()
     for (auto it = sRecentBodyMeshes.begin(); it != sRecentBodyMeshes.end(); )
     {
         BodyMeshRecord& record = it->second;
-        if (frame > record.mFrame + kBodyMeshMemory || record.mAvatar.isNull() || record.mAvatar->isDead())
+        if (frame > record.mFrame + kBodyMeshMemory || !record.mAvatar || record.mAvatar->isDead())
         {
             it = sRecentBodyMeshes.erase(it);
             continue;
@@ -580,7 +580,7 @@ U32 LLViewerJointMesh::drawShape( F32 pixelArea, bool first_pass, bool is_dummy)
             {
                 for (const auto& kv : reached)
                 {
-                    LL_INFOS("VkRtMaterials") << "own body mesh id " << kv.first / 16 << " (skinned " << (kv.first & 15) << "): reached from shadow passes " << kv.second[0] << ", from the main view " << kv.second[1] << " times in " << (frame_now - last_report) << " frames" << LL_ENDL;
+                    RK_DIAG("VkRtMaterials") << "own body mesh id " << kv.first / 16 << " (skinned " << (kv.first & 15) << "): reached from shadow passes " << kv.second[0] << ", from the main view " << kv.second[1] << " times in " << (frame_now - last_report) << " frames" << LL_ENDL;
                 }
                 reached.clear();
                 last_report = frame_now;

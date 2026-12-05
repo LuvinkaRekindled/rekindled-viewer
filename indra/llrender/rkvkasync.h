@@ -33,7 +33,7 @@ namespace RKVkAsync
     // starts the worker thread; the calling thread becomes the queue's main producer. Call between two frames.
     bool start();
     // plays everything that is queued, then stops the worker
-    void stop();
+    bool stop();      // <FS> false: the worker did not end (what assumes it has must be left alone)
 
     // ---- producers ----
     void push(unsigned short op, const void* args, unsigned size);

@@ -1021,7 +1021,7 @@ bool LLVOAvatarSelf::updateCharacter(LLAgent &agent)
         }
         if (((hud_moved + hud_kept) % 20000) == 0)
         {
-            LL_INFOS("HudEvent") << "HUD attachments: moved " << hud_moved << " frames (aspect or attachment set changed, or the 240 frame safety), left alone " << hud_kept << LL_ENDL;
+            RK_DIAG("HudEvent") << "HUD attachments: moved " << hud_moved << " frames (aspect or attachment set changed, or the 240 frame safety), left alone " << hud_kept << LL_ENDL;
         }
     }
 

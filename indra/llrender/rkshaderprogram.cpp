@@ -847,6 +847,8 @@ void RKShaderProgram::mirrorVector(S32, int, U32, U32, const void*) {}
 void RKShaderProgram::mirrorMatrix(S32, U32, U32, bool, U32, const F32*) {}
 #endif
 
+std::string RKShaderProgram::sLastFailedProgram;
+
 bool RKShaderProgram::createShader()
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_SHADER;
@@ -883,6 +885,7 @@ bool RKShaderProgram::createShader()
     if (mNativeFragment.empty())
     {
         LL_WARNS() << "program " << mName << " has no native source (it needs its line in native/manifest.txt)" << LL_ENDL;
+        sLastFailedProgram = mName;
         return false;
     }
 
@@ -1010,6 +1013,10 @@ bool RKShaderProgram::createShader()
     setLabel(mName.c_str());
 #endif
 
+    if (!success)
+    {
+        sLastFailedProgram = mName;
+    }
     return success;
 }
 

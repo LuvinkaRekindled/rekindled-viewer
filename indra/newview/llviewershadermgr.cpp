@@ -614,6 +614,15 @@ void LLViewerShaderMgr::setShaders()
     llassert(loaded);
     loaded = loaded && loadShadersDeferred();
     llassert(loaded);
+    if (!loaded)
+    {
+        // <FS> the programs after the failed one are not made, and the first use of one ended the viewer without a word (release sweep 2026-12-05, 2.9)
+        // not a driver or quality problem: during start-up this flag is set, and left set it makes the next start lower the graphics settings (it did, 2026-12-05)
+        gSavedSettings.setBOOL("RenderInitError", false);
+        gSavedSettings.saveToFile(gSavedSettings.getString("ClientSettingsFile"), true);
+        LL_ERRS("ShaderLoading") << "A required graphics program could not be made: " << RKShaderProgram::sLastFailedProgram
+                                 << ". The viewer's shader files may be missing or damaged: please reinstall it. If that does not help, send the log." << LL_ENDL;
+    }
     if (gViewerWindow)
     {
         gViewerWindow->setCursor(UI_CURSOR_ARROW);

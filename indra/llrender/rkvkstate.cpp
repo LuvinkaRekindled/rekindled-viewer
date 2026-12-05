@@ -4,6 +4,7 @@
  */
 
 #include "linden_common.h"
+#include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 
 #include "rkrenderheaders.h"
 
@@ -693,7 +694,7 @@ void whyEmit(const std::string& diff)
     {
         if (gLastDump)
         {
-            LL_INFOS("StateWhy") << "CMD_STATE records since the last report: " << gEmitted << " over " << (frame - gLastDump) << " frames" << LL_ENDL;
+            RK_DIAG("StateWhy") << "CMD_STATE records since the last report: " << gEmitted << " over " << (frame - gLastDump) << " frames" << LL_ENDL;
             dumpTop("changed fields (per record)", gByField);
             dumpTop("writers (guard file:line field, or direct setter)", gByWriter);
         }

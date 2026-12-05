@@ -16,6 +16,7 @@
 #define RK_RKRETIRELIST_H
 
 #include "llrefcount.h"
+#include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 #include "llframetimer.h"
 #include "llthread.h"
 #include "llerror.h"
@@ -131,7 +132,7 @@ public:
             s.mLastLog = now;
             size_t waiting;
             { std::lock_guard<std::mutex> lock(s.mMutex); waiting = s.mParked.size(); }
-            LL_INFOS("Retire") << "retire list: parked " << totals(s.mParkedTotal) << " (textures " << s.mParkedTotal[0] << ", materials " << s.mParkedTotal[1] << ", skin infos " << s.mParkedTotal[2] << ", avatars " << s.mParkedTotal[3] << ", vertex buffers " << s.mParkedTotal[4] << "), destroyed " << totals(s.mDestroyedTotal)
+            RK_DIAG("Retire") << "retire list: parked " << totals(s.mParkedTotal) << " (textures " << s.mParkedTotal[0] << ", materials " << s.mParkedTotal[1] << ", skin infos " << s.mParkedTotal[2] << ", avatars " << s.mParkedTotal[3] << ", vertex buffers " << s.mParkedTotal[4] << "), destroyed " << totals(s.mDestroyedTotal)
                                << ", count rose again " << totals(s.mRevivedTotal) << ", waiting " << waiting << " (peak " << s.mPeak << "), age " << s.mFrames << " frames" << LL_ENDL;
         }
     }

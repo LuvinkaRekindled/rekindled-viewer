@@ -25,6 +25,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 #include "llviewerwindow.h"
 
 
@@ -6151,7 +6152,7 @@ bool LLViewerWindow::rawSnapshot(LLImageRaw *raw, S32 image_width, S32 image_hei
     // PRE SNAPSHOT
     // <FS> snapshot experiment and diagnostics for the Vulkan renderer (inert without the setting / environment variable)
     static LLCachedControl<S32> rk_vk_snap_variant(gSavedSettings, "RKVkSnapVariant", 0);
-    LL_INFOS("VkSnap") << "rawSnapshot " << image_width << "x" << image_height << " keep_aspect " << keep_window_aspect << " texture " << is_texture
+    RK_DIAG("VkSnap") << "rawSnapshot " << image_width << "x" << image_height << " keep_aspect " << keep_window_aspect << " texture " << is_texture
                        << " ui " << show_ui << " hud " << show_hud << " no_post " << no_post << " type " << (S32)type << " variant " << (S32)rk_vk_snap_variant << LL_ENDL;
     // </FS>
     // <FS> where the snapshot's time goes (VkSnap lines: the main thread's wall time, which includes its waits for the worker and the GPU)
@@ -6384,7 +6385,7 @@ bool LLViewerWindow::rawSnapshot(LLImageRaw *raw, S32 image_width, S32 image_hei
                 // </FS>
                 display(do_rebuild, scale_factor, subfield, true);
                 // <FS>
-                LL_INFOS("VkSnap") << "rawSnapshot timing: setup " << setup_ms << " ms, " << warmup << " warm-up renders (ms each):" << warmup_ms << ", final render " << snap_ms() - f0 << " ms" << LL_ENDL;
+                RK_DIAG("VkSnap") << "rawSnapshot timing: setup " << setup_ms << " ms, " << warmup << " warm-up renders (ms each):" << warmup_ms << ", final render " << snap_ms() - f0 << " ms" << LL_ENDL;
                 read_start_ms = snap_ms();
                 // </FS>
 
@@ -6492,7 +6493,7 @@ bool LLViewerWindow::rawSnapshot(LLImageRaw *raw, S32 image_width, S32 image_hei
     }
 
     // <FS> RK_VK_SNAPDUMP=<folder>: write what every snapshot render read back as a PNG, to compare the renders with each other
-    LL_INFOS("VkSnap") << "rawSnapshot timing: render and readback loops finished at " << snap_ms() << " ms (the readback loop took " << snap_ms() - read_start_ms << " ms)" << LL_ENDL;
+    RK_DIAG("VkSnap") << "rawSnapshot timing: render and readback loops finished at " << snap_ms() << " ms (the readback loop took " << snap_ms() - read_start_ms << " ms)" << LL_ENDL;
     if (const char* dump_dir = getenv("RK_VK_SNAPDUMP"))
     {
         static S32 dump_count = 0;
@@ -6502,7 +6503,7 @@ bool LLViewerWindow::rawSnapshot(LLImageRaw *raw, S32 image_width, S32 image_hei
             const std::string path = llformat("%s\\snap%03d_%dx%d.png", dump_dir, dump_count++, raw->getWidth(), raw->getHeight());
             llofstream out(path, std::ios::binary);
             out.write((const char*)png->getData(), (std::streamsize)png->getDataSize());
-            LL_INFOS("VkSnap") << "wrote " << path << LL_ENDL;
+            RK_DIAG("VkSnap") << "wrote " << path << LL_ENDL;
         }
     }
     // </FS>

@@ -20,6 +20,7 @@
 #define RK_RKFORKJOINPOOL_H
 
 #include "llthread.h"
+#include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 #include "rkphasecheck.h"       // GPU-LIFETIMES.md step 4: the phase counter
 #include <string>
 #include <algorithm>
@@ -187,7 +188,7 @@ public:
             job_sum += count;
             if (++launches % 3000 == 0)
             {
-                LL_INFOS("ForkJoin") << "pool launches (every 3000): " << (double)notify_ns.load() / launches.load() / 1000.0 << " us a launch spent waking, " << (double)sleeper_sum.load() / launches.load()
+                RK_DIAG("ForkJoin") << "pool launches (every 3000): " << (double)notify_ns.load() / launches.load() / 1000.0 << " us a launch spent waking, " << (double)sleeper_sum.load() / launches.load()
                     << " workers asleep at a launch, " << (double)job_sum.load() / launches.load() << " jobs a launch (targeted wake " << (targeted_wake ? "on" : "off") << ")" << LL_ENDL;
             }
         }

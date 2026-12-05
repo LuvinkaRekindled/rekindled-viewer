@@ -10,6 +10,7 @@
 #include "rkvknative.h"
 #include "rkvkrenderer.h"
 #include "rkvkcontext.h"
+#include "rkdiag.h"        // <FS> the development switch files and the crash folder
 
 #include <glslang/Public/ShaderLang.h>
 #include <regex>
@@ -528,7 +529,7 @@ bool compileNativeProgram(const std::string& name, const std::string& root, cons
             const U32 hits = ++gNativeCacheHits;
             if (hits % 100 == 0)
             {
-                LL_INFOS("VkNative") << "native compile cache: " << hits << " programs from the cache, " << gNativeCacheMisses.load() << " compiled" << LL_ENDL;
+                RK_DIAG("VkNative") << "native compile cache: " << hits << " programs from the cache, " << gNativeCacheMisses.load() << " compiled" << LL_ENDL;
             }
             return true;
         }
@@ -797,6 +798,10 @@ namespace
 // rt-debug.txt keys (the file the other live keys use), read at most twice a second
 int debug_key(const std::string& key, int def)
 {
+    if (rk_debug_file().empty())
+    {
+        return def;
+    }
     struct Entry { int mValue; std::chrono::steady_clock::time_point mRead; };
     static std::unordered_map<std::string, Entry> cache;
     static std::mutex cache_lock;       // (the main thread asks for keys too)
@@ -807,7 +812,7 @@ int debug_key(const std::string& key, int def)
     {
         return it->second.mValue;
     }
-    static const std::string path = []() { const char* e = getenv("RK_VK_RT_DEBUG_FILE"); return std::string(e && e[0] ? e : "D:/claude/rt-debug.txt"); }();
+    const std::string& path = rk_debug_file();
     int value = def;
     std::string text;
     if (read_file(path, text))
