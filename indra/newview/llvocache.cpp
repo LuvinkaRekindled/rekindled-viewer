@@ -647,6 +647,10 @@ void LLVOCacheEntry::calcSceneContribution(const LLVector4a& camera_origin, bool
         else
         {
             mSceneContrib = 0.f; //out of draw distance, not to load
+            // <FS> not marked as looked at, so the next pass asks again. The distance of a pass is not the same for all of them: the pass that selects around the camera while it stands still uses the small
+            // "behind you" radius (about 2 m when the scene loading bounds are exceeded) and also reaches large objects, whose octree nodes hold the camera. Marked, such an object was skipped by the in
+            // view pass too and was not created until the camera moved (large signs missing on arrival, 2026-12-05).
+            return;
         }
     }
 
