@@ -4,6 +4,7 @@
  */
 
 #include "linden_common.h"
+#include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 
 #include "rkvkbridge.h"
 #include "rkreversez.h"
@@ -72,6 +73,8 @@ bool RKVkBridge::rtMaterialsAvailable() { return false; }
 bool RKVkBridge::rtBodyRename() { return false; }
 U32 RKVkBridge::rtSkinPeriod(float) { return 1; }
 void RKVkBridge::rtScene(const RtSceneArgs&) {}
+void RKVkBridge::noteSceneTableFull() {}
+bool RKVkBridge::sceneTableFull() { return false; }
 void RKVkBridge::presentFrame() {}
 long long RKVkBridge::lastPresentTicks() { return 0; }
 void RKVkBridge::shutdown() {}
@@ -107,7 +110,7 @@ void RKVkBridge::describeTextures(const std::vector<U32>&, const std::vector<std
 #include <mutex>
 #include <unordered_map>
 
-namespace RKVkWorker { extern bool gActive; extern RKVkBridge::Mutex gMutex; void after_frame(); void before_end_frame(); double take_hook_ms(); std::string resource_summary(); }
+namespace RKVkWorker { extern bool gActive; extern RKVkBridge::Mutex gMutex; void after_frame(); void before_end_frame(); double take_hook_ms(); std::string resource_summary(); void stop_derive_thread(); }
 
 namespace RKVkBridge
 {
@@ -150,6 +153,9 @@ struct MirrorState
     bool mOffscreen = false;        // the open frame has no swapchain image (work recorded after the present)
     bool mStandIn = false;          // the open off-screen frame stands in for a frame that could not be presented (the window is minimised or has no size): see begin_stand_in_frame
     U64 mStandInFrames = 0;
+    U32 mSwapFailures = 0;          // <FS> tries in a row that did not give a swapchain (remake_swapchain)
+    std::chrono::steady_clock::time_point mSwapNextTry;
+    std::chrono::steady_clock::time_point mBackbufferFailedSince;      // <FS> the first of the failed tries to make the backbuffer; the epoch: none
 
     HWND mWindow = nullptr;         // the viewer's main window: Vulkan presents into it
     volatile bool mResized = false;
@@ -443,7 +449,12 @@ void RKVkBridge::describeTextures(const std::vector<U32>& names, const std::vect
 
 void RKVkBridge::stopAsync()
 {
-    RKVkAsync::stop();
+    // <FS> a worker that did not end may still be using all of this: nothing below is safe beside it (release sweep 2026-12-05, 2.13)
+    if (!RKVkAsync::stop())
+    {
+        return;
+    }
+    RKVkWorker::stop_derive_thread();
     // Renderer::shutdown() is not reached on the normal exit path: stop the pipeline build threads and write the pipeline cache and the variant list here
     RKVk::Program::stopPipelineThreads();
     if (RKVk::Renderer::instance().isReady())
@@ -502,6 +513,42 @@ void begin_stand_in_frame(const char* why)
         }
     }
 }
+
+// <FS> makes the swapchain again; false: it could not be made now (release sweep 2026-12-05, 2.4: this shut the device down in mid-session, with every worker object alive and the main thread still queueing).
+// The caller records a stand-in frame and the next ones try again, four times a second; a lost surface is made again first
+bool remake_swapchain(RKVk::Swapchain& sc)
+{
+    RKVk::Context& ctx = RKVk::Context::instance();
+    const auto now = std::chrono::steady_clock::now();
+    if (sMirror.mSwapFailures && now < sMirror.mSwapNextTry)
+    {
+        return false;
+    }
+    if (sc.surfaceLost())
+    {
+        sc.destroy();
+        const bool made = ctx.recreateSurface();
+        if (sMirror.mSwapFailures % 40 == 0)
+        {
+            LL_WARNS("VkMirror") << "the window's surface is made again: " << (made ? "done" : "failed") << LL_ENDL;
+        }
+    }
+    if (sc.create(ctx.getSurface(), sMirror.mWindow))
+    {
+        if (sMirror.mSwapFailures)
+        {
+            LL_INFOS("VkMirror") << "the swapchain was made after " << sMirror.mSwapFailures << " failed tries" << LL_ENDL;
+            sMirror.mSwapFailures = 0;
+        }
+        return true;
+    }
+    sMirror.mSwapNextTry = now + std::chrono::milliseconds(250);
+    if (sMirror.mSwapFailures++ % 40 == 0)
+    {
+        LL_WARNS("VkMirror") << "the swapchain could not be made (" << sMirror.mSwapFailures << " tries): the picture stands still until it can" << LL_ENDL;
+    }
+    return false;
+}
 }
 
 void RKVkBridge::beginFrameImpl(S32 width, S32 height)
@@ -551,10 +598,10 @@ void RKVkBridge::beginFrameImpl(S32 width, S32 height)
     if (sMirror.mResized || sc.needsRecreate() || !sc.isValid())
     {
         sMirror.mResized = false;
-        if (!sc.create(ctx.getSurface(), sMirror.mWindow))
+        if (!remake_swapchain(sc))
         {
-            shutdown();
-            sMirror.mFailed = true;
+            sMirror.mResized = true;
+            begin_stand_in_frame("the swapchain could not be made");
             return;
         }
         if (!sc.isValid())
@@ -574,10 +621,19 @@ void RKVkBridge::beginFrameImpl(S32 width, S32 height)
         ctx.waitIdle();
         if (!create_backbuffer((U32)width, (U32)height))
         {
-            shutdown();
-            sMirror.mFailed = true;
+            // <FS> no frame without a backbuffer to record into: try again for a while (video memory may come free), then end with words the user can act on (release sweep 2026-12-05, 2.4)
+            const auto now = std::chrono::steady_clock::now();
+            if (sMirror.mBackbufferFailedSince == std::chrono::steady_clock::time_point())
+            {
+                sMirror.mBackbufferFailedSince = now;
+            }
+            else if (now - sMirror.mBackbufferFailedSince > std::chrono::seconds(10))
+            {
+                LL_ERRS("VkMirror") << "The viewer could not make its screen image at " << width << "x" << height << " for 10 seconds (is video memory full?) and cannot continue; please restart it." << LL_ENDL;
+            }
             return;
         }
+        sMirror.mBackbufferFailedSince = std::chrono::steady_clock::time_point();
     }
 
     // wait for the GPU when it is behind: a dropped frame would lose incremental work such as a reflection probe face
@@ -674,7 +730,7 @@ void RKVkBridge::snapshotBoundaryImpl(S32 mode)
     {
         return;
     }
-    LL_INFOS("VkSnap") << "snapshot boundary, variant " << mode << (sMirror.mOffscreen ? " (off-screen frame)" : " (present frame)") << LL_ENDL;
+    RK_DIAG("VkSnap") << "snapshot boundary, variant " << mode << (sMirror.mOffscreen ? " (off-screen frame)" : " (present frame)") << LL_ENDL;
     RKVk::Context::instance().flight(RKVk::Context::FL_SNAPSHOT, (unsigned long long)mode, sMirror.mOffscreen ? 1ull : 0ull);
     if (mode == 1)
     {
@@ -1116,7 +1172,7 @@ struct BlinkCapture
         ++mCaptured;
         if (mCaptured % 3000 == 0)
         {
-            LL_INFOS("VkBlink") << "blink capture: " << mCaptured << " frames copied, " << mSkippedBusy << " skipped (ring busy), " << mChecks << " checks (" << mGap << " skipped for a gap), the strongest block counts in the last 3000: dark " << mMaxDark << ", green " << mMaxGreen << ", bright " << mMaxBright << ", changed colour " << mMaxChanged << "; " << mTriggers << " blinks seen, " << mSaved << " saved" << LL_ENDL;
+            RK_DIAG("VkBlink") << "blink capture: " << mCaptured << " frames copied, " << mSkippedBusy << " skipped (ring busy), " << mChecks << " checks (" << mGap << " skipped for a gap), the strongest block counts in the last 3000: dark " << mMaxDark << ", green " << mMaxGreen << ", bright " << mMaxBright << ", changed colour " << mMaxChanged << "; " << mTriggers << " blinks seen, " << mSaved << " saved" << LL_ENDL;
             mMaxDark = mMaxGreen = mMaxBright = mMaxChanged = 0;
         }
     }
@@ -1397,6 +1453,18 @@ S32 RKVkBridge::rtSunNoise()
 S32 RKVkBridge::rtEarly()
 {
     return rtShadowMode() != 0 ? RKVk::Rt::rtEarly() : -1;
+}
+
+static std::atomic<bool> sSceneTableFull{ false };
+
+void RKVkBridge::noteSceneTableFull()
+{
+    sSceneTableFull.store(true, std::memory_order_relaxed);
+}
+
+bool RKVkBridge::sceneTableFull()
+{
+    return sSceneTableFull.load(std::memory_order_relaxed);
 }
 
 S32 RKVkBridge::nativeKey(const char* key, S32 def)

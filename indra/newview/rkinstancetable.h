@@ -80,6 +80,10 @@ public:
         else if (s.mNext < kCapacity)
         {
             idx = s.mNext++;
+            if (idx == kCapacity / 4 * 3)
+            {
+                LL_WARNS("RowTable") << "the instance table is three quarters full (" << idx << " of " << kCapacity << " drawables): the viewer stops when it is full" << LL_ENDL;
+            }
         }
         else
         {

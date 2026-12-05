@@ -28,6 +28,7 @@
 // Header Files
 //-----------------------------------------------------------------------------
 #include "linden_common.h"
+#include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 
 #include "llpose.h"
 
@@ -709,12 +710,12 @@ bool LLPoseBlender::addMotion(LLMotion* motion)
                 {
                     slot.mCount = std::min<S32>(slot.mCount + 1, JSB_NUM_JOINT_STATES);
                 }
-                ++sFlatStates;
+                if (rk_diag_on()) ++sFlatStates;      // (three counters shared by every thread that blends: for the log line only)
                 continue;       // (the pool below is not fed for a joint the flat slots took)
             }
             else
             {
-                ++sFlatInvalid;     // a joint without a number in range: the pool takes it
+                if (rk_diag_on()) ++sFlatInvalid;     // a joint without a number in range: the pool takes it
             }
         }
         LLJointStateBlender* joint_blender;
@@ -795,7 +796,7 @@ void LLPoseBlender::blendAndApply()
                             F32 max_diff;
                             const U32 mb = max_diff_bits.load();
                             memcpy(&max_diff, &mb, sizeof(max_diff));
-                            LL_INFOS("BlendCut") << "blend with the cut against every state read: " << compared.load() << " joints, bit equal " << bit_equal.load() << ", differing by more than 1e-5: " << different.load()
+                            RK_DIAG("BlendCut") << "blend with the cut against every state read: " << compared.load() << " joints, bit equal " << bit_equal.load() << ", differing by more than 1e-5: " << different.load()
                                                  << ", largest difference " << max_diff << LL_ENDL;
                         }
                     }
@@ -816,13 +817,13 @@ void LLPoseBlender::blendAndApply()
                         }
                         if (blended % 2000000 == 0 || (!finite && poisoned <= 5))
                         {
-                            LL_INFOS("SampleSkip") << "blend check: " << blended.load() << " joints blended, a skipped channel was read by the blend in " << poisoned.load() << LL_ENDL;
+                            RK_DIAG("SampleSkip") << "blend check: " << blended.load() << " joints blended, a skipped channel was read by the blend in " << poisoned.load() << LL_ENDL;
                         }
                     }
                     target->setPosition(result.mPos);
                     target->setScale(result.mScale);
                     target->setRotation(result.mRot);
-                    ++sFlatBlends;
+                    if (rk_diag_on()) ++sFlatBlends;
                 }
             }
             for (S32 i = 0; i < JSB_NUM_JOINT_STATES; i++)
@@ -849,7 +850,7 @@ void LLPoseBlender::blendAndApply()
         static std::atomic<U64> calls{ 0 };
         if (++calls % 40000 == 0)
         {
-            LL_INFOS("BlendFlat") << "flat blend, so far: joint states taken by the flat slots " << sFlatStates.load() << ", joints without a number in range (pool) " << sFlatInvalid.load() << ", joints blended and applied flat "
+            RK_DIAG("BlendFlat") << "flat blend, so far: joint states taken by the flat slots " << sFlatStates.load() << ", joints without a number in range (pool) " << sFlatInvalid.load() << ", joints blended and applied flat "
                 << sFlatBlends.load() << LL_ENDL;
         }
     }

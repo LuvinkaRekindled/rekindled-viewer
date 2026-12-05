@@ -740,7 +740,7 @@ int rk_rigcache_plan(LLFace* face, U32 mask, bool batch_textures, LLPointer<LLVe
     sCache.mFillVerts += verts;
     const U64 plans = ++sCache.mPlans + sCache.mHits.load();
     (void)plans;
-    static const bool diag = getenv("RK_VK_DIAG") != nullptr;
+    static const bool diag = rk_diag_on();
     if (diag && (sCache.mMisses.load() % 500) == 0)
     {
         RK_DIAG("RigCache") << "rigged face buffers: " << sCache.mHits.load() << " faces attached to a cached buffer (" << sCache.mHitVerts.load() << " vertices not filled), " << sCache.mMisses.load() << " buffers made and filled ("

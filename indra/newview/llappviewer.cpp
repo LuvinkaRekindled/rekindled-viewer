@@ -25,6 +25,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiag.h"        // <FS> the development switch files and the crash folder
 #include "rkgpuzonetimer.h"
 
 #include "llappviewer.h"
@@ -864,6 +865,10 @@ LLAppViewer::LLAppViewer()
     gDirUtilp->initAppDirs(APP_NAME);
 #endif
     // </FS:ND>
+#if LL_WINDOWS
+    // <FS> crash evidence of the Vulkan work goes to the logs folder (rkdiag.h)
+    wcsncpy_s(gRkCrashFolder, ll_convert<std::wstring>(gDirUtilp->getExpandedFilename(LL_PATH_LOGS, "")).c_str(), _TRUNCATE);
+#endif
 
     //
     // IMPORTANT! Do NOT put anything that will write
@@ -2204,6 +2209,7 @@ void LLAppViewer::flushLFSIO()
 
 bool LLAppViewer::cleanup()
 {
+    LLVOAvatar::sPalJobsJoin();     // <FS> the palette jobs read avatars: done before anything goes (release sweep 2026-12-05, 2.10: display(), which joins them, is not run when exiting)
     RKShaderProgram::dumpProgramCensus(); // <FS> RK_VK_PROGRAM_CENSUS=1 (shader cleanup, stage 4): what the run loaded and bound, while the programs are still there
     RKVkBridge::stopAsync(); // <FS> the Vulkan mirror thread must be done before anything is torn down
 
@@ -7053,6 +7059,7 @@ void LLAppViewer::disconnectViewer()
     // Save snapshot for next time, if we made it through initialization
 
     LL_INFOS() << "Disconnecting viewer!" << LL_ENDL;
+    LLVOAvatar::sPalJobsJoin();     // <FS> they run between the idle and display(), where this happens
 
     // Dump our frame statistics
 

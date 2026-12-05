@@ -2180,7 +2180,7 @@ void LLPipeline::unlinkDrawable(LLDrawable *drawable)
         if (iter != mMovedList.end())
         {
             // <FS> RK_VK_DRAWABLE_TRACE: the entry the moved list pass is working on is taken off the list from inside its own updateMove (see updateMovedListSerial): who does it
-            static const bool trace = getenv("RK_VK_DRAWABLE_TRACE") ? atoi(getenv("RK_VK_DRAWABLE_TRACE")) != 0 : true;
+            static const bool trace = getenv("RK_VK_DRAWABLE_TRACE") && atoi(getenv("RK_VK_DRAWABLE_TRACE")) != 0;      // (off since the release sweep of 2026-12-05)
             static std::atomic<int> logged{0};
             if (trace && drawablep.get() == sMovedCurrent && logged.fetch_add(1) < 8)
             {
@@ -5504,7 +5504,7 @@ void LLPipeline::sortSplitCheck(LLCamera& camera, std::vector<SortDelta>& ledger
     }
     if (checked % 600 == 0)
     {
-        LL_INFOS("SortSplit") << "check: " << checked << " sorts, " << mismatched << " with a different list of effects; per sort " << (double)entries / (double)checked << " effects (rebuild drawable "
+        RK_DIAG("SortSplit") << "check: " << checked << " sorts, " << mismatched << " with a different list of effects; per sort " << (double)entries / (double)checked << " effects (rebuild drawable "
                               << (double)kinds[0] / checked << ", partition move " << (double)kinds[1] / checked << ", rebuild group " << (double)kinds[2] / checked << ", object LOD " << (double)kinds[3] / checked
                               << ", rebuild mesh " << (double)kinds[4] / checked << ")" << LL_ENDL;
     }
@@ -6180,7 +6180,7 @@ void LLPipeline::sortParallelCheck(const View& view)
     }
     if ((checked + serial_only) % 600 == 0)
     {
-        LL_INFOS("SortSplit") << "parallel check: " << checked << " sorts compared, " << differed << " differed, " << serial_only << " could not run on the pool (per sort: " << a.mLedger.size() << " effects, "
+        RK_DIAG("SortSplit") << "parallel check: " << checked << " sorts compared, " << differed << " differed, " << serial_only << " could not run on the pool (per sort: " << a.mLedger.size() << " effects, "
                               << a.mVisible.size() << " visible drawables, " << a.mBridges.size() << " bridges, " << a.mFinalVols.size() << " volumes with their LOD computed)" << LL_ENDL;
     }
     // the frame is made by the old loops
@@ -6353,11 +6353,12 @@ void LLPipeline::stateSort(LLCamera& camera, LLCullResult &result, bool defer_po
 
     // <FS> the split (see sortLoops): 0 as before, 1 compute then apply, 2 the check
     const int split = sort_split_mode(view, defer_pools);
+    const auto stamp = []() { return rk_diag_on() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point(); };     // (times for the SortSplit line only)
     // (the loops and the apply pass timed per path, logged every 600 sorts of the main view: 0 the loops as before, 1 the split run serially, 2 the split with the compute on the pool)
     static double time_compute[3] = {}, time_apply[3] = {};
     static U32 sorts[3] = {}, effects[3] = {}, window = 0, fallbacks = 0;
     const bool timed = split != 2 && split != 4 && defer_pools;
-    const auto t_start = std::chrono::steady_clock::now();
+    const auto t_start = stamp();
     int path = 0;
     if (view.isMainWorldSort())
     {
@@ -6401,14 +6402,14 @@ void LLPipeline::stateSort(LLCamera& camera, LLCullResult &result, bool defer_po
                 sortLoops(camera, *sCull);
                 sSortSink = nullptr;
             }
-            const auto t_mid = std::chrono::steady_clock::now();
+            const auto t_mid = stamp();
             {
                 RK_CPU_ZONE("stateSort: apply deltas");
                 applySortDeltas(ledger_a);
             }
             if (timed)
             {
-                time_apply[path] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_mid).count();
+                time_apply[path] += std::chrono::duration<double, std::milli>(stamp() - t_mid).count();
                 time_compute[path] += std::chrono::duration<double, std::milli>(t_mid - t_start).count();
                 effects[path] += (U32)ledger_a.size();
                 ++sorts[path];
@@ -6425,7 +6426,7 @@ void LLPipeline::stateSort(LLCamera& camera, LLCullResult &result, bool defer_po
     }
     if (timed && split == 0)
     {
-        time_compute[0] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_start).count();
+        time_compute[0] += std::chrono::duration<double, std::milli>(stamp() - t_start).count();
         ++sorts[0];
     }
     if (timed && ++window % 600 == 0)
@@ -6441,7 +6442,7 @@ void LLPipeline::stateSort(LLCamera& camera, LLCullResult &result, bool defer_po
             time_compute[k] = time_apply[k] = 0.0;
             sorts[k] = effects[k] = 0;
         }
-        LL_INFOS("SortSplit") << "stateSort loops (early sort, ms per sort):" << line << "; sorts the pool could not take " << fallbacks << LL_ENDL;
+        RK_DIAG("SortSplit") << "stateSort loops (early sort, ms per sort):" << line << "; sorts the pool could not take " << fallbacks << LL_ENDL;
     }
 
     if (!sLodCandList.empty() && path != 2)
@@ -7056,7 +7057,7 @@ static void far_avatar_tier(LLCullResult* cull)
     static const bool census_on = getenv("RK_VK_SCENECENSUS") != nullptr;
     if (census_on && ++frames % 600 == 0)
     {
-        LL_INFOS("FarTier") << "far avatar tier of the main view, per frame over 600: avatars with rigged attachments full " << avatars_t[0] / 600.0 << ", far " << avatars_t[1] / 600.0 << ", very far " << avatars_t[2] / 600.0
+        RK_DIAG("FarTier") << "far avatar tier of the main view, per frame over 600: avatars with rigged attachments full " << avatars_t[0] / 600.0 << ", far " << avatars_t[1] / 600.0 << ", very far " << avatars_t[2] / 600.0
                             << "; far avatars over their budget (impostors) " << groups_skipped / 600.0 << " with " << tris_skipped / 600.0 << " triangles, far avatars within it " << tris_kept / 600.0 << " triangles" << LL_ENDL;
         avatars_t[0] = avatars_t[1] = avatars_t[2] = groups_skipped = tris_skipped = tris_kept = 0;
     }
@@ -7334,7 +7335,7 @@ static void rk_blink_detect(LLCamera& camera, LLCullResult& cull)
         {
             it = (frame - it->second.mTouched > 600) ? sAvBlink.erase(it) : std::next(it);
         }
-        LL_INFOS("AvBlink") << "blink detector: " << blinks << " blinks so far, " << tracked << " avatars tracked" << LL_ENDL;
+        RK_DIAG("AvBlink") << "blink detector: " << blinks << " blinks so far, " << tracked << " avatars tracked" << LL_ENDL;
     }
 #if LL_WINDOWS
     {
@@ -7377,7 +7378,7 @@ void LLPipeline::rebuildGeometry(LLCamera& camera)
         if (++sorts % 600 == 0)
         {
             const double n = (double)sorts;
-            LL_INFOS("VkChk") << "checkOcclusion in the loops of the sort, per sort over " << sorts << " (replay off | replay on: the switch, not whether the frame replayed): calls " << sChkCalls[0] / n << " | " << sChkCalls[1] / n << ", parent occluded " << sChkParent[0] / n << " | " << sChkParent[1] / n
+            RK_DIAG("VkChk") << "checkOcclusion in the loops of the sort, per sort over " << sorts << " (replay off | replay on: the switch, not whether the frame replayed): calls " << sChkCalls[0] / n << " | " << sChkCalls[1] / n << ", parent occluded " << sChkParent[0] / n << " | " << sChkParent[1] / n
                               << "; the loop's groups not stamped visible by the walk this frame " << sChkNotStamped[0] / n << " | " << sChkNotStamped[1] / n << ", OCCLUDED " << sChkOccluded[0] / n << " | " << sChkOccluded[1] / n << LL_ENDL;
         }
     }
@@ -9106,7 +9107,7 @@ static void rt_flush_materials()
         if (sRtMatStats.mFlushes % 1200 == 0)
         {
             const F64 n = (F64)sRtMatStats.mFlushes;
-            LL_INFOS("VkRtMaterials") << "ray scene materials per frame: in use " << sRtMatStats.mUsedNow / n << " (legacy " << sRtMatStats.mLegacy / n << ", glTF " << sRtMatStats.mGltf / n
+            RK_DIAG("VkRtMaterials") << "ray scene materials per frame: in use " << sRtMatStats.mUsedNow / n << " (legacy " << sRtMatStats.mLegacy / n << ", glTF " << sRtMatStats.mGltf / n
                 << "), sent " << sRtMatStats.mSent / n << "; registry rows " << sRtMatHigh << " (free " << sRtMatFree.size() << "), created " << sRtMatStats.mCreated << ", released "
                 << sRtMatStats.mReleased << ", registry full " << sRtMatStats.mFull << LL_ENDL;
             sRtMatStats = RtMatStats();
@@ -9419,6 +9420,9 @@ inline U64 alpha_key(U32 vb, U32 ib, U32 first, U32 count) { return ((U64)vb * 0
 // region render matrices get a slot each (the worker keeps their values by slot, sent with every pass); slot 0 is the identity
 std::vector<const LLMatrix4*> sSlotMatrix(1, nullptr);
 std::unordered_map<const LLMatrix4*, U32> sRegionSlot;
+std::deque<std::pair<U32, U32>> sRegionSlotFree;      // <FS> (slot, frame) of the regions that are gone: reused after kRegionSlotWait frames, when nothing built for the old region is left
+bool sRegionSlotReused = false;                       // a freed slot has a new region: the matrices go to the worker again (the table's size did not change)
+constexpr U32 kRegionSlotWait = 600;
 std::unordered_set<RKSceneFragment*> sResidentFragments;
 std::vector<RKSceneFragment*> sPendingResident;     // built, not yet told to the worker
 std::mutex sFragmentReleaseLock;
@@ -9776,12 +9780,44 @@ static void scene_moving_release(RKSceneFragment* f)
 static U32 scene_region_slot(const LLMatrix4* m)
 {
     auto it = sRegionSlot.find(m);
-    if (it == sRegionSlot.end() && sSlotMatrix.size() < 250)
+    if (it != sRegionSlot.end())
     {
-        it = sRegionSlot.emplace(m, (U32)sSlotMatrix.size()).first;
-        sSlotMatrix.push_back(m);
+        return it->second;
     }
-    return it == sRegionSlot.end() ? 0 : it->second;
+    U32 slot = 0;
+    if (!sRegionSlotFree.empty() && (U32)gFrameCount - sRegionSlotFree.front().second >= kRegionSlotWait)
+    {
+        slot = sRegionSlotFree.front().first;
+        sRegionSlotFree.pop_front();
+        sSlotMatrix[slot] = m;
+        sRegionSlotReused = true;
+        RK_DIAG("RegionSlot") << "slot " << slot << " reused for another region; " << sRegionSlotFree.size() << " free, table " << sSlotMatrix.size() << " of 250" << LL_ENDL;
+    }
+    else if (sSlotMatrix.size() < 250)
+    {
+        slot = (U32)sSlotMatrix.size();
+        sSlotMatrix.push_back(m);
+        RK_DIAG("RegionSlot") << "slot " << slot << " taken for a region (a new one); table " << sSlotMatrix.size() << " of 250" << LL_ENDL;
+    }
+    else
+    {
+        return 0;
+    }
+    sRegionSlot.emplace(m, slot);
+    return slot;
+}
+
+// <FS> a region is going (~LLViewerRegion): its slot is given back (release sweep 2026-12-05, 2.5: 250 slots, none ever returned, and a full table left a new region's static things undrawn)
+void LLPipeline::releaseRegionSlot(const LLMatrix4* m)
+{
+    auto it = sRegionSlot.find(m);
+    if (it != sRegionSlot.end())
+    {
+        sSlotMatrix[it->second] = nullptr;
+        sRegionSlotFree.push_back({ it->second, (U32)gFrameCount });
+        RK_DIAG("RegionSlot") << "slot " << it->second << " given back (its region is gone); " << sRegionSlotFree.size() << " free" << LL_ENDL;
+        sRegionSlot.erase(it);
+    }
 }
 
 static U64 sGeoFillNs = 0, sGeoFillCalls = 0, sGeoFillItems = 0, sGeoFillFallback = 0, sGeoFillNonRegion = 0, sGeoTexmatRows = 0;
@@ -11094,19 +11130,14 @@ static void scene_fragment_fill(LLSpatialGroup* group, RKSceneFragment& f)
             all_region = (f.mMatrixIds[k] & 0x80000000u) != 0;
             if (all_region)
             {
-                auto it = sRegionSlot.find(f.mMatrices[k]);
-                if (it == sRegionSlot.end() && sSlotMatrix.size() < 250)
-                {
-                    it = sRegionSlot.emplace(f.mMatrices[k], (U32)sSlotMatrix.size()).first;
-                    sSlotMatrix.push_back(f.mMatrices[k]);
-                }
-                if (it == sRegionSlot.end())
+                const U32 region_slot = scene_region_slot(f.mMatrices[k]);
+                if (!region_slot)
                 {
                     all_region = false;
                 }
                 else
                 {
-                    f.mSlots.push_back(it->second);
+                    f.mSlots.push_back(region_slot);
                 }
             }
             if (!all_region) { non_res_why = 2; }
@@ -11133,14 +11164,14 @@ static void scene_fragment_fill(LLSpatialGroup* group, RKSceneFragment& f)
             non_res_why = 3;
         }
     }
-    if (!f.mResident && !f.mAlpha.empty())
+    if (rk_diag_on() && !f.mResident && !f.mAlpha.empty())      // <FS> sNonResVb is read by a diagnostic line only
     {
         for (const RKVkBridge::ShadowAlphaEntry& e : f.mAlpha)
         {
             sNonResVb[e.mVertexBuffer] = non_res_why;
         }
     }
-    else if (f.mResident)
+    else if (rk_diag_on() && f.mResident)
     {
         for (const RKVkBridge::ShadowAlphaEntry& e : f.mAlpha)
         {
@@ -12136,7 +12167,7 @@ void rk_lod_cand_report()
         return;
     }
     const double n = (double)sorts;
-    LL_INFOS("VkLodCand") << "LOD candidates, per sort over " << sorts << " (rows quiet | rows changed lately): groups looked at " << sCandLooked[0] / n << " | " << sCandLooked[1] / n << ", no row " << sCandNoRow[0] / n << " | " << sCandNoRow[1] / n
+    RK_DIAG("VkLodCand") << "LOD candidates, per sort over " << sorts << " (rows quiet | rows changed lately): groups looked at " << sCandLooked[0] / n << " | " << sCandLooked[1] / n << ", no row " << sCandNoRow[0] / n << " | " << sCandNoRow[1] / n
                           << ", the sort's changeLOD() true " << sCandLive[0] / n << " | " << sCandLive[1] / n << ", of those in the candidate set (slop bits, dirty registry, wheel) " << sCandHit[0] / n << " | " << sCandHit[1] / n
                           << ", not in it: a dirty state " << sCandMissDirty[0] / n << " | " << sCandMissDirty[1] / n << ", the slop test " << sCandMissSlop[0] / n << " | " << sCandMissSlop[1] / n << ", the round robin " << sCandMissRobin[0] / n << " | " << sCandMissRobin[1] / n
                           << "; candidates the live changeLOD() drops " << sCandExtra[0] / n << " | " << sCandExtra[1] / n << "; the set is " << (double)sCandAge.load() / std::max<double>(1.0, (double)(sCandLooked[0] + sCandLooked[1])) << " frames old" << LL_ENDL;
@@ -12213,13 +12244,13 @@ static void rk_kept_stamps_apply(const std::shared_ptr<const RKVkBridge::Consume
     {
         U32 bits = 0;
         for (const U32 w : wl->mKept) { bits += (U32)__popcnt(w); }
-        LL_INFOS("VkKeptSize") << "kept set size (a set every 150): " << bits << " groups" << LL_ENDL;
+        RK_DIAG("VkKeptSize") << "kept set size (a set every 150): " << bits << " groups" << LL_ENDL;
     }
     if (++sKeptApplied % 3000 == 0)
     {
         U32 bits = 0;
         for (const U32 w : wl->mKept) { bits += (U32)__popcnt(w); }
-        LL_INFOS("CullShadow") << "kept stamps (RK_VK_KSTAMP): " << sKeptApplied << " sets applied, the stamp of " << bits << " groups derived from the last one, " << sKeptFolded << " groups written back when they left a set ("
+        RK_DIAG("CullShadow") << "kept stamps (RK_VK_KSTAMP): " << sKeptApplied << " sets applied, the stamp of " << bits << " groups derived from the last one, " << sKeptFolded << " groups written back when they left a set ("
                                << (double)sKeptFolded / (double)sKeptApplied << " a set), " << sKeptReleased << " frames the derived path was off after a set" << LL_ENDL;
     }
 }
@@ -12882,7 +12913,7 @@ void RKCullShadow::poseLog(LLCamera& camera)
     {
         const LLVector3 at = camera.getAtAxis();
         const LLVector3 o = camera.getOrigin();
-        LL_INFOS("CullPose") << "camera yaw " << atan2f(at.mV[1], at.mV[0]) << " pitch " << asinf(llclamp(at.mV[2], -1.f, 1.f)) << " origin " << o.mV[0] << " " << o.mV[1] << " " << o.mV[2]
+        RK_DIAG("CullPose") << "camera yaw " << atan2f(at.mV[1], at.mV[0]) << " pitch " << asinf(llclamp(at.mV[2], -1.f, 1.f)) << " origin " << o.mV[0] << " " << o.mV[1] << " " << o.mV[2]
             << " | avatars " << gObjectList.getAvatarCount() << " (visible " << LLVOAvatar::sNumVisibleAvatars << "), objects " << gObjectList.getNumObjects() << LL_ENDL;       // (the crowd of a lap: it drifts, and so does the frame time with it)
     }
 }
@@ -13103,7 +13134,7 @@ std::shared_ptr<const RKVkBridge::ViewSet> rk_cascade_set_groups(S32 index, LLCa
     ++s.mUsed;
     if (s.mUsed % 600 == 0 && rk_diag_on())
     {
-        LL_INFOS("VkCascKept") << (index < 4 ? "cascade " : "spot or projector pass ") << index << " from the worker's set (RK_VK_CASC_KEPT=3): used " << s.mUsed << " times (no answer " << s.mNone << ", too old " << s.mOld << ", planes differ " << s.mPlanes << "), " << (double)s.mRecent / (double)s.mUsed << " groups a time from the recent list" << LL_ENDL;
+        RK_DIAG("VkCascKept") << (index < 4 ? "cascade " : "spot or projector pass ") << index << " from the worker's set (RK_VK_CASC_KEPT=3): used " << s.mUsed << " times (no answer " << s.mNone << ", too old " << s.mOld << ", planes differ " << s.mPlanes << "), " << (double)s.mRecent / (double)s.mUsed << " groups a time from the recent list" << LL_ENDL;
     }
     return a;
 }
@@ -13435,6 +13466,10 @@ static void scene_alpha_frame(U64 frame);
 
 void rk_scene_geo_palette_kick(LLCullResult* cull)
 {
+    if (sBindJob && sBindJob->mJob)
+    {
+        sBindJob->mJob->wait();       // <FS> it holds plain pointers to avatars and skins: done before it is dropped (release sweep 2026-12-05, 2.11)
+    }
     sBindJob.reset();
     if (!scene_geo_rigged_on() || !cull || !rk_scene_geo_serving() || !rk_scene_geo_main_view())
     {
@@ -13692,6 +13727,10 @@ void rk_scene_geo_frame(LLCullResult* cull)
         else
         {
             ++sBindJobInline;
+        }
+        if (sBindJob && sBindJob->mJob)
+        {
+            sBindJob->mJob->wait();   // <FS> (a job of another view or an earlier frame may still be running)
         }
         sBindJob.reset();
         if (!from_job)       // (else they were made on the pool)
@@ -14721,8 +14760,9 @@ static void scene_shadow_register_frame(bool ray)
 
     // the region matrices by slot: a slot whose region is gone is the identity. The table is the same for every pass of a frame (the slots only grow, and the regions and their matrices are set before the passes),
     // and the worker keeps what it was sent: made and sent once per frame, and again when a pass of the frame has added a slot (2026-11-28: it was made and sent by every pass, 6 to 7 a frame)
-    if (sRegSentFrame != (U32)gFrameCount || sRegSentSlots != sSlotMatrix.size())
+    if (sRegSentFrame != (U32)gFrameCount || sRegSentSlots != sSlotMatrix.size() || sRegionSlotReused)
     {
+        sRegionSlotReused = false;
         sRegSentFrame = (U32)gFrameCount;
         sRegSentSlots = sSlotMatrix.size();
         std::unordered_set<const LLMatrix4*> live;
@@ -15108,6 +15148,16 @@ U64 rig_lod_simplify_checked(const std::vector<F32>& positions, const std::vecto
     const U64 n = indices.size();
     const U32 vcount = (U32)(positions.size() / 3);
     const F32 allowed = error * unit;       // metres
+    // <FS> a position that is not a number, or farther than any mesh reaches, makes the grid below walk without end and run out of memory on this thread (release sweep 2026-12-05, 2.8): the draw keeps its own
+    // indices
+    for (size_t p = 0; p < positions.size(); ++p)
+    {
+        if (!(fabsf(positions[p] * unit) <= 1.0e6f))     // (false for NaN too)
+        {
+            out = indices;
+            return n;
+        }
+    }
     std::vector<LLVector3> at(vcount), normal(vcount);
     std::map<std::array<F32, 3>, std::vector<U32>> copies;
     std::vector<U8> lock(vcount, 0), used(vcount, 0);
@@ -15330,7 +15380,7 @@ bool shadow_lod_on()
     {
         last = now;
         S32 v = -1;
-        std::ifstream in("D:/claude/rt-debug.txt");
+        std::ifstream in(rk_debug_file());
         std::string line;
         while (std::getline(in, line))
         {
@@ -21020,7 +21070,7 @@ static void rk_probe_frame()
 }
 static void rk_probe_log(const char* name, S32 w, S32 h, const F32* c)
 {
-    LL_INFOS("VkProbe") << name << " (" << w << "x" << h << ") RGBA " << c[0] << " " << c[1] << " " << c[2] << " " << c[3]
+    RK_DIAG("VkProbe") << name << " (" << w << "x" << h << ") RGBA " << c[0] << " " << c[1] << " " << c[2] << " " << c[3]
                         << ((std::isnan(c[0]) || std::isnan(c[1]) || std::isnan(c[2]) || std::isnan(c[3])) ? "  NaN" : "")
                         << ((std::isinf(c[0]) || std::isinf(c[1]) || std::isinf(c[2]) || std::isinf(c[3])) ? "  Inf" : "") << LL_ENDL;
 }
@@ -21541,7 +21591,7 @@ static bool pollDlssqOverride()
     F32 tune[4] = { -1000.f, -1000.f, -1000.f, -1000.f };
     F32 own = -1000.f, lod = -1000.f, move_react = -1000.f, react = -1000.f, mask = -1000.f, tc = -1000.f, gain = -1000.f, hairmv = -1000.f, cover = -1000.f, shiftreset = -1000.f, movedist = -1000.f, movepx = -1000.f, covercond = -1000.f, coverstatic = -1000.f, trail = -1000.f;
     S32 phases = -1000;
-    std::ifstream in("D:/claude/rt-debug.txt");
+    std::ifstream in(rk_debug_file());
     std::string line;
     while (std::getline(in, line))
     {
@@ -22098,7 +22148,7 @@ S32 rrDebugMode()
         sRrHairMode = 0;
         sRrAlphaSunOld = 0;
         sRrBlurForce = 0;
-        std::ifstream in("D:/claude/rr-debug.txt");
+        std::ifstream in(rk_debug_side_file("rr-debug.txt"));
         if (in)
         {
             in >> mode >> sRrHairMode >> sRrAlphaSunOld >> sRrBlurForce;
@@ -22164,9 +22214,85 @@ bool LLPipeline::amdSunDenoiserWanted()
         && gDnsrPrepProgram.isComplete() && gDnsrSunPackProgram.isComplete() && gDnsrSunUnpackProgram.isComplete();
 }
 
+// <FS> what has to be released when its setting is switched off (releaseSwitchedOffRtMemory): the denoiser contexts that calls were made for, whether the upscaler ran, and the frame of the last ray scene call
+static U32 sDenoisersUsed = 0;
+static bool sUpscalerUsed = false;
+static bool sRaySceneUsed = false;
+static U32 sRaySceneFrame = 0;
+
+// the settings alone say that surfaces are traced (the views that do not trace, probe faces among them, must not free and remake anything)
+static bool rk_traced_surfaces_set()
+{
+    static LLCachedControl<S32> quality(gSavedSettings, "RKVkMirrorQuality", 0);
+    return RKVkBridge::rtGlossyReflections() != 0 || (quality > 0 && RKVkBridge::rtMaterialsAvailable());
+}
+
 U32 LLPipeline::denoiseKinds()
 {
-    return (amdDenoiserWanted() ? 1u : 0u) | (amdSunDenoiserWanted() ? 2u : 0u);
+    // (the context of every kind named here is made by the next call: a kind that cannot run with these settings is not named)
+    return (amdDenoiserWanted() && rk_traced_surfaces_set() ? 1u : 0u) | (amdSunDenoiserWanted() && RenderShadowDetail > 0 ? 2u : 0u);
+}
+
+// <FS> the traced reflections, the denoisers, the upscaler and the ray scene kept their video memory after being switched off (release sweep 2026-12-05, section 3). Decided by the settings alone
+void LLPipeline::releaseSwitchedOffRtMemory()
+{
+    static LLCachedControl<bool> refl_setting(gSavedSettings, "RKVkAmdDenoise", false);
+    static LLCachedControl<bool> sun_setting(gSavedSettings, "RKVkAmdDenoiseShadows", false);
+    static const bool refl_env = getenv("RK_VK_AMD_DENOISE") && atoi(getenv("RK_VK_AMD_DENOISE")) != 0;
+    static const bool sun_env = getenv("RK_VK_AMD_DENOISE_SHADOWS") && atoi(getenv("RK_VK_AMD_DENOISE_SHADOWS")) != 0;
+    const bool traced = rk_traced_surfaces_set();
+    const bool refl_denoise = sDLSS && (refl_setting || refl_env) && traced;
+    const bool sun_denoise = sDLSS && RKVkBridge::rtShadowMode() != 0 && RenderShadowDetail > 0 && ((sun_setting && RKVkBridge::upscalerIsFsr()) || sun_env);
+
+    // the targets (made again by the pass that needs one)
+    if (!traced && (mRtReflMain.getWidth() != 0 || !mRtReflSlots.empty()))
+    {
+        mRtReflMain.release();
+        mRtReflSlots.clear();
+        LL_INFOS("VkRt") << "traced surfaces are switched off: their targets are released" << LL_ENDL;
+    }
+    if (!refl_denoise && mDnsrIn.getWidth() != 0)
+    {
+        mDnsrIn.release();
+        mDnsrOut.release();
+        mRtReflDenoised.release();
+        LL_INFOS("VkDenoise") << "the reflection denoiser is switched off: its targets are released" << LL_ENDL;
+    }
+    if (!sun_denoise && mDnsrSunOut.getWidth() != 0)
+    {
+        mDnsrHit.release();
+        mDnsrSunOut.release();
+        LL_INFOS("VkDenoise") << "the shadow denoiser is switched off: its targets are released" << LL_ENDL;
+    }
+    if (!refl_denoise && !sun_denoise && mDnsrPrep.getWidth() != 0)
+    {
+        mDnsrPrep.release();
+    }
+
+    // the denoiser contexts
+    if (const U32 off = sDenoisersUsed & ((refl_denoise ? 0u : 1u) | (sun_denoise ? 0u : 2u)))
+    {
+        RKVkBridge::DenoiseArgs a;
+        a.mRelease = off;
+        RKVkBridge::denoiseReflections(a);
+        sDenoisersUsed &= ~off;
+    }
+    // the upscaler's contexts
+    if (!sDLSS && sUpscalerUsed)
+    {
+        RKVkBridge::UpscaleArgs a;
+        a.mRelease = 1;
+        RKVkBridge::upscale(a);
+        sUpscalerUsed = false;
+    }
+    // the ray scene: some frames after its last call, so that a build on the compute queue is long done
+    if (sRaySceneUsed && RenderShadowDetail <= 0 && gFrameCount > sRaySceneFrame + 8)
+    {
+        RKVkBridge::RtSceneArgs scene;
+        scene.mPhase = 3;
+        RKVkBridge::rtScene(scene);
+        sRaySceneUsed = false;
+    }
 }
 
 // the world normal (RGBA16F), the roughness (R16F) and the raw depth (R32F) of the G-buffer, in the forms the denoisers read; once a frame whoever asks first makes them
@@ -22302,7 +22428,7 @@ void LLPipeline::denoiseSunShadow(LLRenderTarget* light)
         {
             last_poll = poll_now;
             F32 b = blend_start, n = samples_start;
-            std::ifstream in("D:/claude/rt-debug.txt");
+            std::ifstream in(rk_debug_file());
             std::string line;
             while (std::getline(in, line))
             {
@@ -22325,6 +22451,7 @@ void LLPipeline::denoiseSunShadow(LLRenderTarget* light)
         a.mHistoryBlend = blend;
         a.mHistorySamples = samples;
     }
+    sDenoisersUsed |= a.mKinds | 2u;
     RKVkBridge::denoiseReflections(a);
 
     // the lightmap with the denoised sun channel (into the penumbra filter's temporary target, then back into the lightmap's attachment 0)
@@ -22415,7 +22542,7 @@ LLRenderTarget* LLPipeline::denoiseReflections(LLRenderTarget* refl)
         {
             last_poll = poll_now;
             F32 s = stability_start, r = roughness_start, dbg = 0.f;
-            std::ifstream in("D:/claude/rt-debug.txt");
+            std::ifstream in(rk_debug_file());
             std::string line;
             while (std::getline(in, line))
             {
@@ -22468,6 +22595,7 @@ LLRenderTarget* LLPipeline::denoiseReflections(LLRenderTarget* refl)
     a.mFrameIndex = frame;
     a.mReset = (made || !mViewProjPrevValid || frame != last_frame + 1) ? 1 : 0;
     last_frame = frame;
+    sDenoisersUsed |= a.mKinds | 1u;
     RKVkBridge::denoiseReflections(a);
 
     // the denoised colour with the alpha of the RT Reflection pass
@@ -22567,6 +22695,7 @@ bool LLPipeline::applyUpscale(LLRenderTarget* src, LLRenderTarget* dst)
                               << ", jitter " << a.mJitterX << "," << a.mJitterY << ", reset " << a.mReset << LL_ENDL;
     }
     LL_PROFILE_GPU_ZONE("upscale");
+    sUpscalerUsed = true;
     RKVkBridge::upscale(a);
     rk_rig_metrics(*dst, *src, frame);       // (RK_VK_RIG only: the numeric rig of doc/vulkan/PLAN-fsr-specialised.md stage 0)
     return true;
@@ -22590,7 +22719,7 @@ const NrDebug& nrDebug()
     if (frame - checked >= 60 || frame < checked)
     {
         checked = frame;
-        std::ifstream in("D:/claude/nr-debug.txt");
+        std::ifstream in(rk_debug_side_file("nr-debug.txt"));
         if (in)
         {
             NrDebug n;
@@ -24358,12 +24487,12 @@ static void pose_probe_check()
     p.mPosDiffer += pos_differs;
     if ((palette_differs || pos_differs) && (p.mDiffer + p.mPosDiffer <= 60 || (p.mDiffer + p.mPosDiffer) % 100 == 0))
     {
-        LL_INFOS("PoseProbe") << "frame " << gFrameCount << ": the own avatar's pose at the lighting differs from the one named to the ray scene: palette up to " << (same_size ? worst : -1.f) << (same_size ? " at joint " : " (size changed) ")
+        RK_DIAG("PoseProbe") << "frame " << gFrameCount << ": the own avatar's pose at the lighting differs from the one named to the ray scene: palette up to " << (same_size ? worst : -1.f) << (same_size ? " at joint " : " (size changed) ")
             << (same_size ? (S32)(at / 12) : -1) << ", render position by " << pos_diff << " m, palette motion since the frame before " << moved << LL_ENDL;
     }
     if (p.mChecks % 600 == 0)
     {
-        LL_INFOS("PoseProbe") << p.mChecks << " frames checked: palette differed in " << p.mDiffer << " (worst " << p.mWorst << "), render position in " << p.mPosDiffer << " (worst " << p.mWorstPos << " m); palette identical to the frame before in "
+        RK_DIAG("PoseProbe") << p.mChecks << " frames checked: palette differed in " << p.mDiffer << " (worst " << p.mWorst << "), render position in " << p.mPosDiffer << " (worst " << p.mWorstPos << " m); palette identical to the frame before in "
             << p.mFrozen << " of " << p.mMoves << " frames, motion from one frame to the next: mean " << (p.mMoves ? p.mMoveSum / (F32)p.mMoves : 0.f) << ", largest " << p.mMoveMax << LL_ENDL;
         p.mWorst = p.mWorstPos = p.mMoveMax = 0.f;
     }
@@ -24811,6 +24940,8 @@ void LLPipeline::rtSceneEarly(int where)
     memcpy(mRtEarlyView, scene.mView, sizeof(mRtEarlyView));
     mRtEarlyScale = scene.mDistanceScale;
     { RK_CPU_ZONE("rt scene early: call"); RKVkBridge::rtScene(scene); }
+    sRaySceneUsed = true;
+    sRaySceneFrame = gFrameCount;
     mRtSceneEarly = true;
 }
 
@@ -24857,6 +24988,10 @@ void LLPipeline::renderDeferredLighting()
     static LLCachedControl<bool> skin_sheen_enabled(gSavedSettings, "RKSkinSheen", false);
     static LLCachedControl<F32> skin_sheen_percent(gSavedSettings, "RKSkinSheenStrength", 50.f);
     const bool skin_view = skin_hdr && mRT == &mMainRT && !gCubeSnapshot && !sImpostorRender && !sRenderingHUDs && mRT->deferredScreen.getNumTextures() >= 4;
+    if (mRT == &mMainRT && !gCubeSnapshot && !gSnapshot && !sImpostorRender)
+    {
+        releaseSwitchedOffRtMemory();
+    }
 
     // where the sheen draws this view's skin highlights (the pass further down), the lighting passes leave the surface's own highlight out on skin
     const bool skin_sheen_draws = skin_view && skin_sheen_enabled && skin_sheen_percent > 0.f && gSkinSheenProgram.isComplete();
@@ -24916,17 +25051,18 @@ void LLPipeline::renderDeferredLighting()
                     ++differed;
                     if (differed <= 20 || differed % 600 == 0)
                     {
-                        LL_INFOS("VkRt") << "RK_VK_RT_EARLY: the view at the lighting differs from the early scene's by up to " << biggest << ", distance scale by " << scale_diff << " (" << differed << " of " << checks << " frames)" << LL_ENDL;
+                        RK_DIAG("VkRt") << "RK_VK_RT_EARLY: the view at the lighting differs from the early scene's by up to " << biggest << ", distance scale by " << scale_diff << " (" << differed << " of " << checks << " frames)" << LL_ENDL;
                     }
                 }
                 else if (checks == 1 || checks % 600 == 0)
                 {
-                    LL_INFOS("VkRt") << "RK_VK_RT_EARLY: the view and distance scale at the lighting match the early scene's (" << checks << " frames, " << differed << " differed)" << LL_ENDL;
+                    RK_DIAG("VkRt") << "RK_VK_RT_EARLY: the view and distance scale at the lighting match the early scene's (" << checks << " frames, " << differed << " differed)" << LL_ENDL;
                 }
             }
             RKVkBridge::RtSceneArgs scene;
             scene.mPhase = 2;
             { RK_CPU_ZONE("lighting: rtScene ready"); RKVkBridge::rtScene(scene); }
+            sRaySceneFrame = gFrameCount;
         }
         else if (RenderShadowDetail > 0 && RKVkBridge::rtShadowMode())
         {
@@ -24941,6 +25077,8 @@ void LLPipeline::renderDeferredLighting()
             scene.mDistanceScale = farDistanceScale();
             scene.mSnapshot = gSnapshot ? 1u : 0u;
             { RK_CPU_ZONE("lighting: rtScene call"); RKVkBridge::rtScene(scene); }
+            sRaySceneUsed = true;
+            sRaySceneFrame = gFrameCount;
         }
 
         if (pose_probe_on() && !gCubeSnapshot)
@@ -24954,7 +25092,7 @@ void LLPipeline::renderDeferredLighting()
             {
                 const F32 elevation = asinf(llclamp((F32)mSunDir.mV[VZ], -1.f, 1.f)) * RAD_TO_DEG;
                 const F32 azimuth = atan2f((F32)mSunDir.mV[VY], (F32)mSunDir.mV[VX]) * RAD_TO_DEG;
-                LL_INFOS("VkRt") << "sun: elevation " << elevation << " deg, azimuth " << azimuth << " deg (direction " << mSunDir.mV[VX] << ", " << mSunDir.mV[VY] << ", " << mSunDir.mV[VZ] << ")" << LL_ENDL;
+                RK_DIAG("VkRt") << "sun: elevation " << elevation << " deg, azimuth " << azimuth << " deg (direction " << mSunDir.mV[VX] << ", " << mSunDir.mV[VY] << ", " << mSunDir.mV[VZ] << ")" << LL_ENDL;
             }
         }
         glm::vec4 tc(mSunDir);
@@ -25575,7 +25713,7 @@ void LLPipeline::renderDeferredLighting()
                     static U32 hit_light_log = 0;
                     if (hit_light_log++ % 600 == 0)
                     {
-                        LL_INFOS("VkRt") << "traced hit lights: " << hit_lights << " lights, projector " << (hit_spot ? "yes" : "no") << ", classic mode " << (LLEnvironment::instance().getCurrentSky()->canAutoAdjust() ? "yes" : "no")
+                        RK_DIAG("VkRt") << "traced hit lights: " << hit_lights << " lights, projector " << (hit_spot ? "yes" : "no") << ", classic mode " << (LLEnvironment::instance().getCurrentSky()->canAutoAdjust() ? "yes" : "no")
                                          << ", nearby lights " << mNearbyLights.size()
                                          << ", local light limit " << (S32)hit_light_limit << LL_ENDL;
                     }
@@ -25603,7 +25741,7 @@ void LLPipeline::renderDeferredLighting()
                     if (!gCubeSnapshot && spot_log++ % 300 == 0)
                     {
                         LLViewerTexture* img = volume->getLightTexture();
-                        LL_INFOS("VkRt") << "traced hit projector: texture channel " << rt_shader.enableTexture(LLShaderMgr::DEFERRED_PROJECTION) << ", light texture "
+                        RK_DIAG("VkRt") << "traced hit projector: texture channel " << rt_shader.enableTexture(LLShaderMgr::DEFERRED_PROJECTION) << ", light texture "
                                          << (img ? (S32)img->getWidth() : -1) << " px, colour " << col.mV[0] << "," << col.mV[1] << "," << col.mV[2] << ", radius " << volume->getLightRadius()
                                          << ", falloff " << volume->getLightFalloff(DEFERRED_LIGHT_FALLOFF)
                                          << ", " << dist_vec(hit_spot->getPositionAgent(), camera->getOrigin()) << " m from the camera" << LL_ENDL;
@@ -27765,7 +27903,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
             total_tree_faces += tree_faces;
             if (++calls % 2400 == 0)
             {
-                LL_INFOS("VkShadow") << "ray scene: Linden tree faces named per shadow pass: " << (F32)total_tree_faces / calls << " (over " << calls << " passes)" << LL_ENDL;
+                RK_DIAG("VkShadow") << "ray scene: Linden tree faces named per shadow pass: " << (F32)total_tree_faces / calls << " (over " << calls << " passes)" << LL_ENDL;
             }
         }
         if (!entries.empty())
@@ -27890,7 +28028,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
             tree_faces_total += tree_faces;
             if (++tree_calls % 2400 == 0)
             {
-                LL_INFOS("VkShadow") << "Linden tree faces in the static shadow records per pass: " << (F32)tree_faces_total / tree_calls << " (over " << tree_calls << " passes)" << LL_ENDL;
+                RK_DIAG("VkShadow") << "Linden tree faces in the static shadow records per pass: " << (F32)tree_faces_total / tree_calls << " (over " << tree_calls << " passes)" << LL_ENDL;
             }
         }
         { RK_CPU_ZONE("packets: shadow alpha: finish"); finish_shadow_alpha(*build_owned); }
@@ -28838,7 +28976,7 @@ static void visible_extents_split(RKForkJoinPool* pool, LLCamera* const* cams, S
     static U32 sPcCalls = 0;
     if (++sPcCalls % 600 == 0)
     {
-        LL_INFOS("PcRetain") << "point cloud retained per frame over 600 frames: hits " << (double)sPcRetain.mHit / 600.0 << ", walks " << (double)sPcRetain.mMiss / 600.0 << ", not retained (occlusion on) "
+        RK_DIAG("PcRetain") << "point cloud retained per frame over 600 frames: hits " << (double)sPcRetain.mHit / 600.0 << ", walks " << (double)sPcRetain.mMiss / 600.0 << ", not retained (occlusion on) "
                              << (double)sPcRetain.mOcclusion / 600.0 << (retain_verify ? ", verified " : "") << (retain_verify ? std::to_string(sPcRetain.mVerified) : std::string())
                              << (retain_verify ? ", MISMATCHES " : "") << (retain_verify ? std::to_string(sPcRetain.mMismatch) : std::string()) << LL_ENDL;
         sPcRetain.mHit = sPcRetain.mMiss = sPcRetain.mOcclusion = 0;
@@ -29362,7 +29500,7 @@ void LLPipeline::generateSunShadow(LLCamera& camera)
                         }
                         if (++calls % 2400 == 0)
                         {
-                            LL_INFOS("MarkVerify") << "mark verify: " << checked << " visible groups checked, " << missing << " missing from the walk's list" << LL_ENDL;
+                            RK_DIAG("MarkVerify") << "mark verify: " << checked << " visible groups checked, " << missing << " missing from the walk's list" << LL_ENDL;
                         }
                     }
                     if (kind == 1 && shadow_census_on())

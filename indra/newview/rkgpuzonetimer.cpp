@@ -6,6 +6,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "rkgpuzonetimer.h"
+#include "rkdiag.h"        // <FS> the development switch files and the crash folder
 
 #include <algorithm>
 #include <deque>
@@ -1343,9 +1344,10 @@ std::string rk_stack_here(int skip, int max_frames)
     return text;
 }
 
-// <FS> The faulting thread's stack when an access violation happens (written next to the executable as crash-stack-<pid>.txt, and to the log): the viewer's own crash handler leaves no dump here, and the
-// Windows event only gives a module and an offset. A first-chance handler for the access violation only (C++ exceptions and the SEH the work queue converts are other codes); at most 6 are written.
-// Off with RK_VK_NO_CRASHSTACK=1.
+// <FS> The faulting thread's stack when an access violation happens, written into the viewer's logs folder as crash-stack-<pid>.txt: the viewer's own crash handler leaves no dump here, and the Windows event only
+// gives a module and an offset. A first-chance handler for these codes only (C++ exceptions and the SEH the work queue converts are other codes), so a fault that something goes on to handle is written too; at most
+// 6 are written. The process may be dying with a damaged heap or no stack left: static buffers and plain system calls, module+offset (a pdb names them). With RK_VK_DIAG the function names and a log line follow,
+// which allocate. Off with RK_VK_NO_CRASHSTACK=1.
 namespace
 {
     LONG CALLBACK rk_crash_stack_handler(EXCEPTION_POINTERS* ep)
@@ -1356,25 +1358,51 @@ namespace
         {
             return EXCEPTION_CONTINUE_SEARCH;
         }
+        static std::atomic<bool> busy{false};       // (one at a time: the buffers are shared)
         static std::atomic<int> written{0};
-        if (written.fetch_add(1) >= 6)
+        if (!gRkCrashFolder[0] || busy.exchange(true))
         {
             return EXCEPTION_CONTINUE_SEARCH;
         }
-        std::string text = llformat("exception 0x%08lx at %p on thread %lu, %s address %p\n", code, ep->ExceptionRecord->ExceptionAddress, GetCurrentThreadId(),
+        if (written.fetch_add(1) >= 6)
+        {
+            busy.store(false);
+            return EXCEPTION_CONTINUE_SEARCH;
+        }
+        static char text[8192];
+        static char name[MAX_PATH];
+        static CONTEXT ctx;
+        static void* frames[40];
+        static wchar_t file[700];
+        size_t used = 0;
+        const auto add = [&](const char* line)
+        {
+            const size_t len = strlen(line);
+            if (used + len < sizeof(text))
+            {
+                memcpy(text + used, line, len);
+                used += len;
+            }
+        };
+        static char line[512];
+        _snprintf_s(line, _TRUNCATE, "exception 0x%08lx at %p on thread %lu, %s address %p\r\n", code, ep->ExceptionRecord->ExceptionAddress, GetCurrentThreadId(),
             ep->ExceptionRecord->NumberParameters >= 2 ? (ep->ExceptionRecord->ExceptionInformation[0] == 0 ? "reading" : ep->ExceptionRecord->ExceptionInformation[0] == 1 ? "writing" : "executing") : "?",
             ep->ExceptionRecord->NumberParameters >= 2 ? (void*)ep->ExceptionRecord->ExceptionInformation[1] : nullptr);
-        CONTEXT ctx = *ep->ContextRecord;
+        add(line);
+        ctx = *ep->ContextRecord;
+        int count = 0;
         for (int i = 0; i < 40 && ctx.Rip; ++i)
         {
             HMODULE module = nullptr;
-            char name[MAX_PATH] = {};
+            name[0] = 0;
             if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)ctx.Rip, &module) && module)
             {
                 GetModuleFileNameA(module, name, MAX_PATH);
             }
             const char* base_name = strrchr(name, '\\');
-            text += llformat("  %s+0x%llx  %s\n", base_name ? base_name + 1 : name, (unsigned long long)(ctx.Rip - (DWORD64)module), rk_describe_address((void*)ctx.Rip).c_str());
+            _snprintf_s(line, _TRUNCATE, "  %s+0x%llx\r\n", base_name ? base_name + 1 : name, (unsigned long long)(ctx.Rip - (DWORD64)module));
+            add(line);
+            frames[count++] = (void*)ctx.Rip;
             DWORD64 base = 0;
             PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Rip, &base, nullptr);
             if (!fn)
@@ -1390,22 +1418,36 @@ namespace
                 RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, ctx.Rip, fn, &ctx, &handler, &frame, nullptr);
             }
         }
-        char path[MAX_PATH] = {};
-        GetModuleFileNameA(nullptr, path, MAX_PATH);
-        std::string file(path);
-        file = file.substr(0, file.find_last_of('\\') + 1) + "crash-stack-" + std::to_string(GetCurrentProcessId()) + ".txt";
-        if (FILE* f = fopen(file.c_str(), "ab"))
+        _snwprintf_s(file, _TRUNCATE, L"%scrash-stack-%lu.txt", gRkCrashFolder, GetCurrentProcessId());
+        const auto append = [&](const char* data, size_t size)
         {
-            fwrite(text.data(), 1, text.size(), f);
-            fclose(f);
+            HANDLE f = CreateFileW(file, FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (f != INVALID_HANDLE_VALUE)
+            {
+                DWORD done = 0;
+                WriteFile(f, data, (DWORD)size, &done, nullptr);
+                CloseHandle(f);
+            }
+        };
+        append(text, used);
+        if (rk_diag_on())
+        {
+            std::string named = "  with names:\r\n";
+            for (int i = 0; i < count; ++i)
+            {
+                named += "    " + rk_describe_address(frames[i]) + "\r\n";
+            }
+            append(named.data(), named.size());
+            LL_WARNS("CrashStack") << std::string(text, used) << named << LL_ENDL;
         }
-        LL_WARNS("CrashStack") << text << LL_ENDL;
+        busy.store(false);
         return EXCEPTION_CONTINUE_SEARCH;
     }
 
     const bool sCrashStackInstalled = []() {
         if (!getenv("RK_VK_NO_CRASHSTACK"))
         {
+            rk_diag_on();       // (its one-time read is done here, not inside the handler)
             AddVectoredExceptionHandler(1, rk_crash_stack_handler);
         }
         return true;

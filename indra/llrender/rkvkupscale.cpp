@@ -98,6 +98,14 @@ void shutdown()
     gFsr = false;
 }
 
+void releaseContexts()
+{
+    if (gFsr)
+    {
+        RKVkFsr::releaseContexts();
+    }
+}
+
 const char* backendName()
 {
     return gFsr ? "FSR" : "none";

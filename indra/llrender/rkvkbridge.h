@@ -116,6 +116,7 @@ namespace RKVkBridge
         S32 mPreset = 0;                                // DLSS-NR's model preset (local builds)
         F32 mCameraNear = 0.1f, mCameraFar = 512.f, mCameraFovY = 1.f;      // <FS> the FSR backend wants them (metres, radians)
         F32 mFrameTimeMs = 16.6f;
+        S32 mRelease = 0;               // <FS> the upscaler was switched off: its contexts are released (nothing else in the args is read)
         // <FS> DLSS-NR (doc/vulkan/PLAN-dlss-nr.md): mNeuralRender set means this is not an upscale but the neural renderer on the finished window-size colour (mColor and mOutput at
         // the output size, mDepth and mMotion at the render size); mPreset, mMotionScaleX/Y and mReset are shared with the upscale
         S32 mNeuralRender = 0;              // 1 evaluate, 2 release the feature (the mode went off; nothing else in the args is read)
@@ -139,6 +140,7 @@ namespace RKVkBridge
         F32 mReprojection[16] = {}, mViewProjInverse[16] = {}, mEye[3] = {};      // column major, OpenGL conventions
         F32 mDepthSigma = 1.f;
         F32 mHistoryBlend = 0.f, mHistorySamples = 0.f;      // the shadow denoiser's temporal history (0 = the SDK's values)
+        U32 mRelease = 0;               // <FS> denoisers switched off (1 reflections, 2 sun shadow): their contexts are released (nothing else in the args is read)
     };
     // the denoiser's context can be made (the SDK libraries are linked and the backend started)
     bool denoiseAvailable();
@@ -414,6 +416,8 @@ namespace RKVkBridge
     S32 rtEarly();                 // rt-debug.txt rtearly=0/1/3 (default -1: the environment variable RK_VK_RT_EARLY decides): where the ray scene is built, a same-session A/B
     void nativeRtSession(bool on);   // <FS> whether this session's stock programs carry ray query code (the global define RK_RT_SHADOWS), pushed with the global defines (rkvknative.h)
     void nativeGlobalDefines(const std::vector<std::pair<std::string, std::string>>& defines);     // <FS> the viewer's global shader defines (rkvknative.h), pushed each time the viewer's shaders are set up (main thread)
+    void noteSceneTableFull();      // <FS> worker: a table of what is drawn is full, so something is left out of the picture
+    bool sceneTableFull();          // main thread: has that happened (it stays true)
     S32 nativeKey(const char* key, S32 def);     // <FS> a live key of rt-debug.txt (native shaders, rkvknative.h): `key=N`, or 'def' when the line is missing; any thread
     S32 rtSunFilter();           // rt-debug.txt sunfilter=0/1 (default 1): the penumbra filter sized by the blocker distance runs on the centre ray's shadow (rtShadowFilterF.glsl)
     S32 rtSunPenMax();             // rt-debug.txt penmax=N (default 8): that filter's widest penumbra half-width in render pixels
@@ -426,7 +430,7 @@ namespace RKVkBridge
     U32 rtSkinPeriod(float distance);      // viewer frames between two poses the ray scene takes of an avatar this far from the eye (1 when ray tracing is off)
     // Builds the scene the shadow passes of this frame named (their casters) for the camera view: bottom-level structures as the budget allows, then the top-level structure in
     // eye space. Call before the lighting that samples the sun shadow. view: the camera's view matrix, column-major.
-    struct RtSceneArgs { F32 mView[16] = {}; F32 mDistanceScale = 1.f; U32 mSnapshot = 0; U32 mPhase = 0; U32 mAsync = 0; };       // (mPhase: 0 the whole call, 1 skin + builds + top level with no barrier after them, 2 only that barrier: RK_VK_RT_EARLY, doc/vulkan/PLAN-async-compute.md; mAsync: phase 1 on the compute queue, E2, RK_VK_RT_EARLY=3)       // (mDistanceScale: what the far avatar rules multiply a distance by, less than 1 when the camera zooms in; mSnapshot: a render of a snapshot, where the avatars' structures are built again and not refitted, see rkvkrt.cpp)
+    struct RtSceneArgs { F32 mView[16] = {}; F32 mDistanceScale = 1.f; U32 mSnapshot = 0; U32 mPhase = 0; U32 mAsync = 0; };      // (mPhase 3: the ray traced shadows were switched off, the scene's structures are released)       // (mPhase: 0 the whole call, 1 skin + builds + top level with no barrier after them, 2 only that barrier: RK_VK_RT_EARLY, doc/vulkan/PLAN-async-compute.md; mAsync: phase 1 on the compute queue, E2, RK_VK_RT_EARLY=3)       // (mDistanceScale: what the far avatar rules multiply a distance by, less than 1 when the camera zooms in; mSnapshot: a render of a snapshot, where the avatars' structures are built again and not refitted, see rkvkrt.cpp)
     void rtScene(const RtSceneArgs& args);
     // the device can read buffers by address and the mirror is running
     bool shadowPacketsAvailable();

@@ -27,6 +27,7 @@
 #include "llmemory.h"
 #include "llmath.h"
 
+#include <mutex>
 #include <set>
 #if !LL_WINDOWS
 #include <stdint.h>
@@ -6599,6 +6600,11 @@ bool LLVolumeFace::createCap(LLVolume* volume, bool partial_build)
 void LLVolumeFace::createTangents()
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_VOLUME;
+
+    // <FS> the fill jobs of a group rebuild run side by side, and the faces of identical prims are one LLVolumeFace: both saw no tangents, and the second freed the block the first was filling (release sweep
+    // 2026-12-05, 2.1). One at a time for a face, the look included: the pointer is set before its contents are. A few locks shared by address: two faces seldom meet on one
+    static std::mutex locks[16];
+    std::lock_guard<std::mutex> guard(locks[(reinterpret_cast<uintptr_t>(this) >> 6) & 15]);
 
     if (!mTangents)
     {

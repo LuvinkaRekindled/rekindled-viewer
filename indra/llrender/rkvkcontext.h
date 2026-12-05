@@ -338,6 +338,7 @@ public:
     VkQueue getQueue() const { return mQueue; }
     U32 getQueueFamily() const { return mQueueFamily; }
     VkSurfaceKHR getSurface() const { return mSurface; }
+    bool recreateSurface();     // <FS> the surface was lost: destroy it and make a new one (the caller has destroyed the swapchain made from it)
     VmaAllocator getAllocator() const { return mAllocator; }
     const Capabilities& getCaps() const { return mCaps; }
 
@@ -447,6 +448,7 @@ private:
 
     bool loadLoader();
     bool createInstance();
+    bool createSurface();       // the window's surface (createInstance, and again when it is lost)
     bool pickDevice();
     std::string mFailureReason;
     bool createDevice();
@@ -552,6 +554,7 @@ public:
 
     bool isValid() const { return mSwapchain != VK_NULL_HANDLE; }
     bool needsRecreate() const;
+    bool surfaceLost() const { return mSurfaceLost; }       // <FS> a call reported VK_ERROR_SURFACE_LOST_KHR: a new surface is needed
     VkImage getImage(U32 i) const { return mImages[i]; }
     VkImageView getView(U32 i) const { return mViews[i]; }
     VkSemaphore getRenderDone(U32 i) const { return mRenderDone[i]; }
@@ -570,6 +573,7 @@ private:
     bool mNeedsRecreate = false;
     VkPresentModeKHR mRequestedMode = VK_PRESENT_MODE_FIFO_KHR;   // what was asked for when the swapchain was made (the device may not offer it)
     bool mPresentOutOfDate = false;
+    bool mSurfaceLost = false;
 };
 
 // RK_VK_PHASES statistics: image barriers recorded, graphics pipelines built (and how long the driver took)

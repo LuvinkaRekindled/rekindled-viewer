@@ -25,6 +25,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 
 #include "llviewerregion.h"
 
@@ -783,6 +784,7 @@ static LLTrace::BlockTimerStatHandle FTM_SAVE_REGION_CACHE("Save Region Cache");
 LLViewerRegion::~LLViewerRegion()
 {
     LL_PROFILE_ZONE_SCOPED;
+    LLPipeline::releaseRegionSlot(&mRenderMatrix);      // <FS>
     mDead = true;
     mImpl->mActiveSet.clear();
     mImpl->mVisibleEntries.clear();
@@ -2045,7 +2047,10 @@ void LLViewerRegion::killInvisibleObjects(F32 max_time)
         for (size_t i = 0; i < kill_list.size(); ++i)
         {
             gObjectList.killObject(kill_list[i]->getVObj());
-            sRkKilled.insert(kill_entries[i]);
+            if (rk_diag_on())
+            {
+                sRkKilled.insert(kill_entries[i]);      // <FS> only for the counts of the diagnostic line; filled always, it kept pointers to entries of regions long gone
+            }
             ++sRkKill.mKilled;
         }
         // one line every 10 s (a lap without the census still shows what the kill did)
@@ -2053,7 +2058,7 @@ void LLViewerRegion::killInvisibleObjects(F32 max_time)
         if (now - report_at >= 10.0)
         {
             report_at = now;
-            LL_INFOS("KillStage") << "Kill: " << sRkKill.mCalls << " calls (" << sRkKill.mMovingCalls << " while the camera moved), looked at " << sRkKill.mLooked << ", stale and free " << sRkKill.mWanted
+            RK_DIAG("KillStage") << "Kill: " << sRkKill.mCalls << " calls (" << sRkKill.mMovingCalls << " while the camera moved), looked at " << sRkKill.mLooked << ", stale and free " << sRkKill.mWanted
                 << ", killed " << sRkKill.mKilled << ", made again " << sRkKill.mRecreated << ", killed and not back " << sRkKilled.size() << ", objects now " << gObjectList.getNumObjects() << ", active cached here " << mImpl->mActiveSet.size() << LL_ENDL;
         }
         return;

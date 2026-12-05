@@ -62,6 +62,7 @@ namespace RKVkDenoise
     bool init(VkInstance instance, VkPhysicalDevice physical, VkDevice device);
     bool ready();
     void shutdown();
+    void release(U32 kinds);        // <FS> these kinds were switched off: their contexts and images go, made again by prepare()
 
     // makes the helper images and buffers for this size and these kinds (and the denoiser context); the images the dispatch needs in SHADER_READ_ONLY_OPTIMAL are added to `own`
     bool prepare(U32 width, U32 height, U32 kinds, std::vector<RKVk::Image*>& own);

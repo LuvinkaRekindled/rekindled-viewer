@@ -8312,7 +8312,7 @@ U32 LLVolumeGeometryManager::genDrawInfo(LLSpatialGroup* group, U32 mask, LLFace
             else if (task.mSerialOnly) { ++other_serial; }
             if (total % 5000 == 0)
             {
-                LL_INFOS("RigFill") << "fill tasks of the rebuilds: " << total << " so far, with rigged faces " << (rigged_parallel + rigged_serial_n) << " (on the pool " << rigged_parallel << ", serial " << rigged_serial_n
+                RK_DIAG("RigFill") << "fill tasks of the rebuilds: " << total << " so far, with rigged faces " << (rigged_parallel + rigged_serial_n) << " (on the pool " << rigged_parallel << ", serial " << rigged_serial_n
                                     << "), other serial tasks " << other_serial << LL_ENDL;
             }
         }

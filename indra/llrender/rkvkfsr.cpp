@@ -69,6 +69,7 @@ bool init(VkInstance, VkPhysicalDevice, VkDevice)
 bool ready() { return false; }
 bool failed() { return false; }
 void shutdown() {}
+void releaseContexts() {}
 bool evaluate(VkCommandBuffer, const RKVkUpscale::Params&) { return false; }
 
 #else
@@ -432,6 +433,27 @@ void shutdown()
     gRetired.clear();
     gCurrent = ~(size_t)0;
     gReady = false;
+}
+
+void releaseContexts()
+{
+    if (!gReady || (gContexts.empty() && gRetired.empty()))
+    {
+        return;
+    }
+    Context::instance().waitIdle();
+    const size_t n = gContexts.size() + gRetired.size();
+    for (std::vector<Ctx*>* list : { &gContexts, &gRetired })
+    {
+        for (Ctx* c : *list)
+        {
+            destroy_context(*c);
+            delete c;
+        }
+        list->clear();
+    }
+    gCurrent = ~(size_t)0;
+    LL_INFOS("VkFsr") << "the upscaler is switched off: " << n << " FSR contexts released" << LL_ENDL;
 }
 
 bool evaluate(VkCommandBuffer cmd, const RKVkUpscale::Params& p)

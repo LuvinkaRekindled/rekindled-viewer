@@ -962,7 +962,7 @@ void RKTexRetire::pump()
     if (now - sLastLog >= 3600)
     {
         sLastLog = now;
-        LL_INFOS("TexRetire") << "texture handles: resolutions that met a parked texture " << sResolvedParked.load() << ", handles of a gone texture (default image shown) " << RKTexRef::sDeadResolved.load()
+        RK_DIAG("TexRetire") << "texture handles: resolutions that met a parked texture " << sResolvedParked.load() << ", handles of a gone texture (default image shown) " << RKTexRef::sDeadResolved.load()
                               << "; material handles of a gone material (default material shown) " << RKGLTFMatRef::sDeadResolved.load()
                               << "; skin info handles of a gone skin info (draw skipped) " << RKSkinRef::sDeadResolved.load()
                               << "; avatar handles of a gone avatar (draw skipped) " << RKAvatarRef::sDeadResolved.load()
@@ -1992,7 +1992,7 @@ bool LLViewerFetchedTexture::createTexture(S32 usename/*= 0*/)
         l = { true, mRawDiscardLevel, (S64)mRawImage->getDataSize(), std::chrono::steady_clock::now() };
         if (sTexCreateTotal % 1000 == 0)
         {
-            LL_INFOS("VkTexRedundant") << sTexCreateTotal << " texture creations, " << sTexCreateRedundant << " of them for the discard level and the size the texture was created with before (" << sTexCreateScheduled << " schedules of that kind)" << LL_ENDL;
+            RK_DIAG("VkTexRedundant") << sTexCreateTotal << " texture creations, " << sTexCreateRedundant << " of them for the discard level and the size the texture was created with before (" << sTexCreateScheduled << " schedules of that kind)" << LL_ENDL;
         }
     }
 
@@ -2048,7 +2048,7 @@ void LLViewerFetchedTexture::scheduleCreateTexture()
             if (lines++ < 40)
             {
                 const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - it->second.mWhen).count();
-                LL_INFOS("VkTexRedundant") << "texture " << mID << " (type " << (S32)mFTType << ", boost " << (S32)mBoostLevel << ", discard " << mRawDiscardLevel << ", " << mRawImage->getWidth() << "x" << mRawImage->getHeight() << ") is scheduled for creation again, "
+                RK_DIAG("VkTexRedundant") << "texture " << mID << " (type " << (S32)mFTType << ", boost " << (S32)mBoostLevel << ", discard " << mRawDiscardLevel << ", " << mRawImage->getWidth() << "x" << mRawImage->getHeight() << ") is scheduled for creation again, "
                                            << ms << " ms after it was created, the GPU image's discard level now " << getDiscardLevel() << " (GPU image present " << (S32)(mImageTexp.notNull() && mImageTexp->getHasImageTexture()) << "), fetching " << (S32)mIsFetching << ", fetch state " << mFetchState << ", saved raw discard " << mSavedRawDiscardLevel << ", asked by:\n"
                                            << rk_stack_here(0, 8) << LL_ENDL;
             }

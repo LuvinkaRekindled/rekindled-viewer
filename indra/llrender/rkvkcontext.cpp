@@ -196,7 +196,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL debug_callback(VkDebugUtilsMessageSeverityFlagBit
     return VK_FALSE;
 }
 
-// RK_VK_ADDR_LOG (on; =0 turns it off): VK_EXT_device_address_binding_report. Every bind / unbind of GPU memory to a buffer, image or acceleration structure goes into a ring, so the
+// RK_VK_ADDR_LOG (off; =1 turns it on): VK_EXT_device_address_binding_report. Every bind / unbind of GPU memory to a buffer, image or acceleration structure goes into a ring, so the
 // address of a device fault can be traced to the resource that held it and the frame it was given up in (the report lists them)
 struct AddrEvent
 {
@@ -242,12 +242,12 @@ std::mutex sAddrMutex;
 std::vector<AddrEvent> sAddrRing;
 U64 sAddrCount = 0;
 const size_t ADDR_RING = 1u << 20;
-// on unless RK_VK_ADDR_LOG=0: the ring costs a few microseconds per memory bind and is what names the owner of a stale address after a device lost
+// RK_VK_ADDR_LOG=1 (off since the release sweep of 2026-12-05, the user's choice: about 48 MB and work on every memory bind): the ring names the owner of a stale address after a device lost. Switch it on to hunt one
 static bool addr_log_wanted()
 {
     char v[8] = {};
     const DWORD n = GetEnvironmentVariableA("RK_VK_ADDR_LOG", v, sizeof(v));
-    return !(n > 0 && v[0] == '0');
+    return n > 0 && v[0] != '0';
 }
 
 
@@ -713,6 +713,11 @@ bool Context::createInstance()
         }
     }
 
+    return createSurface();
+}
+
+bool Context::createSurface()
+{
 #if LL_WINDOWS
     VkWin32SurfaceCreateInfoKHR sci = { VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR };
     sci.hinstance = GetModuleHandleW(nullptr);
@@ -726,6 +731,16 @@ bool Context::createInstance()
     }
     return true;
 #endif
+}
+
+bool Context::recreateSurface()
+{
+    if (mSurface != VK_NULL_HANDLE)
+    {
+        vkDestroySurfaceKHR(mInstance, mSurface, nullptr);
+        mSurface = VK_NULL_HANDLE;
+    }
+    return createSurface();
 }
 
 bool Context::pickDevice()
@@ -2340,7 +2355,10 @@ void Context::endFrame(VkSemaphore wait_semaphore, VkSemaphore signal_semaphore)
     si.pCommandBufferInfos = &cbi;
     si.signalSemaphoreInfoCount = signal_semaphore != VK_NULL_HANDLE ? 1 : 0;
     si.pSignalSemaphoreInfos = &signal;
-    vk_ok(vkQueueSubmit2(mQueue, 1, &si, f.mFence), "vkQueueSubmit2");
+    if (!vk_ok(vkQueueSubmit2(mQueue, 1, &si, f.mFence), "vkQueueSubmit2"))
+    {
+        gDeviceLost = true;     // <FS> the fence of this frame will never be signalled and the next begin of its slot would wait for ever: the viewer ends with the device lost message (release sweep 2026-12-05, 2.14)
+    }
     flight(FL_FRAME_SUBMIT, (unsigned long long)mFrameSlot, (unsigned long long)mFrameNumber, (unsigned long long)(uintptr_t)f.mCmd);
 
     mInFrame = false;
@@ -2480,6 +2498,12 @@ bool Context::flushFrameAndWait()
     vkResetFences(mDevice, 1, &mImmediateFence);
     bool ok = vk_ok(vkQueueSubmit2(mQueue, 1, &si, mImmediateFence), "flush submit")
         && vk_ok(vkWaitForFences(mDevice, 1, &mImmediateFence, VK_TRUE, 10ull * 1000 * 1000 * 1000), "flush wait");
+    if (!ok)
+    {
+        // <FS> the command buffer may still be pending: resetting and recording it again is not allowed (release sweep 2026-12-05, 2.14)
+        gDeviceLost = true;
+        LL_ERRS("Vulkan") << "The graphics device stopped answering (the GPU did not finish its work). The viewer cannot continue; please restart it." << LL_ENDL;
+    }
 
     // the work above has finished: the pool can be reset and the same command buffer recorded again
     vkResetCommandPool(mDevice, f.mPool, 0);
@@ -2530,7 +2554,7 @@ bool Context::frameFinished(U64 n)
         ++mEarlyFinishedAvoided;
         if (mEarlyFinishedAvoided <= 5 || mEarlyFinishedAvoided % 2000 == 0)
         {
-            LL_INFOS("Vulkan") << "frameFinished: frame " << n << " was still on the GPU when asked between two frames (frame number " << mFrameNumber
+            RK_DIAG("Vulkan") << "frameFinished: frame " << n << " was still on the GPU when asked between two frames (frame number " << mFrameNumber
                                << "; the old test called it finished): " << mEarlyFinishedAvoided << " so far" << LL_ENDL;
         }
     }
@@ -3469,7 +3493,7 @@ void Context::arenaPrepareTick()
     {
         if (mGatePrepared || mGateLate)
         {
-            LL_INFOS("Vulkan") << "buffer arena: host block gate, over the last 1800 frames: " << mGatePrepared << " blocks ready in time, " << mGateLate << " waited for (" << mGateLateMs << " ms in all)" << LL_ENDL;
+            RK_DIAG("Vulkan") << "buffer arena: host block gate, over the last 1800 frames: " << mGatePrepared << " blocks ready in time, " << mGateLate << " waited for (" << mGateLateMs << " ms in all)" << LL_ENDL;
         }
         mGatePrepared = mGateLate = 0;
         mGateLateMs = 0.0;
@@ -3946,8 +3970,11 @@ bool Swapchain::create(VkSurfaceKHR surface, HWND window)
     mNeedsRecreate = false;
 
     VkSurfaceCapabilitiesKHR caps;
-    if (!vk_ok(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(phys, surface, &caps), "surface capabilities"))
+    const VkResult caps_result = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(phys, surface, &caps);
+    mSurfaceLost = caps_result == VK_ERROR_SURFACE_LOST_KHR;
+    if (!vk_ok(caps_result, "surface capabilities"))
     {
+        destroy();      // (a failure of any kind leaves no swapchain behind: the next frame sees that and tries again)
         return false;
     }
     VkExtent2D extent = caps.currentExtent;
@@ -4063,6 +4090,7 @@ bool Swapchain::create(VkSurfaceKHR surface, HWND window)
         VkImageView view = VK_NULL_HANDLE;
         if (!vk_ok(vkCreateImageView(dev, &vi, nullptr, &view), "vkCreateImageView"))
         {
+            destroy();      // (a swapchain with a view or a semaphore missing must not be presented into)
             return false;
         }
         mViews.push_back(view);
@@ -4071,6 +4099,7 @@ bool Swapchain::create(VkSurfaceKHR surface, HWND window)
         VkSemaphore sem = VK_NULL_HANDLE;
         if (!vk_ok(vkCreateSemaphore(dev, &si, nullptr, &sem), "vkCreateSemaphore"))
         {
+            destroy();
             return false;
         }
         mRenderDone.push_back(sem);
@@ -4093,6 +4122,12 @@ bool Swapchain::acquire(VkSemaphore signal, U32& index, U64 timeout_ns)
     if (r != VK_SUCCESS && r != VK_NOT_READY && r != VK_TIMEOUT && sLogged++ < 20)
     {
         LL_WARNS("Vulkan") << "vkAcquireNextImageKHR returned " << (S32)r << LL_ENDL;
+    }
+    if (r == VK_ERROR_SURFACE_LOST_KHR)
+    {
+        mSurfaceLost = true;
+        mNeedsRecreate = true;      // (without this the picture froze: nothing ever made the swapchain again)
+        return false;
     }
     if (r == VK_ERROR_OUT_OF_DATE_KHR)
     {
@@ -4124,6 +4159,11 @@ bool Swapchain::present(U32 index, VkSemaphore wait)
         LL_WARNS("Vulkan") << "vkQueuePresentKHR returned " << (S32)r << LL_ENDL;
     }
     mPresentOutOfDate = r == VK_ERROR_OUT_OF_DATE_KHR;
+    if (r == VK_ERROR_SURFACE_LOST_KHR)
+    {
+        mSurfaceLost = true;
+        mNeedsRecreate = true;
+    }
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR)
     {
         mNeedsRecreate = true;

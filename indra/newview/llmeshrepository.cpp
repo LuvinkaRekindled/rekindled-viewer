@@ -25,6 +25,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiag.h"        // <FS> the development switch files and the crash folder
 
 #include "llapr.h"
 #include "apr_portable.h"

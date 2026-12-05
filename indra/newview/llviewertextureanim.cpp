@@ -25,6 +25,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 
 #include "llviewertextureanim.h"
 #include "llvovolume.h"
@@ -114,7 +115,7 @@ static void report_texture_anim(LLViewerTextureAnim::Stats& st, S32 mode)
     {
         return;
     }
-    LL_INFOS("TexAnim") << "texture animation, " << st.mFrames << " frames, " << (mode == 1 ? "shader" : (mode == 2 ? "main thread, compared" : "main thread")) << ": update loop " << (double)st.mNs / 1.0e6 / st.mFrames << " ms a frame, animations "
+    RK_DIAG("TexAnim") << "texture animation, " << st.mFrames << " frames, " << (mode == 1 ? "shader" : (mode == 2 ? "main thread, compared" : "main thread")) << ": update loop " << (double)st.mNs / 1.0e6 / st.mFrames << " ms a frame, animations "
         << st.mInstances / st.mFrames << " a frame (" << st.mHidden / st.mFrames << " not in view), main thread calls " << st.mCpuCalls / st.mFrames << ", shader path checks " << st.mGpuChecked / st.mFrames
         << ", faces on the shader path " << st.mGpuFaces / st.mFrames << ", small faces left alone " << st.mSmallFaces / st.mFrames << ", parameter writes " << st.mGpuWrites
         << "; texture entry changes seen (all animations made dirty) " << st.mEpochMoves << ", verify: " << st.mVerifyChecked << " checks, " << st.mVerifyMissed << " found stale (a missed event)"

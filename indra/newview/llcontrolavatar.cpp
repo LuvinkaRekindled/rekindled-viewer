@@ -25,6 +25,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 #include "llcontrolavatar.h"
 #include "llagent.h" //  Get state values from here
 #include "llviewerobjectlist.h"
@@ -216,7 +217,7 @@ void LLControlAvatar::matchVolumeTransform()
                     }
                     if (((from_array + from_joint) % 50000) == 0)
                     {
-                        LL_INFOS("AnimRoot") << "animated object root placements: the attachment point from the host's flat array " << from_array.load() << ", from the joint " << from_joint.load() << LL_ENDL;
+                        RK_DIAG("AnimRoot") << "animated object root placements: the attachment point from the host's flat array " << from_array.load() << ", from the joint " << from_joint.load() << LL_ENDL;
                     }
                 }
                 // (RK_VK_HOVERFIX=0: as before, always when the host's motion update is pending) Only when the host's pose job has run this frame: its attachment point then holds this frame's pose without the hover. Before
@@ -230,7 +231,7 @@ void LLControlAvatar::matchVolumeTransform()
                     (add_hover ? hover_added : hover_skipped)++;
                     if (((hover_added + hover_skipped) % 20000) == 0)
                     {
-                        LL_INFOS("HoverFix") << "animated objects worn by a ground-sitting avatar: hover added " << hover_added.load() << ", not added because the host's pose job had not run yet this frame " << hover_skipped.load() << LL_ENDL;
+                        RK_DIAG("HoverFix") << "animated objects worn by a ground-sitting avatar: hover added " << hover_added.load() << ", not added because the host's pose job had not run yet this frame " << hover_skipped.load() << LL_ENDL;
                     }
                 }
                 if (add_hover)

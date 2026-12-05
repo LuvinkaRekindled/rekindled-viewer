@@ -199,7 +199,7 @@ namespace
 
     bool ring_on()
     {
-        static const bool on = getenv("RK_VK_DRAWABLE_RING") ? atoi(getenv("RK_VK_DRAWABLE_RING")) != 0 : true;
+        static const bool on = getenv("RK_VK_DRAWABLE_RING") && atoi(getenv("RK_VK_DRAWABLE_RING")) != 0;      // (off since the release sweep of 2026-12-05)
         return on;
     }
 
@@ -246,9 +246,9 @@ void LLDrawable::destroy()
     {
         ring_note(this);
     }
-    // <FS> RK_VK_DRAWABLE_TRACE (default on while the moved list crash of 2026-11-01 is open, 0 = off): a drawable freed while the moved list still holds it. The list holds a counted pointer, so this is a reference
+    // <FS> RK_VK_DRAWABLE_TRACE=1 (off; for the moved list crash of 2026-11-01): a drawable freed while the moved list still holds it. The list holds a counted pointer, so this is a reference
     // released one time too many; the stack is the code that released the last one. (lap rp4-scchk1: updateMovedListSerial read entry 0 of 89 after it was freed)
-    static const bool trace = getenv("RK_VK_DRAWABLE_TRACE") ? atoi(getenv("RK_VK_DRAWABLE_TRACE")) != 0 : true;
+    static const bool trace = getenv("RK_VK_DRAWABLE_TRACE") && atoi(getenv("RK_VK_DRAWABLE_TRACE")) != 0;      // (off since the release sweep of 2026-12-05)
     if (trace && isState(ON_MOVE_LIST) && gPipeline.mInitialized && gPipeline.inMovedList(this))
     {
         static std::atomic<int> logged{0};

@@ -25,6 +25,7 @@
  */
 
 #include "linden_common.h"
+#include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 
 #include "llfasttimer.h"
 #include "llsys.h"
@@ -1247,8 +1248,6 @@ void LLVertexBuffer::flush_vbo(BufferKind target, U32 start, U32 end, void* data
             const U32 pos_end = std::min<U32>(end, (U32)getNumVerts() * 16u - 1u);
             const U32 first_v = (start + 15u) / 16u;
             const U32 last_v = (pos_end + 1u) / 16u;        // (one past)
-            LARGE_INTEGER scan_t0;
-            QueryPerformanceCounter(&scan_t0);
             U32 bad = 0, first_bad = ~0u, nan_comp = 0, inf_comp = 0, huge_comp = 0;
             F32 first_vals[4] = {};
             static const bool vb_fix = getenv("RK_VK_VBFIX") == nullptr || atoi(getenv("RK_VK_VBFIX")) != 0;
@@ -1271,24 +1270,6 @@ void LLVertexBuffer::flush_vbo(BufferKind target, U32 start, U32 end, void* data
                     {
                         p[0] = p[1] = p[2] = 0.f;
                     }
-                }
-            }
-            {
-                // <FS> what the scan costs (reported every 10 s: the vertices scanned, the time, the flushes), to decide whether it stays on
-                static U64 scanned = 0, flushes = 0, scan_ticks = 0;
-                static LONGLONG report_at = 0;
-                LARGE_INTEGER scan_t1, freq;
-                QueryPerformanceCounter(&scan_t1);
-                QueryPerformanceFrequency(&freq);
-                scanned += (last_v > first_v) ? (last_v - first_v) : 0;
-                ++flushes;
-                scan_ticks += (U64)(scan_t1.QuadPart - scan_t0.QuadPart);
-                if (!report_at) { report_at = scan_t1.QuadPart; }
-                if (scan_t1.QuadPart - report_at >= 10 * freq.QuadPart)
-                {
-                    LL_INFOS("VertexCheck") << "position scan over the last 10 s: " << flushes << " flushes, " << scanned << " vertices, " << (double)scan_ticks * 1000.0 / (double)freq.QuadPart << " ms in all" << LL_ENDL;
-                    scanned = flushes = scan_ticks = 0;
-                    report_at = scan_t1.QuadPart;
                 }
             }
             if (bad)

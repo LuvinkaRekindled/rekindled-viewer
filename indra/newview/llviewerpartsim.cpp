@@ -1263,7 +1263,9 @@ void LLViewerPartSim::sortStores()
     for (LLViewerPartGroup* g : mViewerPartGroups)
     {
         ++groups_seen;
-        if (g->mStore.isNull() || g->mRecords.empty() || g->mNoGpu || g->mHud || g->mRecords.size() > 1024)
+        // <FS> mStoreCap: the store and the rows grow only when the group's geometry is rebuilt (syncStore), the records grow as particles arrive. A group that has outgrown its buffers waits: the sort would read
+        // and write past them (release sweep 2026-12-05). Its rows keep what the last sort wrote
+        if (g->mStore.isNull() || g->mRecords.empty() || g->mNoGpu || g->mHud || g->mRecords.size() > 1024 || g->mRecords.size() > g->mStoreCap)
         {
             ++no_store;
             continue;

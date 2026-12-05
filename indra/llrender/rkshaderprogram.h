@@ -138,6 +138,7 @@ public:
 
 
     static std::set<RKShaderProgram*> sInstances;
+    static std::string sLastFailedProgram;     // <FS> the name of the last program createShader could not make ("" = none)
     static bool sProfileEnabled;
     static bool sCanProfile;
 

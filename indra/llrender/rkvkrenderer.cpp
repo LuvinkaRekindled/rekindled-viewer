@@ -491,7 +491,7 @@ bool Program::create(const std::string& name, const ProgramInfo& info)
         }
         if (sPrograms % 50 == 0)
         {
-            LL_INFOS("VkShader") << "programs: " << sPrograms << " created, " << sBindlessPrograms << " with bindless textures, " << sNoSamplers << " without samplers" << LL_ENDL;
+            RK_DIAG("VkShader") << "programs: " << sPrograms << " created, " << sBindlessPrograms << " with bindless textures, " << sNoSamplers << " without samplers" << LL_ENDL;
         }
     }
 
@@ -1570,6 +1570,10 @@ bool Renderer::init()
                         cache_data.clear();
                     }
                 }
+                else if (size >= (256l << 20))
+                {
+                    LL_WARNS("Vulkan") << "the pipeline cache on disk is " << (size >> 20) << " MB, too big to be read: the pipelines are made again and the next save replaces the file" << LL_ENDL;
+                }
                 fclose(f);
             }
             // only data written by this driver on this device is handed over (the header carries the vendor, device and cache UUID)
@@ -2363,7 +2367,7 @@ void Renderer::endRendering(PassEnd why)
             if (probe && ((Context::instance().getFrameNumber() % 120) == 0 || (mColorCount >= 3 && ++multi_logged <= 400)))
             {
                 const Image* first = mColorCount > 0 && mColorTargets[0] ? mColorTargets[0] : nullptr;
-                LL_INFOS("VkProbe") << "pass ended (" << (why < PE_COUNT ? why : 0) << "): " << (mDrawCount - mPassDrawStart) << " draws, " << mColorCount << " colour target(s)"
+                RK_DIAG("VkProbe") << "pass ended (" << (why < PE_COUNT ? why : 0) << "): " << (mDrawCount - mPassDrawStart) << " draws, " << mColorCount << " colour target(s)"
                                     << (first ? (std::string(", first ") + std::to_string(first->mExtent.width) + "x" + std::to_string(first->mExtent.height)) : std::string())
                                     << (mDepthTarget ? ", with depth" : ", no depth") << LL_ENDL;
             }
@@ -3254,7 +3258,7 @@ void Renderer::handleMapSet(U32 table, U32 handle, U32 d)
             const U64 skips = ++sSplitMapSkips;
             if (skips == 1 || skips % 1000 == 0)
             {
-                LL_INFOS("VkTex") << "handle map: " << skips << " entries not written into the map of a split frame so far (the first part of the frame is on the GPU; the next frame takes them from the log)" << LL_ENDL;
+                RK_DIAG("VkTex") << "handle map: " << skips << " entries not written into the map of a split frame so far (the first part of the frame is on the GPU; the next frame takes them from the log)" << LL_ENDL;
             }
             return;
         }
@@ -4277,7 +4281,7 @@ std::string Renderer::auditBindless() const
 // RK_VK_ADDR_LOG is read once (getenv on every draw stamp made the render thread the bottleneck)
 static bool addr_log_on()
 {
-    static const bool on = getenv("RK_VK_ADDR_LOG") != nullptr;
+    static const bool on = getenv("RK_VK_ADDR_LOG") && getenv("RK_VK_ADDR_LOG")[0] != '0';
     return on;
 }
 
@@ -5624,7 +5628,7 @@ bool Renderer::flushBufferUpdates()
                 total_dropped += dropped;
                 if (said++ < 20 || said % 2000 == 0)
                 {
-                    LL_INFOS("Vulkan") << "buffer updates: " << trimmed << " copies cut and " << dropped << " left out because later copies of the batch write the same bytes (batch of " << mPendingCopies.size() << "; "
+                    RK_DIAG("Vulkan") << "buffer updates: " << trimmed << " copies cut and " << dropped << " left out because later copies of the batch write the same bytes (batch of " << mPendingCopies.size() << "; "
                                        << total_trimmed << " and " << total_dropped << " so far)" << LL_ENDL;
                 }
             }
@@ -5682,7 +5686,7 @@ bool Renderer::flushBufferUpdates()
             total += waw_barriers;
             if (said++ < 20 || said % 1000 == 0)
             {
-                LL_INFOS("Vulkan") << "buffer updates: " << waw_barriers << " copy to copy barrier(s) for overlapping writes of one buffer in a batch of " << mPendingCopies.size() << " (" << total << " so far)" << LL_ENDL;
+                RK_DIAG("Vulkan") << "buffer updates: " << waw_barriers << " copy to copy barrier(s) for overlapping writes of one buffer in a batch of " << mPendingCopies.size() << " (" << total << " so far)" << LL_ENDL;
             }
         }
         VkMemoryBarrier2 after = { VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
@@ -5712,7 +5716,7 @@ bool Renderer::flushAndRestart(U32 why)
         if (logged < 60)
         {
             ++logged;
-            LL_INFOS("Vulkan") << "mid-frame flush #" << (mFlushCount + 1) << " at frame " << Context::instance().getFrameNumber() << ", " << mDrawCount << " draws recorded so far" << LL_ENDL;
+            RK_DIAG("Vulkan") << "mid-frame flush #" << (mFlushCount + 1) << " at frame " << Context::instance().getFrameNumber() << ", " << mDrawCount << " draws recorded so far" << LL_ENDL;
         }
     }
     flushPendingClear();

@@ -17,6 +17,7 @@
 #define RK_RKPHASECHECK_H
 
 #include <atomic>
+#include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 #include <cstring>
 #include <string>
 
@@ -88,7 +89,7 @@ namespace RKPhaseCheck
             total += w + p;
             detail += std::string(" | ") + name + ": " + std::to_string(w) + " from other threads, " + std::to_string(p) + " during a batch";
         }
-        LL_INFOS("PhaseCheck") << "thread phase check totals: " << total << " (healthy = 0)" << detail << LL_ENDL;
+        RK_DIAG("PhaseCheck") << "thread phase check totals: " << total << " (healthy = 0)" << detail << LL_ENDL;
     }
 }
 

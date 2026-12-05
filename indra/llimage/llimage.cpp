@@ -2823,6 +2823,8 @@ static void avg4_colors2(const U8* a, const U8* b, const U8* c, const U8* d, U8*
 void LLImageBase::setDataAndSize(U8 *data, S32 size)
 {
     ll_assert_aligned(data, 16);
+    // <FS> a buffer made elsewhere and taken over is counted too (and one given up without being freed is taken off): deleteData subtracts every buffer, so the count went negative
+    sGlobalDataBytes.fetch_add((data ? (S64)size : 0) - (mData ? (S64)mDataSize : 0), std::memory_order_relaxed);
     mData = data;
     mDataSize = size;
 }

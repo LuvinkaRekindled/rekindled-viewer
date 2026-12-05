@@ -4,6 +4,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiag.h"        // <FS> the development switch files and the crash folder
 
 #include "rkrigmetrics.h"
 
@@ -520,7 +521,7 @@ void poll_anim_key()
     }
     last = now;
     bool on = false;
-    std::ifstream in("D:/claude/rt-debug.txt");
+    std::ifstream in(rk_debug_file());
     std::string line;
     while (std::getline(in, line))
     {
@@ -1228,7 +1229,7 @@ void shift_poll()
     }
     last = now;
     bool on = false;
-    std::ifstream in("D:/claude/rt-debug.txt");
+    std::ifstream in(rk_debug_file());
     std::string line;
     while (std::getline(in, line))
     {

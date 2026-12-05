@@ -462,7 +462,8 @@ void RKImageTex::markTexOptionsDirty()
 void RKImageTex::flushDirtyTexOptions()
 {
     static U64 sCalls = 0, sImages = 0, sApplied = 0, sMaxApplied = 0, sNs = 0;
-    const auto start = std::chrono::steady_clock::now();
+    const auto stamp = []() { return rk_diag_on() ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point(); };     // (times for the log line only)
+    const auto start = stamp();
     U64 applied = 0;
     std::lock_guard<std::mutex> lock(sDirtyOptionMutex);
     sImages += sDirtyOptionImages.size();
@@ -478,10 +479,10 @@ void RKImageTex::flushDirtyTexOptions()
     sDirtyOptionImages.clear();
     sApplied += applied;
     sMaxApplied = std::max(sMaxApplied, applied);
-    sNs += (U64)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count();
+    sNs += (U64)std::chrono::duration_cast<std::chrono::nanoseconds>(stamp() - start).count();
     if (++sCalls % 600 == 0)
     {
-        LL_INFOS("TexOptFlush") << "per frame over 600 frames: " << (double)sImages / 600.0 << " images queued, " << (double)sApplied / 600.0 << " applied (max "
+        RK_DIAG("TexOptFlush") << "per frame over 600 frames: " << (double)sImages / 600.0 << " images queued, " << (double)sApplied / 600.0 << " applied (max "
             << sMaxApplied << " in one frame), " << (double)sNs / 1.0e6 / 600.0 << " ms" << LL_ENDL;
         sImages = sApplied = sMaxApplied = sNs = 0;
     }
@@ -2197,7 +2198,7 @@ void RKImageTex::analyzeAlpha(const void* data_in, U32 w, U32 h)
             if (real_flips <= 800)
             {
                 // every real flip: which texture, which way, at which size, the nth analysis of it (a texture that flips back and forth moves its faces between the mask and the blend pools)
-                LL_INFOS("VkAlphaFlip") << "texture " << mTexId << " " << was_mask << " -> " << mIsMask << " at " << w << "x" << h << " analysis " << mAnalysisCount << " (mid-range " << midrangetotal << " of " << length << ")" << LL_ENDL;
+                RK_DIAG("VkAlphaFlip") << "texture " << mTexId << " " << was_mask << " -> " << mIsMask << " at " << w << "x" << h << " analysis " << mAnalysisCount << " (mid-range " << midrangetotal << " of " << length << ")" << LL_ENDL;
             }
         }
         if (was_mask != mIsMask)

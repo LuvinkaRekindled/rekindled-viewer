@@ -25,6 +25,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 #include <array>
 #include "rkasyncpool.h"
 #include "lltracethreadrecorder.h"
@@ -42,6 +43,7 @@
 #include "hexdump.h"
 #include "llagent.h"
 #include "llagentcamera.h"
+#include "llnotificationsutil.h"
 #include "llappviewer.h"
 #include "llcoord.h"
 #include "llcriticaldamp.h"
@@ -288,7 +290,7 @@ void display_stats()
         if (load_timer.getElapsedTimeF32() >= 5.f)
         {
             const U64 draws = LLVertexBuffer::sDrawCalls;
-            LL_INFOS("VkLoad") << "world: " << gObjectList.getNumObjects() << " objects, " << (load_frames ? (draws - last_draws) / load_frames : 0) << " vertex buffer draws per frame, " << load_frames << " frames" << LL_ENDL;
+            RK_DIAG("VkLoad") << "world: " << gObjectList.getNumObjects() << " objects, " << (load_frames ? (draws - last_draws) / load_frames : 0) << " vertex buffer draws per frame, " << load_frames << " frames" << LL_ENDL;
             last_draws = draws;
             load_frames = 0;
             load_timer.reset();
@@ -517,11 +519,20 @@ void display(bool rebuild, F32 zoom_factor, int subfield, bool for_snapshot)
     // Done first, before any zone of this frame opens, so the previous frame is complete.
     RKGpuZoneTimer::onFrameEnd();
 
+    // <FS> a table of what is drawn has filled up: said once, so that missing objects are not a mystery (release sweep 2026-12-05, 2.7)
+    static bool told_table_full = false;
+    if (!told_table_full && !for_snapshot && RKVkBridge::sceneTableFull() && LLStartUp::getStartupState() >= STATE_STARTED)
+    {
+        told_table_full = true;
+        LLNotificationsUtil::add("SystemMessageTip", LLSD().with("MESSAGE", "This place has more objects than the viewer can draw at once, so some are missing from the picture. A shorter draw distance should bring them back."));
+    }
+
     // <FS> A/B of the early sort inside one run (RK_VK_EARLY_SORT=alt: 60 frames on, 60 off): the interval between two display() calls, summed per mode of the frame it ended
     static int sFrameMode = -1;
     static std::chrono::steady_clock::time_point sLastDisplay;
     static double sModeMs[2] = {0, 0};
     static U32 sModeFrames[2] = {0, 0};
+    if (rk_diag_on())
     {
         const auto now = std::chrono::steady_clock::now();
         if (sFrameMode >= 0)
@@ -530,7 +541,7 @@ void display(bool rebuild, F32 zoom_factor, int subfield, bool for_snapshot)
             ++sModeFrames[sFrameMode];
             if ((sModeFrames[0] + sModeFrames[1]) % 1200 == 0 && sModeFrames[0] && sModeFrames[1])
             {
-                LL_INFOS("VkBuilder") << "early sort A/B: frame interval with early sort " << sModeMs[1] / sModeFrames[1] << " ms over " << sModeFrames[1] << " frames, without "
+                RK_DIAG("VkBuilder") << "early sort A/B: frame interval with early sort " << sModeMs[1] / sModeFrames[1] << " ms over " << sModeFrames[1] << " frames, without "
                     << sModeMs[0] / sModeFrames[0] << " ms over " << sModeFrames[0] << " frames; early sort redone in " << gEarlySortResorts << " frames" << LL_ENDL;
             }
         }
@@ -1101,7 +1112,7 @@ void display(bool rebuild, F32 zoom_factor, int subfield, bool for_snapshot)
                 // frame would have without the early sort; the builds started for the old map are dropped.
                 if (++gEarlySortResorts <= 5)
                 {
-                    LL_INFOS("VkBuilder") << "early sort: a group of the main view changed after the sort (" << gEarlySortResorts << " frames so far): sorting again" << LL_ENDL;
+                    RK_DIAG("VkBuilder") << "early sort: a group of the main view changed after the sort (" << gEarlySortResorts << " frames so far): sorting again" << LL_ENDL;
                 }
                 RKBuilderGuard::sMainMapLive = false;
                 RK_CPU_ZONE("display: cull + stateSort (again)");
@@ -1247,7 +1258,7 @@ void display(bool rebuild, F32 zoom_factor, int subfield, bool for_snapshot)
                         if (!window_start) window_start = (U32)gFrameCount;
                         if ((U32)gFrameCount - window_start >= 600)
                         {
-                            LL_INFOS("VisDip") << "flickers (a live group out of the visible list for up to 30 frames) in " << ((U32)gFrameCount - window_start) << " frames: " << flickers << " (" << flicker_frames << " group-frames)" << samples << LL_ENDL;
+                            RK_DIAG("VisDip") << "flickers (a live group out of the visible list for up to 30 frames) in " << ((U32)gFrameCount - window_start) << " frames: " << flickers << " (" << flicker_frames << " group-frames)" << samples << LL_ENDL;
                             flickers = flicker_frames = 0;
                             samples.clear();
                             window_start = (U32)gFrameCount;
@@ -1405,7 +1416,7 @@ void display(bool rebuild, F32 zoom_factor, int subfield, bool for_snapshot)
             static U32 sUnbindReports = 0;
             if (sUnbindReports < 3 && (++sUnbindReports == 1 || (gFrameCount % 600) == 0))
             {
-                LL_INFOS("DisplayStall") << "texture unbind loop: " << unbound << " units were bound, loop over " << gDeviceCaps.mNumTextureImageUnits << " units" << LL_ENDL;
+                RK_DIAG("DisplayStall") << "texture unbind loop: " << unbound << " units were bound, loop over " << gDeviceCaps.mNumTextureImageUnits << " units" << LL_ENDL;
             }
         }
 

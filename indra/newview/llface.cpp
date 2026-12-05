@@ -25,6 +25,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 
 #include "lldrawable.h" // lldrawable needs to be included before llface
 #include "llface.h"
@@ -340,7 +341,7 @@ void LLFace::setTexture(U32 ch, LLViewerTexture* tex)
         if (n == 1 || n % 50000 == 0)
         {
             const RKTexHandles::Stats s = RKTexHandles::stats();
-            LL_INFOS("TexHandle") << "texture handles: " << n << " face uses checked, " << sBad.load() << " did not resolve to their texture; live " << s.mLive << ", peak " << s.mPeak
+            RK_DIAG("TexHandle") << "texture handles: " << n << " face uses checked, " << sBad.load() << " did not resolve to their texture; live " << s.mLive << ", peak " << s.mPeak
                                   << ", slots used " << s.mNext << ", handed out " << s.mAcquired << ", table full " << s.mFull << LL_ENDL;
         }
     }
@@ -776,7 +777,7 @@ void renderFace(LLDrawable* drawable, LLFace *face)
                 wire_tris += vol_face.mNumIndices / 3;
                 if ((wire_calls % 2000) == 0)
                 {
-                    LL_INFOS("SelWire") << "selection wireframe faces drawn " << wire_calls << ": buffer made new " << wire_new << ", again because the arrays moved " << wire_ptr << ", the counts changed " << wire_count << ", the skinning serial changed " << wire_serial
+                    RK_DIAG("SelWire") << "selection wireframe faces drawn " << wire_calls << ": buffer made new " << wire_new << ", again because the arrays moved " << wire_ptr << ", the counts changed " << wire_count << ", the skinning serial changed " << wire_serial
                         << "; vertices copied " << wire_verts << ", triangles drawn " << wire_tris << LL_ENDL;
                 }
                 if (w.mBuf.notNull())
@@ -1478,7 +1479,7 @@ static void bind_shape_normal_matrix(const LLMatrix4a& bind, LLMatrix4a& out)
 // whose buffer position (the face's offset) leaves the face's slots or wraps the 16 bits. The ray scene builder skips such a range (it names the buffers only).
 static bool geom_check_on()
 {
-    static const bool on = getenv("RK_VK_GEOMCHECK") ? atoi(getenv("RK_VK_GEOMCHECK")) != 0 : true;
+    static const bool on = getenv("RK_VK_GEOMCHECK") && atoi(getenv("RK_VK_GEOMCHECK")) != 0;      // (loops over every vertex and index of every face filled: off since the release sweep of 2026-12-05)
     return on;
 }
 
@@ -1805,11 +1806,23 @@ bool LLFace::getGeometryVolume(const LLVolume& volume,
         LL_PROFILE_ZONE_NAMED_CATEGORY_FACE("getGeometryVolume - indices");
         mVertexBuffer->getIndexStrider(indicesp, row().indicesIndex, row().indicesCount);
 
+        // <FS> the face no longer fits its slots (a level of detail or a size changed under it): the counts were clamped above, but its indices would still name vertices past the slots (the next face's, or past the
+        // buffer, where the card reads whatever is there). Empty triangles until the next rebuild (release sweep 2026-12-05, 2.2)
+        const bool fits = (S32)vf.mNumVertices <= (S32)row().geomCount && (S32)vf.mNumIndices <= (S32)row().indicesCount;
+        if (!fits)
+        {
+            U16* all = indicesp.get();
+            for (S32 i = 0; i < (S32)row().indicesCount; ++i)
+            {
+                all[i] = (U16)index_offset;
+            }
+        }
+
         volatile __m128i* dst = (__m128i*) indicesp.get();
         __m128i* src = (__m128i*) vf.mIndices;
         __m128i offset = _mm_set1_epi16(index_offset);
 
-        S32 end = num_indices/8;
+        S32 end = fits ? num_indices/8 : 0;
 
         for (S32 i = 0; i < end; i++)
         {
@@ -1821,12 +1834,12 @@ bool LLFace::getGeometryVolume(const LLVolume& volume,
             LL_PROFILE_ZONE_NAMED_CATEGORY_FACE("getGeometryVolume - indices tail");
             U16* idx = (U16*) dst;
 
-            for (S32 i = end*8; i < num_indices; ++i)
+            for (S32 i = end*8; fits && i < num_indices; ++i)
             {
                 *idx++ = vf.mIndices[i]+index_offset;
             }
         }
-        if (geom_check_on())
+        if (fits && geom_check_on())
         {
             geom_check_indices(this, vf, face_index, num_vertices, num_indices, index_offset, (S32)row().geomCount);
         }

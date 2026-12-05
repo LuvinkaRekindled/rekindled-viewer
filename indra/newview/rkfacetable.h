@@ -61,6 +61,6 @@ static_assert(sizeof(RKFaceRow) == 256, "four cache lines: the hot slice, the pr
 static_assert(alignof(RKFaceRow) == 16, "rows are 16 byte aligned for the LLVector4a members");
 static_assert(offsetof(RKFaceRow, owner) == 56 && offsetof(RKFaceRow, distance) == 64 && offsetof(RKFaceRow, extents) == 128, "the three groups start on their lines");
 
-using RKFaceRows = RKRowTable<RKFaceRow, (1u << 20), 10>;
+using RKFaceRows = RKRowTable<RKFaceRow, (1u << 22), 10>;      // (4 million: it fills first, about 3 faces a drawable; a chunk of rows is allocated when its first one is handed out)
 
 #endif // RK_RKFACETABLE_H

@@ -114,6 +114,7 @@ public:
     void releaseRenderBuffers();
     void releaseLUTBuffers();
     void releaseScreenBuffers();
+    static void releaseRegionSlot(const LLMatrix4* matrix);       // <FS> a region is going: its render matrix slot is free again
     void releaseShadowBuffers();
 
     void createRenderBuffers();
@@ -207,6 +208,7 @@ public:
     U32                     denoiseKinds();             // the denoisers in use this frame (1 reflections, 2 shadows): the denoiser's context is made for all of them
     bool                    prepareDenoiseInputs(U32 w, U32 h, bool& made);       // the world normal, roughness and raw depth for the denoisers, once a frame
     void                    denoiseSunShadow(LLRenderTarget* light);      // denoises the sun channel of the lightmap in place (before the penumbra filter)
+    void                    releaseSwitchedOffRtMemory();       // once a main view: what a switched off setting no longer needs
     LLRenderTarget*         denoiseReflections(LLRenderTarget* refl);       // runs the passes and the denoiser; returns the target the lighting pass should read (refl itself when it did not run)
     static F32 getDLSSScale();          // the render resolution as a fraction of the window: RKVkDLSSScale if set, else from RKVkDLSSQuality
     void visualizeMotion(LLRenderTarget* src, LLRenderTarget* dst, bool show_flag);

@@ -23,6 +23,7 @@
 #include "rkvkformat.h"
 #include "rkuniformcensus.h"
 #include "rkvkpasscensus.h"
+#include "rkdiag.h"        // <FS> the development switch files and the crash folder
 
 #include "rkvkplatform.h"
 #if LL_WINDOWS
@@ -72,6 +73,28 @@ static int gMode = 1;
 
 namespace
 {
+// <FS> a wait for the render worker that goes on is said every 10 s, so that a viewer that hangs leaves a trace (release sweep 2026-12-05, 2.13). Nothing is forced: a cold shader compile takes minutes
+struct LongWait
+{
+    const char* mWhat;
+    std::chrono::steady_clock::time_point mStart, mNext;
+    explicit LongWait(const char* what) : mWhat(what) {}
+    void tick()
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (mStart == std::chrono::steady_clock::time_point())
+        {
+            mStart = now;
+            mNext = now + std::chrono::seconds(10);
+        }
+        else if (now >= mNext)
+        {
+            mNext += std::chrono::seconds(10);
+            LL_WARNS("VkAsync") << "waiting for the render worker for " << (long long)std::chrono::duration_cast<std::chrono::seconds>(now - mStart).count() << " s (" << mWhat << ")" << LL_ENDL;
+        }
+    }
+};
+
 
 struct RecHeader
 {
@@ -188,7 +211,7 @@ long long gOpStatQpc0 = 0;
 inline int opStatSlot(unsigned op) { return std::min((int)(op - CMD_BASE), OP_STAT_SLOTS - 2); }
 constexpr int OP_SLOT_CUBE = OP_STAT_SLOTS - 1;     // S7 H0: the draws of 8 indices (the occlusion cubes), also counted in "draw": reported separately, left out of the total
 const char* const kCmdNames[] = { "base", "frameBegin", "frameEnd", "present", "hold", "snapshotBoundary", "upscale", "programBind", "uniformScalar",
-                                  "uniformVector", "uniformMatrix", "samplerUnit", "programDestroy", "sync", "stop", "wrap", "bufferData", "bufferSubData", "shadowPackets", "fboAttach", "targetState", "texSlots", "gpuZone", "uniformBatch", "bufferRecycle", "rtScene", "state", "texImage", "texParamsId", "texOp", "uniformBlock", "constAttrib", "clear", "queryBegin", "queryEnd", "resourceCreate", "resourceDestroy", "draw", "uniformRange", "pass", "drawScratch" };
+                                  "uniformVector", "uniformMatrix", "samplerUnit", "programDestroy", "sync", "asyncCall", "stop", "wrap", "bufferData", "bufferSubData", "shadowPackets", "fboAttach", "targetState", "texSlots", "gpuZone", "uniformBatch", "bufferRecycle", "rtScene", "state", "texImage", "texParamsId", "texOp", "uniformBlock", "constAttrib", "clear", "queryBegin", "queryEnd", "resourceCreate", "resourceDestroy", "draw", "uniformRange", "pass", "drawScratch", "denoise" };
 const char* slotName(int slot) { if (slot == OP_SLOT_CUBE) return "draw of 8 indices (occlusion cubes, included in draw)"; return slot >= 0 && slot < (int)(sizeof(kCmdNames) / sizeof(kCmdNames[0])) ? kCmdNames[slot] : "cmd?"; }
 unsigned long long gMainOpCalls[OP_STAT_SLOTS] = {};     // RK_VK_OPSTATS: the plain calls the main thread pushed (the ones not yet typed), by operation
 
@@ -238,6 +261,7 @@ U8* mainReserve(size_t payload_bytes, U16 op, U8 flags)
         return b.mBuf.data() + b.mCur + sizeof(RecHeader);
     }
     U64 tail = gTail.load(std::memory_order_relaxed);
+    LongWait long_wait("room in the command ring");
     for (;;)
     {
         const U64 head = gHead.load(std::memory_order_acquire);
@@ -251,6 +275,7 @@ U8* mainReserve(size_t payload_bytes, U16 op, U8 flags)
         // the worker is behind by a whole ring: wake it and wait for space
         wake();
         SwitchToThread();
+        long_wait.tick();
     }
     size_t pos = (size_t)(tail % RING_BYTES);
     const size_t contiguous = RING_BYTES - pos;
@@ -1083,10 +1108,16 @@ void sync_report_if_due(bool counted)
     }
 }
 
+// <FS> RK_VK_SYNC_LOG=1: which functions wait for the worker, and for how long (off since the release sweep of 2026-12-05; its stack capture ran even with the switch off)
+static bool sync_log_on()
+{
+    static const bool on = getenv("RK_VK_SYNC_LOG") && atoi(getenv("RK_VK_SYNC_LOG")) != 0;
+    return on;
+}
+
 void sync_note(const SyncKey& caller, double ms)
 {
-    static const bool on = getenv("RK_VK_SYNC_LOG") == nullptr || atoi(getenv("RK_VK_SYNC_LOG")) != 0;
-    if (!on)
+    if (!sync_log_on())
     {
         return;
     }
@@ -1120,10 +1151,11 @@ std::string stackHere(int skip, int frames)
 
 void syncCall(const std::function<void()>& fn)
 {
+    LongWait long_wait("a call that waits for its answer");
     SyncKey caller = { _ReturnAddress(), nullptr, nullptr };
     {
         void* up[4] = {};
-        if (CaptureStackBackTrace(1, 4, up, nullptr) >= 3)
+        if (sync_log_on() && CaptureStackBackTrace(1, 4, up, nullptr) >= 3)
         {
             caller.mA = up[0];
             caller.mB = up[1];          // (the function that called the one that waits: getImage is called by readBackRaw, the cube map array, ...)
@@ -1158,6 +1190,7 @@ void syncCall(const std::function<void()>& fn)
         {
             int undesired = 0;
             WaitOnAddress(&done, &undesired, sizeof(int), 1);
+            long_wait.tick();
         }
     }
     if (isMainThread())
@@ -1409,10 +1442,11 @@ void frameBegin(S32 width, S32 height)
     // how many frames the main thread may be ahead of the worker: one keeps the frame times even (RK_VK_ASYNC_DEPTH overrides, for comparing)
     static const unsigned depth = []() { const char* v = getenv("RK_VK_ASYNC_DEPTH"); return v ? (unsigned)std::max(1, atoi(v)) : 1u; }();
     int spins = 0;
+    LongWait long_wait("the next frame");
     while (gBeginsEnqueued.load(std::memory_order_relaxed) - gBeginsDone.load(std::memory_order_acquire) > depth)
     {
         wake();
-        if (++spins < 200) YieldProcessor(); else SwitchToThread();
+        if (++spins < 200) YieldProcessor(); else { SwitchToThread(); long_wait.tick(); }
     }
     {
         std::lock_guard<std::mutex> lock(gPaceMutex);
@@ -2887,7 +2921,9 @@ void execute(U16 op, U8 ctx, U8 flags, const U8* payload)
     RKVkWorker::set_worker_context(ctx);
     const unsigned long long t0 = (gOpStats || RKVkPassCensus::sOn) ? __rdtsc() : 0;
     // <FS> a command the worker needed more than RK_VK_SLOW_CMD_MS (default 100) for is named in the log (the first 200): where a frame that stalls while the GPU sits idle waits
-    static const double slow_ticks = []()
+    // (with RK_VK_DIAG or RK_VK_SLOW_CMD_MS only: the calibration spins for 5 ms and every command reads the time twice)
+    static const bool slow_log = rk_diag_on() || getenv("RK_VK_SLOW_CMD_MS") != nullptr;
+    static const double slow_ticks = !slow_log ? 0.0 : []()
     {
         const auto c0 = std::chrono::steady_clock::now();
         const unsigned long long a = __rdtsc();
@@ -2896,8 +2932,9 @@ void execute(U16 op, U8 ctx, U8 flags, const U8* payload)
         const char* v = getenv("RK_VK_SLOW_CMD_MS");
         return (double)(b - a) / 5.0 * (v ? atof(v) : 100.0);
     }();
-    const unsigned long long slow_t0 = t0 ? t0 : __rdtsc();
+    const unsigned long long slow_t0 = !slow_log ? 0 : (t0 ? t0 : __rdtsc());
     dispatch_cmd(op, flags, payload);
+    if (slow_log)
     {
         const unsigned long long took = __rdtsc() - slow_t0;
         static unsigned slow_logged = 0;
@@ -2976,8 +3013,9 @@ void idleWait()
 LONG crash_filter(EXCEPTION_POINTERS* info)
 {
     // written with plain file calls: the process is about to die and the log system may not be safe to use
-    const char* path = "D:\\claude\\vk-crash.txt";
-    HANDLE f = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    static wchar_t path[700];
+    _snwprintf_s(path, _TRUNCATE, L"%svk-crash.txt", gRkCrashFolder);       // (the viewer's logs folder)
+    HANDLE f = gRkCrashFolder[0] ? CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr) : INVALID_HANDLE_VALUE;
     if (f != INVALID_HANDLE_VALUE)
     {
         const U64 base_addr = (U64)GetModuleHandleA(nullptr);
@@ -3120,10 +3158,11 @@ void drain_inline()
 void wait_drained()
 {
     int spins = 0;
+    LongWait long_wait("the queue to drain");
     while (gHead.load(std::memory_order_acquire) != gTail.load(std::memory_order_acquire))
     {
         wake();
-        if (++spins < 500) YieldProcessor(); else SwitchToThread();
+        if (++spins < 500) YieldProcessor(); else { SwitchToThread(); long_wait.tick(); }
     }
 }
 
@@ -3228,28 +3267,34 @@ bool start()
     return true;
 }
 
-void stop()
+bool stop()
 {
     if (gMode == 2)
     {
         gEnabled = false;
-        return;
+        return true;
     }
     if (!gEnabled || __readgsdword(0x48) == gWorkerTid)
     {
-        return;         // not running, or called from the worker itself (a failure inside it)
+        return true;    // not running, or called from the worker itself (a failure inside it)
     }
+    bool ended = true;
     push(CMD_STOP, nullptr, 0);
     wake();
     if (gThread)
     {
-        WaitForSingleObject(gThread, 10000);
+        ended = WaitForSingleObject(gThread, 10000) == WAIT_OBJECT_0;
+        if (!ended)
+        {
+            LL_WARNS("VkAsync") << "the render worker did not end in 10 s" << LL_ENDL;
+        }
         CloseHandle(gThread);
         gThread = nullptr;
     }
     gEnabled = false;
     RKVkBridge::gMainThreadId = __readgsdword(0x48);
     LL_INFOS("VkAsync") << "the Vulkan mirror thread stopped" << LL_ENDL;
+    return ended;
 }
 
 // ---- F3: sub-streams ----
