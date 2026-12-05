@@ -101,15 +101,15 @@ layout(std140, set = 0, binding = 5) uniform RKLooseDraw
     uint rk_ti_projectionMap;
     uint rk_ti_sceneMap;
     uint rk_ti_sceneDepth;
-    uint rk_ti_shadowMap0;
-    uint rk_ti_shadowMap1;
-    uint rk_ti_shadowMap2;
-    uint rk_ti_shadowMap3;
-    uint rk_ti_shadowMap4;
-    uint rk_ti_shadowMap5;
-    uint rk_ti_reflectionProbes;
-    uint rk_ti_irradianceProbes;
-    uint rk_ti_heroProbes;
+    uint rk_ti_shadow_shadowMap0;
+    uint rk_ti_shadow_shadowMap1;
+    uint rk_ti_shadow_shadowMap2;
+    uint rk_ti_shadow_shadowMap3;
+    uint rk_ti_shadow_shadowMap4;
+    uint rk_ti_shadow_shadowMap5;
+    uint rk_ti_cubearray_reflectionProbes;
+    uint rk_ti_cubearray_irradianceProbes;
+    uint rk_ti_cubearray_heroProbes;
     uint rk_ti_mirrorView;
 };
 layout(std140, set = 0, binding = 6) uniform RKLooseMaterial
@@ -143,15 +143,15 @@ layout(std140, set = 0, binding = 7) uniform RKLooseLight
 #define projectionMap rk_tbl2d[RK_HM(rk_ti_projectionMap)]
 #define sceneMap rk_tbl2d[RK_HM(rk_ti_sceneMap)]
 #define sceneDepth rk_tbl2d[RK_HM(rk_ti_sceneDepth)]
-#define shadowMap0 rk_tbl2dshadow[RK_HM(rk_ti_shadowMap0)]
-#define shadowMap1 rk_tbl2dshadow[RK_HM(rk_ti_shadowMap1)]
-#define shadowMap2 rk_tbl2dshadow[RK_HM(rk_ti_shadowMap2)]
-#define shadowMap3 rk_tbl2dshadow[RK_HM(rk_ti_shadowMap3)]
-#define shadowMap4 rk_tbl2dshadow[RK_HM(rk_ti_shadowMap4)]
-#define shadowMap5 rk_tbl2dshadow[RK_HM(rk_ti_shadowMap5)]
-#define reflectionProbes rk_tblcubearray[RK_HM(rk_ti_reflectionProbes)]
-#define irradianceProbes rk_tblcubearray[RK_HM(rk_ti_irradianceProbes)]
-#define heroProbes rk_tblcubearray[RK_HM(rk_ti_heroProbes)]
+#define shadowMap0 rk_tbl2dshadow[RK_HM(rk_ti_shadow_shadowMap0)]
+#define shadowMap1 rk_tbl2dshadow[RK_HM(rk_ti_shadow_shadowMap1)]
+#define shadowMap2 rk_tbl2dshadow[RK_HM(rk_ti_shadow_shadowMap2)]
+#define shadowMap3 rk_tbl2dshadow[RK_HM(rk_ti_shadow_shadowMap3)]
+#define shadowMap4 rk_tbl2dshadow[RK_HM(rk_ti_shadow_shadowMap4)]
+#define shadowMap5 rk_tbl2dshadow[RK_HM(rk_ti_shadow_shadowMap5)]
+#define reflectionProbes rk_tblcubearray[RK_HM(rk_ti_cubearray_reflectionProbes)]
+#define irradianceProbes rk_tblcubearray[RK_HM(rk_ti_cubearray_irradianceProbes)]
+#define heroProbes rk_tblcubearray[RK_HM(rk_ti_cubearray_heroProbes)]
 #define mirrorView rk_tbl2d[RK_HM(rk_ti_mirrorView)]
 
 struct GBufferInfo { vec4 albedo; vec4 specular; vec3 normal; vec4 emissive; float gbufferFlag; float envIntensity; };
