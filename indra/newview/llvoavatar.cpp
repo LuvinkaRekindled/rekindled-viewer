@@ -4209,17 +4209,21 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
         // <FS> the same for the rigid ones, one by one: while the attachment point's world matrix is within 1 mm / 0.06 degrees of the one the attachment's last move was made with, its drawable move,
         // bridge move and everything downstream of them (moved list, partition moves) would come out the same. Not for the viewer's own avatar, a selected attachment, one that is not plain (light,
         // flexible, particles, sound, animesh, HUD, linksets with those) or one whose object changed (MOVED); every 8th frame (staggered per attachment) runs in full anyway.
+        // Only for avatars so far away that 1 mm is within a quarter of a pixel: nearer than that, the hold and the catch up showed (antlers and hats shaking against the hair and the head, 2026-12-05).
         static LLCachedControl<bool> skip_static_rigid(gSavedSettings, "RKSkipStaticRigidAttachmentUpdates", true);
         const U32 rigid_frame = (U32)LLFrameTimer::getFrameCount();
         // the tolerance is a quarter of a pixel on the screen at the avatar's distance (1 mm up close, up to 2 cm far away)
         F32 rigid_tolerance = 0.001f;
         F32 att_distance = 0.f;
+        bool rigid_may_skip = false;        // another avatar, far enough that the smallest step (1 mm) is within the quarter of a pixel
         if (skip_static_rigid || gRKAvTimersOn)
         {
             LLViewerCamera* view_camera = LLViewerCamera::getInstance();
             const F32 height_px = (F32)llmax(gViewerWindow->getWorldViewHeightRaw(), 1);
             att_distance = dist_vec(getPositionAgent(), view_camera->getOrigin());
-            rigid_tolerance = llclamp(att_distance * 0.25f * 2.f * tanf(0.5f * view_camera->getView()) / height_px, 0.001f, 0.02f);
+            const F32 quarter_pixel = att_distance * 0.25f * 2.f * tanf(0.5f * view_camera->getView()) / height_px;     // metres at the avatar
+            rigid_tolerance = llclamp(quarter_pixel, 0.001f, 0.02f);
+            rigid_may_skip = skip_static_rigid && !isSelf() && quarter_pixel >= 0.001f;
         }
         const int att_bucket = att_distance < 8.f ? 0 : (att_distance < 16.f ? 1 : (att_distance < 32.f ? 2 : (att_distance < 64.f ? 3 : 4)));
         bool skip_rigged_this_frame = false;
@@ -4424,7 +4428,11 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
                     continue;
                 }
                 bool skip_rigid = false;
-                if (skip_static_rigid)
+                if (!rigid_may_skip)
+                {
+                    drawable->mAttJointValid = false;       // (moved every visit: what was applied last is not kept)
+                }
+                else
                 {
                     const F32* joint = flatWorld(row.mPoint->getJointNum());        // (the attachment point's world matrix from the flat array the pose job filled; the joint's cache when there is none)
                     if (!joint)
@@ -4644,7 +4652,11 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
                         else if (clear_verdict < 0) { ++gAttStats.noFaces; }
                     }
                     bool skip_rigid = false;
-                    if (skip_static_rigid && !rigged && bridge && !attachment_selected && !isSelf())
+                    if (!rigid_may_skip && attached_object->mDrawable.notNull())
+                    {
+                        attached_object->mDrawable->mAttJointValid = false;
+                    }
+                    if (rigid_may_skip && !rigged && bridge && !attachment_selected)
                     {
                         LLDrawable* att_drawable = attached_object->mDrawable;
                         const F32* joint = attachment->getWorldMatrix4a().getF32ptr();
