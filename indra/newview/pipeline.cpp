@@ -22702,7 +22702,8 @@ bool LLPipeline::applyUpscale(LLRenderTarget* src, LLRenderTarget* dst)
 }
 
 // <FS> DLSS-NR (doc/vulkan/PLAN-dlss-nr.md step two). The look controls and the create-time choices come from D:/claude/nr-debug.txt, read once a second:
-// "intensity style gtone ltone lstruct skin quality preset automask mvscale run ratio pos rimwidth rimstrength rimedge" (defaults 1 0 1 1 1 -1 2 0 1 1 1 0 1 2 0 0.02: the bundle's
+// "intensity style gtone ltone lstruct skin quality preset automask mvscale run ratio pos rimwidth rimstrength rimedge" (the eighth, preset, is NOT used since 2026-12-06: the saved setting
+// RKVkNeuralRenderPreset replaces it; defaults 1 0 1 1 1 -1 2 0 1 1 1 0 1 2 0 0.02: the bundle's
 // documented look, the one supported quality mode, the render-size position; the user 2026-10-28); a change of quality, preset, style or ratio recreates the feature; run 0 skips the evaluate
 // altogether (the normal picture, no NR cost): the live off state of a same-run cost A/B; ratio > 0 is DLSSNR.ScalingRatio; pos 0 runs NR after the upscale on the window-size picture,
 // 1 before it on the render-size picture (45 % of the pixels; the bundle's recommended placement; not with ray reconstruction); the rim lift (nrRimLiftF.glsl) runs after NR with
@@ -22786,7 +22787,10 @@ bool LLPipeline::applyNeuralRender(LLRenderTarget* src, LLRenderTarget* dst)
     last_size[0] = a.mOutputWidth;
     last_size[1] = a.mOutputHeight;
     a.mNrQuality = d.mQuality;
-    a.mPreset = d.mPreset;
+    // <FS> the model preset is the saved setting RKVkNeuralRenderPreset (Advanced > Debug Settings, live, 0..2: 0 automatic = 1 on the 310.9.16 DLL, 1 the original model, 2 the smaller FP8 one); the preset
+    // number of nr-debug.txt (the eighth) is not read any more (measured 2026-12-06: automatic renders and costs like 1)
+    static LLCachedControl<S32> nr_preset(gSavedSettings, "RKVkNeuralRenderPreset", 0);
+    a.mPreset = llclamp((S32)nr_preset, 0, 2);
     a.mNrAutoMask = d.mAutoMask;
     a.mNrScalingRatio = d.mScalingRatio;
     a.mNrStyle = d.mStyle;
