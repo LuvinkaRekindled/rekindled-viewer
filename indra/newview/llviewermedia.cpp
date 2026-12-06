@@ -65,6 +65,7 @@
 #include "llviewertexture.h"
 #include "llviewertexturelist.h"
 #include "llviewerwindow.h"
+#include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 #include "llvoavatar.h"
 #include "llvoavatarself.h"
 #include "llvovolume.h"
@@ -76,6 +77,7 @@
 
 #include "llfloaterwebcontent.h"    // for handling window close requests and geometry change requests in media browser windows.
 
+#include <unordered_map>
 #include <boost/bind.hpp>   // for SkinFolder listener
 #include <boost/signals2.hpp>
 
@@ -2947,6 +2949,24 @@ bool LLViewerMediaImpl::canNavigateBack()
 
 //////////////////////////////////////////////////////////////////////////////////////////
 static LLTrace::BlockTimerStatHandle FTM_MEDIA_DO_UPDATE("Do Update");
+// <FS> media frame rate, 2026-12-05 (an emulator on a prim and in the web floater flashes and lags): once a second per media, with RK_VK_DIAG only. paints = the browser's own
+// frames (one "updated" message each), uploads = frames the viewer handed to the texture, skipped = a frame left for later because the last upload was still pending, rebuilds = the texture
+// made new (size change). Paints near 60 and uploads lower = the viewer drops frames; paints low = the browser side does.
+namespace
+{
+struct RKMediaRate
+{
+    U32 mPaints = 0;
+    U32 mUploads = 0;
+    U32 mSkipped = 0;
+    U32 mRebuilds = 0;
+    S32 mUpWidth = 0;
+    S32 mUpHeight = 0;
+    F64 mLast = 0.0;
+};
+std::unordered_map<const LLViewerMediaImpl*, RKMediaRate> sRKMediaRate;
+}
+
 static LLTrace::BlockTimerStatHandle FTM_MEDIA_GET_DATA("Get Data");
 static LLTrace::BlockTimerStatHandle FTM_MEDIA_SET_SUBIMAGE("Set Subimage");
 
@@ -2954,6 +2974,26 @@ static LLTrace::BlockTimerStatHandle FTM_MEDIA_SET_SUBIMAGE("Set Subimage");
 void LLViewerMediaImpl::update()
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_MEDIA; //LL_RECORD_BLOCK_TIME(FTM_MEDIA_DO_UPDATE);
+    if (rk_diag_on())
+    {
+        RKMediaRate& r = sRKMediaRate[this];
+        const F64 now = LLTimer::getElapsedSeconds();
+        if (now - r.mLast >= 1.0)
+        {
+            if (r.mPaints || r.mUploads || r.mSkipped || r.mRebuilds)
+            {
+                RK_DIAG("MediaRate") << "media " << (const void*)this << ": in " << (now - r.mLast) << " s paints " << r.mPaints << " uploads " << r.mUploads << " skipped " << r.mSkipped
+                    << " rebuilds " << r.mRebuilds << ", last upload " << r.mUpWidth << "x" << r.mUpHeight
+                    << ", texture " << (mMediaSource ? mMediaSource->getTextureWidth() : 0) << "x" << (mMediaSource ? mMediaSource->getTextureHeight() : 0)
+                    << ", priority " << LLPluginClassMedia::priorityToString(mPriority) << ", threaded " << (RKImageTexThread::sEnabledMedia ? 1 : 0) << LL_ENDL;
+            }
+            const S32 up_width = r.mUpWidth, up_height = r.mUpHeight;
+            r = RKMediaRate();
+            r.mUpWidth = up_width;
+            r.mUpHeight = up_height;
+            r.mLast = now;
+        }
+    }
     if(mMediaSource == NULL)
     {
         if(mPriority == LLPluginClassMedia::PRIORITY_UNLOADED)
@@ -3041,6 +3081,13 @@ void LLViewerMediaImpl::update()
 
     if (preMediaTexUpdate(media_tex, data, data_width, data_height, x_pos, y_pos, width, height))
     {
+        if (rk_diag_on())
+        {
+            RKMediaRate& r = sRKMediaRate[this];
+            ++r.mUploads;
+            r.mUpWidth = width;
+            r.mUpHeight = height;
+        }
         // Push update to worker thread
         auto main_queue = RKImageTexThread::sEnabledMedia ? mMainQueue.lock() : nullptr;
         if (main_queue)
@@ -3119,6 +3166,10 @@ bool LLViewerMediaImpl::preMediaTexUpdate(LLViewerMediaTexture*& media_tex, U8*&
             }
         }
     }
+    else if (rk_diag_on() && mMediaSource && mMediaSource->getDirty(nullptr))
+    {
+        ++sRKMediaRate[this].mSkipped;
+    }
 
     return retval;
 }
@@ -3194,6 +3245,10 @@ LLViewerMediaTexture* LLViewerMediaImpl::updateMediaImage()
         || (mTextureUsedHeight != mMediaSource->getHeight())
         )
     {
+        if (rk_diag_on())
+        {
+            ++sRKMediaRate[this].mRebuilds;
+        }
         LL_DEBUGS("Media") << "initializing media placeholder" << LL_ENDL;
         LL_DEBUGS("Media") << "movie image id " << mTextureId << LL_ENDL;
 
@@ -3413,6 +3468,10 @@ bool LLViewerMediaImpl::isPlayable() const
 //////////////////////////////////////////////////////////////////////////////////////////
 void LLViewerMediaImpl::handleMediaEvent(LLPluginClassMedia* plugin, LLPluginClassMediaOwner::EMediaEvent event)
 {
+    if (event == MEDIA_EVENT_CONTENT_UPDATED && rk_diag_on())
+    {
+        ++sRKMediaRate[this].mPaints;
+    }
     bool pass_through = true;
     switch(event)
     {

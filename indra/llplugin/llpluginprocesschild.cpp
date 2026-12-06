@@ -451,7 +451,8 @@ void LLPluginProcessChild::receiveMessageRaw(const std::string &message)
             }
             else if (message_name == "sleep_time")
             {
-                mSleepTime = llmax(parsed.getValueReal("time"), 1.0 / 100.0); // clamp to maximum of 100Hz
+                // <FS> clamp to maximum of 250Hz (was 100Hz): the browser only runs on these ticks, and a 10 ms tick turned 16.7 ms frames into 20 ms ones (the NES emulator got 52 frames a second, 2026-12-05)
+                mSleepTime = llmax(parsed.getValueReal("time"), 1.0 / 250.0);
             }
             else if (message_name == "crash")
             {

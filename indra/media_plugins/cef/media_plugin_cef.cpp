@@ -706,7 +706,18 @@ void MediaPluginCEF::receiveMessage(const char* message_string)
 
                 settings.flip_mouse_y = false;
                 settings.flip_pixels_y = true;
-                settings.frame_rate = 60;
+                // <FS> 120 (was 60), 2026-12-06: a page that paces itself (an emulator with its own vsync off) makes 60.1 frames a second, so a browser that hands over 60 drops a frame every ten seconds, and with
+                // its vsync on the page follows a 60.00 Hz timer that is not the display's: speed and sound wobbled. At 120 the page runs at exactly 120 (measured) and both modes are smooth. A page that draws less
+                // often still paints only when something changes. RK_VK_MEDIA_FPS overrides it.
+                settings.frame_rate = 120;
+                if (const char* fps = getenv("RK_VK_MEDIA_FPS"))
+                {
+                    const int rate = atoi(fps);
+                    if (rate >= 1 && rate <= 1000)
+                    {
+                        settings.frame_rate = rate;
+                    }
+                }
                 settings.force_wave_audio = true;
                 settings.initial_height = 1024;
                 settings.initial_width = 1024;

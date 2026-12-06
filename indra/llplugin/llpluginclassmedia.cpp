@@ -838,10 +838,10 @@ void LLPluginClassMedia::setPriority(EPriority priority)
                 mSleepTime = 1.0f / 25.0f;
             break;
             case PRIORITY_NORMAL:
-                mSleepTime = 1.0f / 50.0f;
+                mSleepTime = 1.0f / 120.0f;     // <FS> was 1/50: the browser runs on these ticks, 60 frames a second need a tick well under 16 ms
             break;
             case PRIORITY_HIGH:
-                mSleepTime = 1.0f / 100.0f;
+                mSleepTime = 1.0f / 250.0f;     // <FS> was 1/100
             break;
         }
 
