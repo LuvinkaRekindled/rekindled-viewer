@@ -774,6 +774,8 @@ void LLWebRTCVoiceClient::voiceConnectionCoro()
     catch (const LLCoros::Stop&)
     {
         LL_DEBUGS("LLWebRTCVoiceClient") << "Received a shutdown exception" << LL_ENDL;
+        // <FS> the viewer is quitting: this object may be gone already (a crash in cleanUp() at close, 2026-12-05); cleanupSingleton() does the same cleanup
+        return;
     }
     catch (const LLContinueError&)
     {
