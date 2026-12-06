@@ -131,6 +131,7 @@ inline void WakeByAddressSingle(void* address) { syscall(SYS_futex, (uint32_t*)a
 inline void WakeByAddressAll(void* address) { syscall(SYS_futex, (uint32_t*)address, FUTEX_WAKE_PRIVATE, 0x7FFFFFFF, nullptr, nullptr, 0); }
 
 // threads: CreateThread / WaitForSingleObject / CloseHandle over pthreads (the worker thread is the only user)
+#define WAIT_OBJECT_0 0u        // what WaitForSingleObject below returns when the thread ended
 struct RKVkThreadHandle
 {
     pthread_t mThread;
