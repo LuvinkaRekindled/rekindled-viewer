@@ -3176,7 +3176,7 @@
     <key>RKSkipStaticRigidAttachmentUpdates</key>
     <map>
       <key>Comment</key>
-      <string>Avatars: a rigid attachment of another avatar (a prim or linkset that follows a joint, with no light, flexi, particles, sound or selection) is moved only when its attachment point's world matrix has changed by more than a quarter of a pixel on the screen (1 mm up close, up to 2 cm far away) since it was last moved, and in any case every 8th frame (staggered). Saves about 0.4 ms of the main thread in a standing crowd; false moves every attachment every frame.</string>
+      <string>Avatars: a rigid attachment of another avatar (a prim or linkset that follows a joint, with no light, flexi, particles, sound or selection) is moved only when its attachment point's world matrix has changed by more than a quarter of a pixel on the screen (1 mm up close, up to 2 cm far away) since it was last moved, and in any case every 8th frame (staggered). Only for avatars far enough away that 1 mm is within a quarter of a pixel; nearer ones, and your own, move every frame. false moves every attachment every frame.</string>
       <key>Persist</key>
       <integer>1</integer>
       <key>Type</key>
