@@ -3162,6 +3162,17 @@
       <key>Value</key>
       <integer>0</integer>
     </map>
+    <key>RKVkNeuralRenderPreset</key>
+    <map>
+      <key>Comment</key>
+      <string>Which DLSS 5 neural rendering model RKVkNeuralRenderMode uses (debug, local testing only; it replaces the preset number of D:/claude/nr-debug.txt). 0 automatic, which on the 310.9.16 DLL picks the same model as 1; 1 the original model: the more intense look, it also restyles the sky, about 3 ms a frame more at 2558x1341 with the upscaler (measured 2026-12-06: 75 against 96 fps); 2 the smaller FP8 model: the lighter look and the faster one. Applies at once (the feature is rebuilt, about 0.2 s).</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>S32</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
     <key>RKSkipStaticRiggedAttachmentUpdates</key>
     <map>
       <key>Comment</key>
