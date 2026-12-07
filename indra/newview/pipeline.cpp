@@ -9660,7 +9660,7 @@ static bool geo_type_available(size_t t, bool rigged)
 }
 
 // S6 X4: the entry of a glTF draw of the opaque, mask or glow pass: the arrays, the four textures and the PBR values the pbr pull programs read (the same rows as the glTF blend items, see alpha_classify). False: the old
-// path draws it (a double sided material changes the culling per draw, a texture matrix is not carried by these records, the glow pass needs the emissive array).
+// path draws it (the glow pass needs the emissive array; a double sided material and a texture matrix are rows since P3 and 2026-12-06).
 static bool scene_gltf_g_entry(const RKDrawBatch& p, bool rigged, const GeoType& type, RKVkBridge::GeoEntry& e, LLViewerTexture* textures[6], F32 values[40])
 {
     for (int k = 0; k < 6; ++k)
@@ -9668,7 +9668,7 @@ static bool scene_gltf_g_entry(const RKDrawBatch& p, bool rigged, const GeoType&
         textures[k] = nullptr;
     }
     LLFetchedGLTFMaterial* gltf = p.mGLTFMaterial.get();
-    if (!gltf || p.mTextureMatrix || !p.mCount)
+    if (!gltf || !p.mCount)       // (a texture animation's matrix is a row slot too since 2026-12-06: scene_geo_fill names it; alpha_pbr.vert applies it, as it does for the blend items)
     {
         return false;
     }
@@ -9964,7 +9964,8 @@ static void scene_geo_fill(LLSpatialGroup* group, RKSceneFragment& f)
         // per-frame packet records did the same).
         // <FS> P3 (rigged draws as rows): the rigged variants take a texture matrix slot too: the skin pull programs apply the row's pad.x the same way
         // (the census of 2026-11-07 showed 16 rigged G-buffer draws a frame in per frame records for this reason alone)
-        const bool texmat_ok = !kGeoTypes[t].mPbr && scene_geo_moving_on();
+        // (2026-12-06: the glTF opaque, mask and glow rows carry it too: a glTF face with llSetTextureAnim had no path at all once the render map was gone)
+        const bool texmat_ok = scene_geo_moving_on();
         for (RKDrawBatch* params : it->second)
         {
             if (!params->mCount)
