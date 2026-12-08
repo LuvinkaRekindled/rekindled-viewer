@@ -15,6 +15,7 @@
 #include <deque>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 
 namespace
 {
@@ -22,7 +23,9 @@ namespace
     {
         std::mutex mMutex;                      // the list
         std::condition_variable mWake;
-        std::deque<std::function<void()> > mJobs;
+        std::deque<std::pair<std::function<void()>, std::string> > mJobs;      // the job, and the file it writes (empty: none counted)
+        std::unordered_map<std::string, unsigned> mFiles;       // the jobs queued or running of each file (mMutex)
+        std::atomic<unsigned long long> mFileSkipped{ 0 }, mFileWaited{ 0 };       // drain(path) calls that returned at once, and that ran the queue
         std::recursive_timed_mutex mRun;        // held while a job is taken and run: whoever holds it keeps the order (the writer, or a thread draining)
         std::thread::id mWriter;
         std::atomic<bool> mDirect{ false };
@@ -33,13 +36,15 @@ namespace
     bool run_next(Queue& q)
     {
         std::function<void()> job;
+        std::string file;
         {
             std::lock_guard<std::mutex> lock(q.mMutex);
             if (q.mJobs.empty())
             {
                 return false;
             }
-            job.swap(q.mJobs.front());
+            job.swap(q.mJobs.front().first);
+            file.swap(q.mJobs.front().second);
             q.mJobs.pop_front();
         }
         try
@@ -51,7 +56,38 @@ namespace
             // a write that threw is lost; the writer goes on
         }
         ++q.mRan;
+        if (!file.empty())
+        {
+            std::lock_guard<std::mutex> lock(q.mMutex);
+            auto it = q.mFiles.find(file);
+            if (it != q.mFiles.end() && --it->second == 0)
+            {
+                q.mFiles.erase(it);
+            }
+        }
         return true;
+    }
+
+    // a file's name for the count: one separator, no doubles, no case (two files taken for one only makes a reader wait)
+    std::string file_key(const std::string& path)
+    {
+        std::string key;
+        key.reserve(path.size());
+        for (char c : path)
+        {
+            c = c == '\\' ? '/' : (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
+            if (c != '/' || key.empty() || key.back() != '/')
+            {
+                key.push_back(c);
+            }
+        }
+        return key;
+    }
+
+    bool has_jobs(Queue& q, const std::string& file)
+    {
+        std::lock_guard<std::mutex> lock(q.mMutex);
+        return q.mFiles.find(file) != q.mFiles.end();
     }
 
     void writer(Queue* q)
@@ -85,8 +121,8 @@ namespace
         return *instance;
     }
 
-    // runs what is queued on this thread, after the job the writer is in has finished; gives up if that does not happen in time
-    void run_here(Queue& q, std::chrono::milliseconds patience)
+    // runs what is queued on this thread, after the job the writer is in has finished; gives up if that does not happen in time. file: only until that file has no job left
+    void run_here(Queue& q, std::chrono::milliseconds patience, const std::string* file = nullptr)
     {
         if (std::this_thread::get_id() == q.mWriter)
         {
@@ -97,35 +133,45 @@ namespace
         {
             return;
         }
-        while (run_next(q))
+        while ((!file || has_jobs(q, *file)) && run_next(q))
         {
         }
+    }
+
+    // queues a job; file: the one it writes, counted until it has run (empty: none). In direct mode the job runs here and is not counted
+    void post_for(std::string file, std::function<void()> job)
+    {
+        Queue& q = queue();
+        if (q.mDirect)
+        {
+            std::lock_guard<std::recursive_timed_mutex> run(q.mRun);
+            while (run_next(q))
+            {
+            }
+            job();
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(q.mMutex);
+            if (!file.empty())
+            {
+                ++q.mFiles[file];
+            }
+            q.mJobs.emplace_back(std::move(job), std::move(file));
+        }
+        q.mWake.notify_one();
     }
 }
 
 void RKDiskQueue::post(std::function<void()> job)
 {
-    Queue& q = queue();
-    if (q.mDirect)
-    {
-        std::lock_guard<std::recursive_timed_mutex> run(q.mRun);
-        while (run_next(q))
-        {
-        }
-        job();
-        return;
-    }
-    {
-        std::lock_guard<std::mutex> lock(q.mMutex);
-        q.mJobs.push_back(std::move(job));
-    }
-    q.mWake.notify_one();
+    post_for(std::string(), std::move(job));
 }
 
 void RKDiskQueue::append(const std::string& path, std::string text)
 {
     RKReadAhead::forget(path);
-    post([path, text = std::move(text)]()
+    post_for(file_key(path), [path, text = std::move(text)]()
     {
         llofstream file(path.c_str(), std::ios_base::app);
         if (!file.is_open())
@@ -140,7 +186,7 @@ void RKDiskQueue::append(const std::string& path, std::string text)
 void RKDiskQueue::replace(const std::string& path, std::string text, bool text_mode)
 {
     RKReadAhead::forget(path);
-    post([path, text_mode, text = std::move(text)]()
+    post_for(file_key(path), [path, text_mode, text = std::move(text)]()
     {
         const std::string copy = path + ".new";
         LLFILE* fp = LLFile::fopen(copy, text_mode ? "w" : "wb");
@@ -164,6 +210,25 @@ void RKDiskQueue::drain()
     Queue& q = queue();
     const auto t0 = std::chrono::steady_clock::now();
     run_here(q, std::chrono::milliseconds(5000));
+    const unsigned long long us = (unsigned long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+    if (us > q.mLongestWaitUs)
+    {
+        q.mLongestWaitUs = us;
+    }
+}
+
+void RKDiskQueue::drain(const std::string& path)
+{
+    Queue& q = queue();
+    const std::string file = file_key(path);
+    if (!has_jobs(q, file))
+    {
+        ++q.mFileSkipped;
+        return;
+    }
+    ++q.mFileWaited;
+    const auto t0 = std::chrono::steady_clock::now();
+    run_here(q, std::chrono::milliseconds(5000), &file);
     const unsigned long long us = (unsigned long long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
     if (us > q.mLongestWaitUs)
     {
@@ -198,5 +263,6 @@ void RKDiskQueue::goDirect()
 std::string RKDiskQueue::stats()
 {
     Queue& q = queue();
-    return std::to_string(q.mRan.load()) + " jobs run, longest drain wait " + std::to_string(q.mLongestWaitUs.load()) + " us";
+    return std::to_string(q.mRan.load()) + " jobs run, longest drain wait " + std::to_string(q.mLongestWaitUs.load()) + " us, one-file drains " + std::to_string(q.mFileSkipped.load())
+        + " returned at once and " + std::to_string(q.mFileWaited.load()) + " ran the queue";
 }

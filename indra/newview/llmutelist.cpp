@@ -722,7 +722,7 @@ std::vector<LLMute> LLMuteList::getMutes() const
 //-----------------------------------------------------------------------------
 bool LLMuteList::loadFromFile(const std::string& filename, EMuteListSource source)
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
+    RKDiskQueue::drain(filename);     // <FS> what was written through the disk queue to this file is on disk before this looks
     LL_PROFILE_ZONE_SCOPED;
 
     if(!filename.size())
@@ -1172,10 +1172,10 @@ bool LLRenderMuteList::saveToFile()
 
 bool LLRenderMuteList::loadFromFile()
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     LL_PROFILE_ZONE_SCOPED;
 
     std::string filename = gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, "render_mute_settings.txt");
+    RKDiskQueue::drain(filename);     // <FS> what was written through the disk queue to this file is on disk before this looks
     LLFILE* fp = LLFile::fopen(filename, "rb");
     if (!fp)
     {

@@ -4122,9 +4122,19 @@ void LLPipeline::doOcclusion(LLCamera& camera)
     RK_CPU_ZONE("occlusion: doOcclusion");
     llassert(!gCubeSnapshot);
 
-    // the shadow cascades, reflections and cube snapshots have no occlusion data of their own (it is the world camera's); without the Vulkan worker nothing is tested and nothing is occluded
-    if (LLPipeline::useOcclusion() <= 1 || LLViewerCamera::sCurCameraID != LLViewerCamera::CAMERA_WORLD || LLPipeline::shadowRender() || gCubeSnapshot || !RKVkBridge::hizAvailable())
+    // the shadow cascades, reflections and cube snapshots have no occlusion data of their own (it is the world camera's)
+    if (LLViewerCamera::sCurCameraID != LLViewerCamera::CAMERA_WORLD || LLPipeline::shadowRender() || gCubeSnapshot)
     {
+        return;
+    }
+    // with occlusion off, or without the Vulkan worker's test, nothing is tested and nothing is occluded. The group table still goes to the render thread, which draws the main view from it: this function is its only
+    // sender, and without it the copy went stale and chunks of the world vanished and came back. A snapshot turns occlusion off for itself and leaves the table to the live frames, as with occlusion on.
+    if (LLPipeline::useOcclusion() <= 1 || !RKVkBridge::hizAvailable())
+    {
+        if (!gSnapshot)
+        {
+            RKCullShadow::send(camera);
+        }
         return;
     }
 
@@ -13125,10 +13135,13 @@ std::shared_ptr<const RKVkBridge::ViewSet> rk_cascade_set_groups(S32 index, LLCa
             return nullptr;
         }
     }
-    // the groups whose row was made or changed in the last 3 frames are not in a set made from older rows: the ones the cascade's frustum holds are added (the cascade's own box test, the shadow culler's frustumCheck)
-    // (the list of the frame is made once, for all the cascades: the groups of the covered partitions, once each; a cascade then only tests the set's bit and its own frustum)
+    // the groups whose row was made or changed since the set was asked for (and the frame before that), never less than the last 3 frames, are not in a set made from older rows: the ones the cascade's frustum holds are
+    // added (the cascade's own box test, the shadow culler's frustumCheck). A set up to 5 frames old is used, so a fixed 3 frames left out changes in between
+    // (the list of the frame is made once, for all the cascades: the groups of the covered partitions, once each, with the frame of their last change; a cascade then only tests the age, the set's bit and its own frustum)
+    const U32 window = llmax(3u, now - a->mFrame + 1);
+    struct Recent { U32 mSlot; U32 mFrame; LLSpatialGroup* mGroup; };
     static U32 cache_frame = ~0u;
-    static std::vector<std::pair<U32, LLSpatialGroup*>> recent;
+    static std::vector<Recent> recent;
     if (cache_frame != now)
     {
         cache_frame = now;
@@ -13139,10 +13152,10 @@ std::shared_ptr<const RKVkBridge::ViewSet> rk_cascade_set_groups(S32 index, LLCa
             const U32 n = (U32)sSlotGroup.size();
             static std::unordered_set<U32> added;
             added.clear();
-            for (const auto& e : sRecent)
+            for (auto it = sRecent.rbegin(); it != sRecent.rend(); ++it)      // (newest first: a slot is listed with its last change)
             {
-                const U32 slot = e.mSlot;
-                if (!(e.mWhat & RECENT_BOX) || now - e.mFrame > 3 || slot >= n || !sSlotGroup[slot] || !added.insert(slot).second)
+                const U32 slot = it->mSlot;
+                if (!(it->mWhat & RECENT_BOX) || slot >= n || !sSlotGroup[slot] || !added.insert(slot).second)
                 {
                     continue;
                 }
@@ -13152,21 +13165,22 @@ std::shared_ptr<const RKVkBridge::ViewSet> rk_cascade_set_groups(S32 index, LLCa
                 {
                     continue;
                 }
-                recent.emplace_back(slot, g);
+                recent.push_back({ slot, it->mFrame, g });
             }
+            std::reverse(recent.begin(), recent.end());
         }
     }
-    for (const auto& e : recent)
+    for (const Recent& e : recent)
     {
-        const U32 slot = e.first;
-        if ((slot >> 5) < a->mKept.size() && ((a->mKept[slot >> 5] >> (slot & 31u)) & 1u))
+        const U32 slot = e.mSlot;
+        if (now - e.mFrame > window || ((slot >> 5) < a->mKept.size() && ((a->mKept[slot >> 5] >> (slot & 31u)) & 1u)))
         {
             continue;
         }
-        const LLVector4a* bb = e.second->getBounds();
+        const LLVector4a* bb = e.mGroup->getBounds();
         if (camera.AABBInFrustum(bb[0], bb[1]) != 0)
         {
-            extra.push_back(e.second);
+            extra.push_back(e.mGroup);
             ++s.mRecent;
         }
     }
@@ -16464,7 +16478,7 @@ void LLPipeline::renderGeomDeferred(LLCamera& camera, bool do_occlusion)
         gRenderInverseDeltaModelView = n;
     }
 
-    bool occlude = LLPipeline::useOcclusion() > 1 && do_occlusion && !RKShaderProgram::sProfileEnabled;
+    bool occlude = do_occlusion && !gCubeSnapshot && !RKShaderProgram::sProfileEnabled;       // (doOcclusion decides what is tested; it also sends the group table, with occlusion off too)
 
     setupHWLights();
 

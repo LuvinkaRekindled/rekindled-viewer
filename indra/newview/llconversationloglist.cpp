@@ -421,7 +421,7 @@ void LLConversationLogList::onCustomAction(const LLSD& userdata)
     {
         std::string log_file_name = LLLogChat::makeLogFileName(
             LLConversationLog::getInstance()->getConversation(selected_conversation_session_id)->getHistoryFileName());
-        RKDiskQueue::drain();
+        RKDiskQueue::drain(log_file_name);
         if (gDirUtilp->fileExists(log_file_name))
         {
             gViewerWindow->getWindow()->openFile(log_file_name);

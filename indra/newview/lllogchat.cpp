@@ -68,6 +68,20 @@ const std::string LL_TRANSCRIPT_FILE_EXTENSION("txt");
 
 const std::string GROUP_CHAT_SUFFIX(" (group)");
 
+// <FS> what was written through the disk queue to a conversation's transcript is on disk before it is read: a group's may be under the name with or without the suffix
+static void rk_drain_transcript(const std::string& file_name)
+{
+    if (file_name.empty())
+    {
+        return;
+    }
+    RKDiskQueue::drain(LLLogChat::makeLogFileName(file_name));
+    if (LLStringUtil::endsWith(file_name, GROUP_CHAT_SUFFIX))
+    {
+        RKDiskQueue::drain(LLLogChat::makeLogFileName(file_name.substr(0, file_name.size() - GROUP_CHAT_SUFFIX.size())));
+    }
+}
+
 const static char IM_SYMBOL_SEPARATOR(':');
 const static std::string IM_SEPARATOR(std::string() + IM_SYMBOL_SEPARATOR + " ");
 const static std::string NEW_LINE("\n");
@@ -613,7 +627,7 @@ void LLLogChat::loadChatHistory(const std::string& file_name, std::list<LLSD>& m
 {
     if (!load_params.has("queued"))      // (on the queue itself the order is given, and what comes after must stay after)
     {
-        RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
+        rk_drain_transcript(file_name);
     }
     if (file_name.empty())
     {
@@ -1147,7 +1161,7 @@ bool LLLogChat::isTranscriptFileFound(std::string fullname)
             return sTranscripts.count(rk_transcript_key(fullname)) > 0;
         }
     }
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
+    RKDiskQueue::drain(fullname);     // <FS> what was written through the disk queue to this file is on disk before this looks
     return rk_is_transcript(fullname, makeLogFileName("chat") == fullname);
 }
 
@@ -1444,7 +1458,7 @@ void LLLoadHistoryThread::run()
 
 void LLLoadHistoryThread::loadHistory(const std::string& file_name, std::list<LLSD>* messages, const LLSD& load_params)
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
+    rk_drain_transcript(file_name);
     if (file_name.empty())
     {
         LL_WARNS("LLLogChat::loadHistory") << "Session name is Empty!" << LL_ENDL;

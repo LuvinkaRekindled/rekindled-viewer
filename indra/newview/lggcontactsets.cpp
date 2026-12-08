@@ -172,8 +172,8 @@ LLSD LGGContactSets::exportContactSet(std::string_view set_name)
 
 void LGGContactSets::loadFromDisk()
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     const std::string filename(getFilename());
+    RKDiskQueue::drain(filename);     // <FS> what was written through the disk queue to this file is on disk before this looks
     if (filename.empty())
     {
         LL_INFOS("ContactSets") << "No valid user directory." << LL_ENDL;

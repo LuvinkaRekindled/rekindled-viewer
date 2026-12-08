@@ -42,9 +42,9 @@ LLSearchHistory::LLSearchHistory()
 
 bool LLSearchHistory::load()
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     // build filename for each user
     std::string resolved_filename = getHistoryFilePath();
+    RKDiskQueue::drain(resolved_filename);     // <FS> what was written through the disk queue to this file is on disk before this looks
     llifstream file(resolved_filename.c_str());
     if (!file.is_open())
     {
@@ -84,7 +84,7 @@ bool LLSearchHistory::save()
             return !x.search_query.empty();
         }) == mSearchHistory.end())
     {
-        RKDiskQueue::drain();     // <FS> a queued write must not bring it back
+        RKDiskQueue::drain(resolved_filename);     // <FS> a queued write must not bring it back
         remove(resolved_filename.c_str());
         return true;
     }

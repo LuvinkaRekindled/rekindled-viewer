@@ -269,7 +269,6 @@ LLPanelMainInventory::LLPanelMainInventory(const LLPanel::Params& p)
 
 bool LLPanelMainInventory::postBuild()
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     gInventory.addObserver(this);
 
     // <FS:Zi> Inventory Collapse and Expand Buttons
@@ -365,6 +364,7 @@ bool LLPanelMainInventory::postBuild()
     // Now load the stored settings from disk, if available.
     std::string filterSaveName(gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, FILTERS_FILENAME));
     LL_INFOS("Inventory") << "LLPanelMainInventory::init: reading from " << filterSaveName << LL_ENDL;
+    RKDiskQueue::drain(filterSaveName);     // <FS> what was written through the disk queue to this file is on disk before this looks
     llifstream file(filterSaveName.c_str());
     LLSD savedFilterState;
     if (file.is_open())

@@ -42,11 +42,19 @@ typedef std::pair<LLSculptIDSize::container_BY_SCULPT_ID_view::iterator, LLSculp
 
 void _nothing_to_do_func(int) { /*nothing todo here because of the size it's a shared member*/ }
 
+// <FS> Rekindled: nothing reads this table (getSizeInfo has no caller, nothing adds to the unloaded set), and keeping it up re-keys every drawable of a mesh at each buffer change of another avatar's
+// attachment. Off unless RK_VK_SCULPTSIZE=1.
+static bool sculpt_size_on()
+{
+    static const bool on = getenv("RK_VK_SCULPTSIZE") && atoi(getenv("RK_VK_SCULPTSIZE")) != 0;
+    return on;
+}
+
 void LLSculptIDSize::inc(const LLDrawable *pdrawable, int sz)
 {
     llassert(sz >= 0);
 
-    if (!pdrawable) return;
+    if (!sculpt_size_on() || !pdrawable) return;
     LLVOVolume* vvol = pdrawable->getVOVolume();
     if (!vvol) return;
     if (!vvol->isAttachment()) return;
@@ -87,6 +95,7 @@ void LLSculptIDSize::inc(const LLDrawable *pdrawable, int sz)
 
 void LLSculptIDSize::dec(const LLDrawable *pdrawable)
 {
+    if (!sculpt_size_on()) return;
     container_BY_DRAWABLE_view::iterator it = mSizeInfo.get<tag_BY_DRAWABLE>().find(pdrawable);
     if (mSizeInfo.get<tag_BY_DRAWABLE>().end() == it) return;
 
@@ -111,11 +120,13 @@ void LLSculptIDSize::dec(const LLDrawable *pdrawable)
 
 void LLSculptIDSize::rem(const LLUUID &sculptId)
 {
+    if (!sculpt_size_on()) return;
     mSizeInfo.get<tag_BY_SCULPT_ID>().erase(sculptId);
 }
 
 void LLSculptIDSize::resetSizeSum(const LLUUID &sculptId)
 {
+    if (!sculpt_size_on()) return;
     const pair_iter_iter_BY_SCULPT_ID_t itLU = mSizeInfo.get<tag_BY_SCULPT_ID>().equal_range(sculptId);
 
     if (itLU.first != itLU.second) {

@@ -98,8 +98,8 @@ void exoGroupMuteList::remove(const LLUUID& group)
 
 bool exoGroupMuteList::loadMuteList()
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::string path = getFilePath();
+    RKDiskQueue::drain(path);     // <FS> what was written through the disk queue to this file is on disk before this looks
     if (!LLFile::isfile(path))
     {
         // We consider the absence of a mute file to be a successful load
