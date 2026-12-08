@@ -1677,6 +1677,75 @@ void LLVOAvatar::sPalJobsJoin()
     a.mBatch.clear();
 }
 
+// <FS> objects step 2 (ownership): the moving volumes are updated a linkset at a time, root first, as pool jobs. A volume's update writes its own object and marks its drawable moved, which marks the root's drawable too
+// (LLPipeline::markMoved): a linkset is one job's. The marks go to the job's ledger and are made after the join, in order. Everything else keeps the main thread and is done before the jobs: a worn object's marks reach
+// the wearer's drawable and its seat, which may be one of these linksets, and trees and grass ask for rebuilds directly. With less than two jobs' worth the same updates are made here.
+static void update_moving_linksets(std::vector<std::pair<LLViewerObject*, LLViewerObject*> >& moving, LLAgent& agent, const F64& frame_time)     // (the linkset's root, the object)
+{
+    constexpr size_t kChunk = 8;
+    static std::vector<size_t> chunk_end;
+    static std::vector<std::vector<LLPipeline::AvOp> > chunk_ops;
+    static U64 frames = 0, job_frames = 0, in_jobs = 0, here = 0;
+
+    std::stable_sort(moving.begin(), moving.end(), [](const std::pair<LLViewerObject*, LLViewerObject*>& a, const std::pair<LLViewerObject*, LLViewerObject*>& b)
+    {
+        return a.first != b.first ? a.first < b.first : (a.second == a.first && b.second != b.first);
+    });
+    chunk_end.clear();
+    for (size_t i = 0, begin = 0; i < moving.size(); ++i)
+    {
+        if (i + 1 == moving.size() || (moving[i + 1].first != moving[i].first && i + 1 - begin >= kChunk))
+        {
+            chunk_end.push_back(i + 1);
+            begin = i + 1;
+        }
+    }
+
+    RKForkJoinPool* pool = RKForkJoinPool::shared();
+    if (pool && chunk_end.size() >= 2)
+    {
+        RK_CPU_ZONE("objects: moving linksets (pool jobs + join)");
+        LLViewerObject::primeMotionSettings();
+        if (chunk_ops.size() < chunk_end.size())
+        {
+            chunk_ops.resize(chunk_end.size());
+        }
+        const std::function<void(size_t)> job = [&](size_t c)
+        {
+            std::vector<LLPipeline::AvOp>* saved = LLPipeline::sAvSink;
+            LLPipeline::sAvSink = &chunk_ops[c];
+            for (size_t k = c ? chunk_end[c - 1] : 0; k < chunk_end[c]; ++k)
+            {
+                moving[k].second->idleUpdate(agent, frame_time);
+            }
+            LLPipeline::sAvSink = saved;
+        };
+        {
+            RKForkJoinPool::Label label("objects: moving linksets");
+            pool->join(pool->launch(chunk_end.size(), job, true));      // (the jobs read none of the pipeline's queues: their marks are in their ledgers)
+        }
+        for (size_t c = 0; c < chunk_end.size(); ++c)
+        {
+            gPipeline.applyAvOps(chunk_ops[c]);
+        }
+        ++job_frames;
+        in_jobs += moving.size();
+    }
+    else
+    {
+        for (const std::pair<LLViewerObject*, LLViewerObject*>& item : moving)
+        {
+            RK_CPU_ZONE("objectlist: idleUpdate (other objects)");
+            item.second->idleUpdate(agent, frame_time);
+        }
+        here += moving.size();
+    }
+    if (rk_diag_on() && ++frames % 600 == 0)
+    {
+        RK_DIAG("ObjJobs") << "moving linksets: " << frames << " frames, in pool jobs on " << job_frames << " of them, objects updated in jobs " << in_jobs << ", on the main thread " << here << LL_ENDL;
+    }
+}
+
 void LLViewerObjectList::update(LLAgent &agent)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_NETWORK;
@@ -1863,12 +1932,29 @@ void LLViewerObjectList::update(LLAgent &agent)
 
         // <FS> the frame order by parents, objects: everything that is not an avatar first, then each occupied seat once, then the avatars. A sitter is placed from its seat's world transform, so every write of a
         // seat is made before the first avatar's job can be launched (a seat used to be moved from inside the avatar loop, by each of its sitters).
-        for (std::vector<LLViewerObject*>::iterator idle_iter = idle_list.begin(); idle_iter != idle_end; idle_iter++)
         {
-            if (!(*idle_iter)->isAvatar())
+            static std::vector<std::pair<LLViewerObject*, LLViewerObject*> > moving;       // (the linkset's root, the object)
+            moving.clear();
+            for (std::vector<LLViewerObject*>::iterator idle_iter = idle_list.begin(); idle_iter != idle_end; idle_iter++)
             {
-                idle_one(*idle_iter);
+                LLViewerObject* object = *idle_iter;
+                if (object->isAvatar())
+                {
+                    continue;
+                }
+                // (the item census times the objects one by one: they all take the main thread's way then)
+                if (object->getPCode() == LL_PCODE_VOLUME && !object->isAttachment() && !ItemCensus::on())
+                {
+                    LLViewerObject* root = object->getRootEdit();
+                    if (!root->getParent() && !root->isAttachment())
+                    {
+                        moving.emplace_back(root, object);
+                        continue;
+                    }
+                }
+                idle_one(object);
             }
+            update_moving_linksets(moving, agent, frame_time);
         }
         {
             RK_CPU_ZONE("objectlist: seat moves");

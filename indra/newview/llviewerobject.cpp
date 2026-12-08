@@ -155,6 +155,27 @@ namespace
     };
     std::vector<CircuitSnap> sCircuitSnap;
     F64Seconds sCircuitSnapNow{ 0.0 };      // (the message system's time when the snapshot was taken)
+
+    // <FS> the settings the motion step reads: looked up on the main thread first (primeMotionSettings), any thread then reads them
+    bool motion_no_fly_height_limit()
+    {
+        static LLCachedControl<bool> no_limit(gSavedSettings, "FSRemoveFlyHeightLimit");
+        return no_limit;
+    }
+
+    S32 motion_region_crossing_fix()
+    {
+        static LLCachedControl<S32> fix(gSavedSettings, "FSExperimentalRegionCrossingMovementFix");
+        return fix;
+    }
+}
+
+//static
+void LLViewerObject::primeMotionSettings()
+{
+    motion_no_fly_height_limit();
+    motion_region_crossing_fix();
+    RegionCrossExtrapolate::primeSettings();
 }
 
 //static
@@ -2796,8 +2817,7 @@ void LLViewerObject::interpolateLinearMotion(const F64SecondsImplicit& frame_tim
             // at ground level or not
             min_height = LLWorld::getInstance()->getMinAllowedZ(this, new_pos_global);
             // Cap maximum height
-            static LLCachedControl<bool> no_fly_height_limit(gSavedSettings, "FSRemoveFlyHeightLimit");
-            if(!no_fly_height_limit)
+            if(!motion_no_fly_height_limit())
             {
                 new_pos.mV[VZ] = llmin(LLWorld::getInstance()->getRegionMaxHeight(), new_pos.mV[VZ]);
             }
@@ -2830,8 +2850,7 @@ void LLViewerObject::interpolateLinearMotion(const F64SecondsImplicit& frame_tim
             else
             {
                 // <FS:Ansariel> FIRE-24184: Replace previous region crossing movement fix with LL's version and add option to turn it off
-                static LLCachedControl<S32> fsExperimentalRegionCrossingMovementFix(gSavedSettings, "FSExperimentalRegionCrossingMovementFix");
-                if (fsExperimentalRegionCrossingMovementFix == 1)
+                if (motion_region_crossing_fix() == 1)
                 {
                 // </FS:Ansariel>
                 // Check for how long we are crossing.
