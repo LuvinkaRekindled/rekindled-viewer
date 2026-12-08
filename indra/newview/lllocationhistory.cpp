@@ -146,11 +146,11 @@ void LLLocationHistory::save() const
 
 void LLLocationHistory::load()
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     LL_INFOS() << "Loading location history." << LL_ENDL;
 
     // build filename for each user
     std::string resolved_filename = gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, mFilename);
+    RKDiskQueue::drain(resolved_filename);     // <FS> what was written through the disk queue to this file is on disk before this looks
     RKReadAheadFile file(resolved_filename);
 
     if (!file.is_open())

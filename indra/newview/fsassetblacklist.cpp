@@ -304,7 +304,7 @@ bool FSAssetBlacklist::addEntryToBlacklistMap(const LLUUID& id, LLAssetType::ETy
 
 void FSAssetBlacklist::loadBlacklist()
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
+    RKDiskQueue::drain(mBlacklistFileName);     // <FS> what was written through the disk queue to this file is on disk before this looks
     if (RKReadAhead::exists(mBlacklistFileName))
     {
         RKReadAheadFile blacklist_data_stream(mBlacklistFileName);

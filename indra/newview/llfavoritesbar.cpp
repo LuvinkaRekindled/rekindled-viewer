@@ -2012,8 +2012,8 @@ std::string LLFavoritesOrderStorage::getSavedOrderFileName()
 
 void LLFavoritesOrderStorage::load()
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::string filename = getSavedOrderFileName();
+    RKDiskQueue::drain(filename);     // <FS> what was written through the disk queue to this file is on disk before this looks
     LLSD settings_llsd;
     llifstream file;
     file.open(filename);
@@ -2088,8 +2088,8 @@ void LLFavoritesOrderStorage::load()
 // static
 void LLFavoritesOrderStorage::removeFavoritesRecordOfUser(const std::string &user, const std::string &grid)
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::string filename = getStoredFavoritesFilename(grid);
+    RKDiskQueue::drain(filename);     // <FS> what was written through the disk queue to this file is on disk before this looks
     if (!filename.empty())
     {
         LLSD fav_llsd;
@@ -2146,8 +2146,8 @@ void LLFavoritesOrderStorage::removeFavoritesRecordOfUser(const std::string &use
 // static
 void LLFavoritesOrderStorage::removeFavoritesRecordOfUser()
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::string filename = getStoredFavoritesFilename();
+    RKDiskQueue::drain(filename);     // <FS> what was written through the disk queue to this file is on disk before this looks
     if (!filename.empty())
     {
         LLSD fav_llsd;
@@ -2333,7 +2333,7 @@ void LLFavoritesOrderStorage::rearrangeFavoriteLandmarks(const LLUUID& source_it
 
 bool LLFavoritesOrderStorage::saveFavoritesRecord(bool pref_changed)
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
+    RKDiskQueue::drain(getStoredFavoritesFilename());     // <FS> what was written through the disk queue to this file is on disk before this looks
     pref_changed |= mRecreateFavoriteStorage;
     mRecreateFavoriteStorage = false;
 

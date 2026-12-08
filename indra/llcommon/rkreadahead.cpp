@@ -84,7 +84,7 @@ void RKReadAhead::request(const std::string& path, bool binary)
     }
     const bool posted = queue->post([path, binary, serial]()
     {
-        RKDiskQueue::drain();
+        RKDiskQueue::drain(path);
         std::string content;
         const bool found = read_file(path, binary, content);
         std::lock_guard<std::mutex> lock(sMutex);

@@ -227,12 +227,12 @@ bool LLToolBarView::addCommandInternal(const LLCommandId& command, LLToolBar* to
 
 bool LLToolBarView::loadToolbars(bool force_default)
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     LLToolBarView::ToolbarSet toolbar_set;
     bool err = false;
 
     // Load the toolbars.xml file
     std::string toolbar_file = gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, "toolbars.xml");
+    RKDiskQueue::drain(toolbar_file);     // <FS> what was written through the disk queue to this file is on disk before this looks
     if (force_default)
     {
         toolbar_file = gDirUtilp->getExpandedFilename(LL_PATH_TOP_SKIN, "toolbars.xml"); // FS:AO - Look in skin directory, not settings

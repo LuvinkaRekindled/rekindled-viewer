@@ -108,8 +108,8 @@ bool LLNotificationStorage::writeNotifications(const LLSD& pNotificationData) co
 
 bool LLNotificationStorage::readNotifications(LLSD& pNotificationData, bool is_new_filename) const
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::string filename = is_new_filename? mFileName : mOldFileName;
+    RKDiskQueue::drain(filename);     // <FS> what was written through the disk queue to this file is on disk before this looks
 
     LL_INFOS("LLNotificationStorage") << "starting read '" << filename << "'" << LL_ENDL;
 

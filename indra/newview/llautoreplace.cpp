@@ -166,8 +166,8 @@ void LLAutoReplace::initSingleton()
 
 void LLAutoReplace::loadFromSettings()
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::string filename=getUserSettingsFileName();
+    RKDiskQueue::drain(filename);     // <FS> what was written through the disk queue to this file is on disk before this looks
     if (filename.empty())
     {
         LL_INFOS("AutoReplace") << "no valid user settings directory." << LL_ENDL;

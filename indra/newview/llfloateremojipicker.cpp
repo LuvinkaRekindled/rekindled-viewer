@@ -1215,11 +1215,11 @@ void LLFloaterEmojiPicker::onEmojiUsed(llwchar emoji)
 // static
 void LLFloaterEmojiPicker::loadState()
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     if (!sStateFileName.empty())
         return; // Already loaded
 
     sStateFileName = gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, "emoji_floater_state.xml");
+    RKDiskQueue::drain(sStateFileName);     // <FS> what was written through the disk queue to this file is on disk before this looks
 
     llifstream file;
     file.open(sStateFileName.c_str());

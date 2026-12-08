@@ -24,8 +24,12 @@ namespace RKDiskQueue
     // writes a copy and swaps it in: the file is the new text or what it was. text_mode: line ends as the platform's text files have them
     LL_COMMON_API void replace(const std::string& path, std::string text, bool text_mode = false);
 
-    // returns when everything posted before the call has run: for a reader of a file that was written through the queue, and before a file is closed
+    // returns when everything posted before the call has run: for a reader of a whole folder, before files are moved or removed together, and before a file is closed
     LL_COMMON_API void drain();
+
+    // for a reader of one file: returns at once when no append or replace of it is queued or running, so it never waits behind work on other files (a snapshot being
+    // encoded); else runs the queue until that file has none left. A job given to post() is not counted: a reader of what such a job writes uses drain()
+    LL_COMMON_API void drain(const std::string& path);
 
     // from a failing thread: writes out what is queued if that can be done without hanging
     LL_COMMON_API void crashDrain();

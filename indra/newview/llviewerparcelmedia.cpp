@@ -1610,8 +1610,8 @@ void LLViewerParcelMedia::saveDomainFilterList()
 
 void LLViewerParcelMedia::loadDomainFilterList()
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     const std::string medialist_filename = gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, "medialist.xml");
+    RKDiskQueue::drain(medialist_filename);     // <FS> what was written through the disk queue to this file is on disk before this looks
 
     if (LLFile::isfile(medialist_filename))
     {

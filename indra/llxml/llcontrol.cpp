@@ -1111,7 +1111,7 @@ U32 LLControlGroup::saveToFile(const std::string& filename, bool nondefault_only
 
 U32 LLControlGroup::loadFromFile(const std::string& filename, bool set_default_values, bool save_values, bool error_when_no_comment)
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
+    RKDiskQueue::drain(filename);     // <FS> what was written through the disk queue to this file is on disk before this looks
     LL_PROFILE_ZONE_SCOPED;
     LLSD settings;
     RKReadAheadFile infile;

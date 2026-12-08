@@ -558,7 +558,7 @@ bool LLConversationLog::saveToFile(const std::string& filename)
 }
 bool LLConversationLog::loadFromFile(const std::string& filename)
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
+    RKDiskQueue::drain(filename);     // <FS> what was written through the disk queue to this file is on disk before this looks
     // <FS:Ansariel> Don't try to access
     if (gDirUtilp->getLindenUserDir().empty())
     {

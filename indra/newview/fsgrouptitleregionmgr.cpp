@@ -87,7 +87,6 @@ std::string FSGroupTitleRegionMgr::getFilename() const
 
 void FSGroupTitleRegionMgr::loadFromDisk()
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     if (mLoginRetryTimer)
     {
         delete mLoginRetryTimer;
@@ -108,6 +107,7 @@ void FSGroupTitleRegionMgr::loadFromDisk()
         return;
     }
 
+    RKDiskQueue::drain(filename);     // <FS> what was written through the disk queue to this file is on disk before this looks
     RKReadAheadFile file(filename);
     if (!file.is_open())
     {

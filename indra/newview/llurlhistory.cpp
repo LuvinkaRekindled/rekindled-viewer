@@ -42,13 +42,13 @@ const int MAX_URL_COUNT = 10;
 // static
 bool LLURLHistory::loadFile(const std::string& filename)
 {
-    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     bool dataloaded = false;
     sHistorySD = LLSD();
     LLSD data;
 
     std::string user_filename(gDirUtilp->getLindenUserDir() + gDirUtilp->getDirDelimiter() + filename);
 
+    RKDiskQueue::drain(user_filename);     // <FS> what was written through the disk queue to this file is on disk before this looks
     RKReadAheadFile file(user_filename);
     if (file.is_open())
     {
