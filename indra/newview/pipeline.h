@@ -232,6 +232,8 @@ public:
     bool                    mOpaqueColorValid = false;          // <FS> the opaque colour was copied this frame
     bool                    mReactiveValid = false;             // <FS> the mask was made this frame (applyUpscale hands it over)
     LLRenderTarget          mUpscaledMap;
+    LLRenderTarget          mUpscaleLinearIn;       // <FS> FSR's colour conversion: the upscaler's input in linear colour (render size) and its output (window size), made when first wanted
+    LLRenderTarget          mUpscaleLinearOut;
     LLRenderTarget          mNROutput;      // <FS> DLSS-NR: window size RGBA16F, only with RK_VK_DLSS_NR >= 2 (the position after the upscale)
     LLRenderTarget          mNROutputRender;    // <FS> DLSS-NR: render size RGBA16F (the position before the upscale)
     LLRenderTarget          mNRLift;            // <FS> DLSS-NR: the rim lift's output, window size

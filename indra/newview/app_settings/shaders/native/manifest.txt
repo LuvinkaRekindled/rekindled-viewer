@@ -103,6 +103,7 @@ override | Luminance | fullscreen.vert | luminance.frag | post | default on
 override | Motion Vectors | fullscreen.vert | motionvectors.frag | post | default on
 override | World Depth Snapshot | fullscreen.vert | depth_snap.frag | post | default on
 override | Opaque Colour Snapshot | fullscreen.vert | opaque_snap.frag | post | default on
+override | Upscaler Linear Input | fullscreen.vert | srgb_to_linear.frag | post | default on
 override | Coverage Clear | fullscreen.vert | coverage_clear.frag | post | default on
 override | Reactive Mask | fullscreen.vert | reactive_mask.frag | post | default on
 override | Skin Soften Across | fullscreen.vert | skin_soften.frag | post | define SKIN_ACROSS=1 | default on

@@ -236,6 +236,7 @@ RKShaderProgram            gExposureProgramNoFade;
 RKShaderProgram            gLuminanceProgram;
 RKShaderProgram            gMotionVectorProgram;
 RKShaderProgram            gOpaqueSnapProgram;             // <FS> the lit scene colour before the post-deferred geometry (native/opaque_snap.frag)
+RKShaderProgram            gUpscaleLinearProgram;          // <FS> the upscaler's input decoded to linear colour (native/srgb_to_linear.frag)
 RKShaderProgram            gSkinSoftenAcrossProgram;       // <FS> the skin softening's first direction (native/skin_soften.frag, SKIN_ACROSS)
 RKShaderProgram            gSkinSoftenProgram;             // <FS> ... and the second, blended over the lit picture (doc/vulkan/PLAN-skin-trial.md)
 RKShaderProgram            gSkinSheenProgram;              // <FS> the skin's highlight, added after the softening (native/skin_sheen.frag)
@@ -2049,6 +2050,14 @@ bool LLViewerShaderMgr::loadShadersDeferred()
         gOpaqueSnapProgram.mName = "Opaque Colour Snapshot";       // <FS> native only (native/manifest.txt, family post): the upscaler's reactive mask (native/reactive_mask.frag)
         gOpaqueSnapProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
         success = gOpaqueSnapProgram.createShader();
+        llassert(success);
+    }
+
+    if (success)
+    {
+        gUpscaleLinearProgram.mName = "Upscaler Linear Input";       // <FS> native only (native/manifest.txt, family post): srgb_to_linear.frag
+        gUpscaleLinearProgram.mShaderLevel = mShaderLevel[SHADER_DEFERRED];
+        success = gUpscaleLinearProgram.createShader();
         llassert(success);
     }
 

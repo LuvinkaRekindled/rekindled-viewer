@@ -1203,6 +1203,8 @@ bool LLPipeline::allocateScreenBufferInternal(U32 resX, U32 resY)
             mOpaqueColorValid = false;
             mReactiveValid = false;
             mUpscaledMap.release();
+            mUpscaleLinearIn.release();
+            mUpscaleLinearOut.release();
             mNROutput.release();
             mNROutputRender.release();
             mNRLift.release();
@@ -1605,6 +1607,8 @@ void LLPipeline::releaseScreenBuffers()
     mRtShadowTemp.release();
     mRtSunHard.release();
     mUpscaledMap.release();
+    mUpscaleLinearIn.release();
+    mUpscaleLinearOut.release();
     mNROutput.release();
     mNROutputRender.release();
     mNRLift.release();
@@ -21584,6 +21588,7 @@ static F32 sFsrTc = -1000.f, sFsrGain = -1000.f, sFsrHairMv = -1000.f;
 // rt-debug.txt fsrcover=0 (the reactive mask from the colour difference against a copy of the opaque picture, the old way) / =1 or no line (from the blended pass's own coverage, attachment 1 of the screen target)
 static F32 sFsrCover = -1000.f;
 static F32 sFsrTrail = -1000.f;
+static F32 sFsrLinear = -1000.f;      // rt-debug.txt fsrlinear=0: FSR works on the sRGB picture; no line or 1 = linear colour (see applyUpscale)
 // rt-debug.txt fsrtrail=T (seconds, 0 = off): a pixel a moving blended surface (hair, shoes, particles) covered stays marked at full strength for T seconds after it is uncovered: they have no depth and no vectors, so the background
 // they reveal is not flagged as disoccluded, and FSR's history would keep the old picture there. (Red: the mask FSR reads, green: the time left; a decay factor on 8 bits never reached zero: 1/255 * 0.6 rounds back to 1/255.)
 // the setting RKDepthTieBreak (Advanced > Debug Settings; a whole number in units of 1e-7: 20 is 0.000002, 0 = off): the tie break of nearly coplanar surfaces with the reversed depth (rkreversez.h)
@@ -21653,7 +21658,7 @@ static bool pollDlssqOverride()
     S32 v = -1;
     F32 sharp = -1.f;
     F32 tune[4] = { -1000.f, -1000.f, -1000.f, -1000.f };
-    F32 own = -1000.f, lod = -1000.f, move_react = -1000.f, react = -1000.f, mask = -1000.f, tc = -1000.f, gain = -1000.f, hairmv = -1000.f, cover = -1000.f, shiftreset = -1000.f, movedist = -1000.f, movepx = -1000.f, covercond = -1000.f, coverstatic = -1000.f, trail = -1000.f;
+    F32 own = -1000.f, lod = -1000.f, move_react = -1000.f, react = -1000.f, mask = -1000.f, tc = -1000.f, gain = -1000.f, hairmv = -1000.f, cover = -1000.f, shiftreset = -1000.f, movedist = -1000.f, movepx = -1000.f, covercond = -1000.f, coverstatic = -1000.f, trail = -1000.f, linear = -1000.f;
     S32 phases = -1000;
     std::ifstream in(rk_debug_file());
     std::string line;
@@ -21707,6 +21712,10 @@ static bool pollDlssqOverride()
         {
             mask = (F32)atof(line.c_str() + 8);
         }
+        else if (line.compare(0, 10, "fsrlinear=") == 0)
+        {
+            linear = (F32)atof(line.c_str() + 10);
+        }
         else if (line.compare(0, 6, "fsrtc=") == 0)
         {
             tc = (F32)atof(line.c_str() + 6);
@@ -21749,6 +21758,7 @@ static bool pollDlssqOverride()
         }
     }
     sFsrHairMv = hairmv;
+    sFsrLinear = linear;
     sFsrCover = cover;
     sFsrShiftReset = shiftreset;
     sFsrMoveDist = movedist;
@@ -22752,6 +22762,44 @@ bool LLPipeline::applyUpscale(LLRenderTarget* src, LLRenderTarget* dst)
     {
         return false;
     }
+    // <FS> FSR gets and gives linear colour, as AMD's guide asks, while the rest of the post chain stays sRGB: the picture is converted just before it and just after it. It removes the trails of high contrast
+    // edges in a turn. Half float both ways (a linear picture in 8 bits bands in the darks). rt-debug.txt fsrlinear=0 gives FSR the sRGB picture again.
+    bool linear = (sFsrLinear < -999.f || sFsrLinear > 0.5f) &&RKVkBridge::upscalerIsFsr() && gUpscaleLinearProgram.isComplete() && gDeferredPostGammaCorrectProgram.isComplete();
+    if (linear && (!mUpscaleLinearIn.isComplete() || mUpscaleLinearIn.getWidth() != src->getWidth() || mUpscaleLinearIn.getHeight() != src->getHeight()))
+    {
+        mUpscaleLinearIn.release();
+        linear = mUpscaleLinearIn.allocate(src->getWidth(), src->getHeight(), TexelFormat::RGBA16F);
+    }
+    if (linear && (!mUpscaleLinearOut.isComplete() || mUpscaleLinearOut.getWidth() != dst->getWidth() || mUpscaleLinearOut.getHeight() != dst->getHeight()))
+    {
+        mUpscaleLinearOut.release();
+        linear = mUpscaleLinearOut.allocate(dst->getWidth(), dst->getHeight(), TexelFormat::RGBA16F);
+    }
+    const auto convert = [this](RKShaderProgram& shader, LLRenderTarget& from, LLRenderTarget& to)
+    {
+        RenderPassScope pass(to);
+        RKRenderState::DepthScope depth(false, false);
+        shader.bind();
+        shader.bindTexture(LLShaderMgr::DEFERRED_DIFFUSE, &from, false, LLTexUnit::TFO_POINT);
+        mScreenTriangleVB->setBuffer();
+        mScreenTriangleVB->drawArrays(LLRender::TRIANGLES, 0, 3);
+        shader.unbind();
+    };
+    if (linear)
+    {
+        convert(gUpscaleLinearProgram, *src, mUpscaleLinearIn);
+        a.mColor = mUpscaleLinearIn.getTexture(0);
+        a.mOutput = mUpscaleLinearOut.getTexture(0);
+    }
+    {
+        static bool was_linear = false;
+        if (linear != was_linear)
+        {
+            was_linear = linear;
+            a.mReset = 1;       // (the history is in the other colour space)
+            LL_INFOS("VkUpscale") << "FSR now works in " << (linear ? "linear" : "sRGB") << " colour" << LL_ENDL;
+        }
+    }
     static U32 logged = 0;
     if (logged++ < 6)
     {
@@ -22761,6 +22809,10 @@ bool LLPipeline::applyUpscale(LLRenderTarget* src, LLRenderTarget* dst)
     LL_PROFILE_GPU_ZONE("upscale");
     sUpscalerUsed = true;
     RKVkBridge::upscale(a);
+    if (linear)
+    {
+        convert(gDeferredPostGammaCorrectProgram, mUpscaleLinearOut, *dst);     // (back to sRGB, into the buffer the rest of the frame reads)
+    }
     rk_rig_metrics(*dst, *src, frame);       // (RK_VK_RIG only: the numeric rig of doc/vulkan/PLAN-fsr-specialised.md stage 0)
     return true;
 }
