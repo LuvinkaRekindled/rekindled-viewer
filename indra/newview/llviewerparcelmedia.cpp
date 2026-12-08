@@ -25,6 +25,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 #include "llviewerparcelmedia.h"
 
 #include "llagent.h"
@@ -1602,14 +1603,14 @@ void LLViewerParcelMedia::saveDomainFilterList()
 {
     const std::string medialist_filename = gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, "medialist.xml");
 
-    llofstream medialist;
-    medialist.open(medialist_filename.c_str());
+    RKQueuedFile medialist(medialist_filename);
     LLSDSerialize::toPrettyXML(mMediaFilterList, medialist);
     medialist.close();
 }
 
 void LLViewerParcelMedia::loadDomainFilterList()
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     const std::string medialist_filename = gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, "medialist.xml");
 
     if (LLFile::isfile(medialist_filename))

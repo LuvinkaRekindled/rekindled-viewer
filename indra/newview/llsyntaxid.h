@@ -66,6 +66,7 @@ private:
     LLUUID          mSyntaxId;
     LLSD            mKeywordsXml;
     bool            mInitialized;
+    U32             mLoadSerial = 0;     // <FS> the keyword file is read on a background thread
 
 public:
     void initialize();

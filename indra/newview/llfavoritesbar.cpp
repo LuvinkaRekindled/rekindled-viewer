@@ -25,6 +25,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 #include "llfavoritesbar.h"
 
 #include "llfloaterreg.h"
@@ -1967,6 +1968,7 @@ std::string LLFavoritesOrderStorage::getStoredFavoritesFilename()
 // static
 void LLFavoritesOrderStorage::destroyClass()
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     LLFavoritesOrderStorage::instance().cleanup();
 
     // <FS:Ansariel> Favorites are stored in username.grid folder
@@ -1987,7 +1989,7 @@ void LLFavoritesOrderStorage::destroyClass()
     // </FS:Ansariel>
 
     std::string filename = getSavedOrderFileName();
-    file.open(filename.c_str());
+    file.open(filename);
     if (file.is_open())
     {
         file.close();
@@ -2010,10 +2012,11 @@ std::string LLFavoritesOrderStorage::getSavedOrderFileName()
 
 void LLFavoritesOrderStorage::load()
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::string filename = getSavedOrderFileName();
     LLSD settings_llsd;
     llifstream file;
-    file.open(filename.c_str());
+    file.open(filename);
     if (file.is_open())
     {
         LLSDSerialize::fromXML(settings_llsd, file);
@@ -2085,12 +2088,13 @@ void LLFavoritesOrderStorage::load()
 // static
 void LLFavoritesOrderStorage::removeFavoritesRecordOfUser(const std::string &user, const std::string &grid)
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::string filename = getStoredFavoritesFilename(grid);
     if (!filename.empty())
     {
         LLSD fav_llsd;
         llifstream file;
-        file.open(filename.c_str());
+        file.open(filename);
         if (file.is_open())
         {
             LLSDSerialize::fromXML(fav_llsd, file);
@@ -2111,8 +2115,8 @@ void LLFavoritesOrderStorage::removeFavoritesRecordOfUser(const std::string &use
                         iter->assign(value);
                     }
                     fav_llsd[user] = user_llsd;
-                    llofstream file;
-                    file.open(filename.c_str());
+                    RKQueuedFile file;
+                    file.open(filename);
                     if (file.is_open())
                     {
                         LLSDSerialize::toPrettyXML(fav_llsd, file);
@@ -2126,8 +2130,8 @@ void LLFavoritesOrderStorage::removeFavoritesRecordOfUser(const std::string &use
                 }
             }
 
-            llofstream out_file;
-            out_file.open(filename.c_str());
+            RKQueuedFile out_file;
+            out_file.open(filename);
             if (out_file.is_open())
             {
                 LLSDSerialize::toPrettyXML(fav_llsd, out_file);
@@ -2142,12 +2146,13 @@ void LLFavoritesOrderStorage::removeFavoritesRecordOfUser(const std::string &use
 // static
 void LLFavoritesOrderStorage::removeFavoritesRecordOfUser()
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::string filename = getStoredFavoritesFilename();
     if (!filename.empty())
     {
         LLSD fav_llsd;
         llifstream file;
-        file.open(filename.c_str());
+        file.open(filename);
         if (file.is_open())
         {
             LLSDSerialize::fromXML(fav_llsd, file);
@@ -2179,8 +2184,8 @@ void LLFavoritesOrderStorage::removeFavoritesRecordOfUser()
                     //fav_llsd[av_name.getUserName()] = user_llsd;
                     fav_llsd[name] = user_llsd;
                     // </FS:CR> FIRE-10122
-                    llofstream file;
-                    file.open(filename.c_str());
+                    RKQueuedFile file;
+                    file.open(filename);
                     if ( file.is_open() )
                     {
                             LLSDSerialize::toPrettyXML(fav_llsd, file);
@@ -2198,8 +2203,8 @@ void LLFavoritesOrderStorage::removeFavoritesRecordOfUser()
                 }
             }
 
-            llofstream out_file;
-            out_file.open(filename.c_str());
+            RKQueuedFile out_file;
+            out_file.open(filename);
             if ( out_file.is_open() )
             {
                 LLSDSerialize::toPrettyXML(fav_llsd, out_file);
@@ -2328,6 +2333,7 @@ void LLFavoritesOrderStorage::rearrangeFavoriteLandmarks(const LLUUID& source_it
 
 bool LLFavoritesOrderStorage::saveFavoritesRecord(bool pref_changed)
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     pref_changed |= mRecreateFavoriteStorage;
     mRecreateFavoriteStorage = false;
 
@@ -2440,8 +2446,8 @@ bool LLFavoritesOrderStorage::saveFavoritesRecord(bool pref_changed)
             LL_DEBUGS("Favorites") << "Saved favorites for " << name << LL_ENDL;
             fav_llsd[name] = user_llsd;
             // </FS:CR>
-            llofstream file;
-            file.open(filename.c_str());
+            RKQueuedFile file;
+            file.open(filename);
             if ( file.is_open() )
             {
                 LLSDSerialize::toPrettyXML(fav_llsd, file);

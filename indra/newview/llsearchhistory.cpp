@@ -25,6 +25,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 #include "llsearchhistory.h"
 
 #include "llfile.h"
@@ -41,6 +42,7 @@ LLSearchHistory::LLSearchHistory()
 
 bool LLSearchHistory::load()
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     // build filename for each user
     std::string resolved_filename = getHistoryFilePath();
     llifstream file(resolved_filename.c_str());
@@ -82,12 +84,13 @@ bool LLSearchHistory::save()
             return !x.search_query.empty();
         }) == mSearchHistory.end())
     {
+        RKDiskQueue::drain();     // <FS> a queued write must not bring it back
         remove(resolved_filename.c_str());
         return true;
     }
 
     // open a file for writing
-    llofstream file(resolved_filename.c_str());
+    RKQueuedFile file(resolved_filename);
     if (!file.is_open())
     {
         return false;

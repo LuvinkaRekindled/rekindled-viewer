@@ -54,6 +54,8 @@ protected:
 
     LLUUID  mItemID; // Not an item id, but a playing asset id
     bool    mDidStart;
+    LLUUID  mStatsPending;      // <FS> the asset whose figures are not shown yet
+    void    fillStats(class LLMotion* motion);
     // <FS:Ansariel> Improved animation preview
     //LLTextBox* pAdvancedStatsTextBox;
 };

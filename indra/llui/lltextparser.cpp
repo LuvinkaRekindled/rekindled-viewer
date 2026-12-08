@@ -26,6 +26,7 @@
 #include "linden_common.h"
 
 #include "lltextparser.h"
+#include "rkreadahead.h"
 
 #include "llsd.h"
 #include "llsdserialize.h"
@@ -209,8 +210,8 @@ void LLTextParser::loadKeywords()
     std::string filename=getFileName();
     if (!filename.empty())
     {
-        llifstream file;
-        file.open(filename.c_str());
+        RKReadAheadFile file;
+        file.open(filename);
         if (file.is_open())
         {
             LLSDSerialize::fromXML(mHighlights, file);
@@ -222,6 +223,7 @@ void LLTextParser::loadKeywords()
 
 bool LLTextParser::saveToDisk(LLSD highlights)
 {
+    RKReadAhead::forget(getFileName());
     mHighlights=highlights;
     std::string filename=getFileName();
     if (filename.empty())

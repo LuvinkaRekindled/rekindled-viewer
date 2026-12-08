@@ -25,12 +25,14 @@
  */
 
 #include "linden_common.h"
+#include "rkdiskqueue.h"
 
 #include <iostream>
 #include <fstream>
 #include <algorithm>
 
 #include "llcontrol.h"
+#include "rkreadahead.h"
 #include "rksettingsrename.h"
 
 #include "llstl.h"
@@ -1091,8 +1093,7 @@ U32 LLControlGroup::saveToFile(const std::string& filename, bool nondefault_only
             ++num_saved;
         }
     }
-    llofstream file;
-    file.open(filename.c_str());
+    RKQueuedFile file(filename);
     if (file.is_open())
     {
         LLSDSerialize::toPrettyXML(settings, file);
@@ -1110,10 +1111,11 @@ U32 LLControlGroup::saveToFile(const std::string& filename, bool nondefault_only
 
 U32 LLControlGroup::loadFromFile(const std::string& filename, bool set_default_values, bool save_values, bool error_when_no_comment)
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     LL_PROFILE_ZONE_SCOPED;
     LLSD settings;
-    llifstream infile;
-    infile.open(filename.c_str());
+    RKReadAheadFile infile;
+    infile.open(filename);
     if(!infile.is_open())
     {
         LL_WARNS("Settings") << "Cannot find file " << filename << " to load." << LL_ENDL;

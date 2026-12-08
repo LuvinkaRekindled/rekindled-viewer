@@ -27,6 +27,7 @@
 #include "linden_common.h"
 
 #include "llapp.h"
+#include "rkdiskqueue.h"
 
 #include <cstdlib>
 
@@ -680,6 +681,7 @@ void default_unix_signal_handler(int signum, siginfo_t *info, void *)
             {
                 LL_WARNS() << "Signal handler - Handling fatal signal!" << LL_ENDL;
             }
+            RKDiskQueue::crashDrain();      // <FS> the log lines still queued
 
             if (LLApp::isError())
             {

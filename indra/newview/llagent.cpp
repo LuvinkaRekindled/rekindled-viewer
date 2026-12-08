@@ -1136,8 +1136,27 @@ void LLAgent::standUp()
     if ( (!rlv_handler_t::isEnabled()) || (RlvActions::canStand()) )
     {
         setControlFlags(AGENT_CONTROL_STAND_UP);
+        clearGroundSit();       // <FS> a ground sit is ended here, not only when the region says so
     }
 // [/RLVa:KB]
+}
+
+// <FS> The viewer takes the ground sit animation as "sitting" (processSingleAnimationStateChange: sitDown(true / false)) and ends it when the region stops that animation. After a teleport the new region does not
+// think the agent sits, so it never does: the avatar stayed sitting, the stand up request did nothing, and only sitting on an object and standing up ended it (stock does the same). Without a seat the state is the
+// viewer's own to end. An object seat is left to the region and teleportCore's getOffObject.
+void LLAgent::clearGroundSit()
+{
+    if (!isAgentAvatarValid() || gAgentAvatarp->getParent() || !gAgentAvatarp->isSitting())
+    {
+        return;
+    }
+    sendAnimationRequest(ANIM_AGENT_SIT_GROUND_CONSTRAINED, ANIM_REQUEST_STOP);
+    gAgentAvatarp->mSignaledAnimations.erase(ANIM_AGENT_SIT_GROUND_CONSTRAINED);
+    gAgentAvatarp->processAnimationStateChanges();      // (playing and no longer signalled: it is stopped, and sitDown(false) follows)
+    if (gAgentAvatarp->isSitting())
+    {
+        gAgentAvatarp->sitDown(false);                  // (marked sitting with the animation already gone)
+    }
 }
 
 void LLAgent::changeParcels()
@@ -4796,6 +4815,11 @@ bool LLAgent::teleportCore(bool is_local)
     if (isAgentAvatarValid() && gAgentAvatarp->getParent() && gAgentAvatarp->isSitting())
     {
         gAgentAvatarp->getOffObject();
+    }
+    // <FS> and from a ground sit, which has no seat: arriving still marked as sitting could not be ended afterwards (see clearGroundSit)
+    else if (isAgentAvatarValid() && gAgentAvatarp->isSitting())
+    {
+        standUp();
     }
 
 #if 0

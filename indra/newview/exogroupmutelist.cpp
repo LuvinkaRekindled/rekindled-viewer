@@ -18,6 +18,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 
 #include "exogroupmutelist.h"
 #include "llagent.h"
@@ -97,6 +98,7 @@ void exoGroupMuteList::remove(const LLUUID& group)
 
 bool exoGroupMuteList::loadMuteList()
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::string path = getFilePath();
     if (!LLFile::isfile(path))
     {
@@ -128,7 +130,7 @@ bool exoGroupMuteList::saveMuteList()
         data.append(it);
     }
 
-    llofstream file(getFilePath().c_str());
+    RKQueuedFile file(getFilePath());
     if (!file.is_open())
     {
         LL_WARNS("GroupMute") << "Unable to save group muting list!" << LL_ENDL;

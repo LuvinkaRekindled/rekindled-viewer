@@ -70,6 +70,7 @@ public:
 
     static void         initClass(const std::string& avatar_file_name, const std::string& skeleton_file_name); // initializes static members
     static void         initClass();
+    static void         loadAhead();     // <FS> after initClass: the body meshes and the mask images, on a background thread
     static void         cleanupClass(); // Cleanup data that's only init'd once per class.
     virtual void        initInstance(); // Called after construction to initialize the instance.
     S32                 mInitFlags{ 0 };

@@ -27,6 +27,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "lldrawpoolbump.h"
+#include "rkreadahead.h"
 #include "rkdiag.h"
 
 #include "llstl.h"
@@ -115,19 +116,18 @@ void LLStandardBumpmap::addstandard()
     gStandardBumpmapList[LLStandardBumpmap::sStandardBumpmapCount++] = LLStandardBumpmap("Darkness");   // BE_DARKNESS
 
     std::string file_name = gDirUtilp->getExpandedFilename( LL_PATH_APP_SETTINGS, "std_bump.ini" );
-    LLFILE* file = LLFile::fopen( file_name, "rt" );     /*Flawfinder: ignore*/
-    if( !file )
+    RKReadAheadFile file(file_name);
+    if( !file.is_open() )
     {
         LL_WARNS() << "Could not open std_bump <" << file_name << ">" << LL_ENDL;
         return;
     }
 
     S32 file_version = 0;
-
-    S32 fields_read = fscanf( file, "LLStandardBumpmap version %d", &file_version );
-    if( fields_read != 1 )
+    std::string line;
+    std::getline(file, line);
+    if( sscanf( line.c_str(), "LLStandardBumpmap version %d", &file_version ) != 1 )
     {
-        fclose( file ); // <FS:ND/> Do not leak teh file handle.
         LL_WARNS() << "Bad LLStandardBumpmap header" << LL_ENDL;
         return;
     }
@@ -135,25 +135,22 @@ void LLStandardBumpmap::addstandard()
     if( file_version > STD_BUMP_LATEST_FILE_VERSION )
     {
         LL_WARNS() << "LLStandardBumpmap has newer version (" << file_version << ") than viewer (" << STD_BUMP_LATEST_FILE_VERSION << ")" << LL_ENDL;
-        fclose( file ); // <FS:ND/> Do not leak the file handle
         return;
     }
 
-    while( !feof(file) && (LLStandardBumpmap::sStandardBumpmapCount < (U32)TEM_BUMPMAP_COUNT) )
+    while( (LLStandardBumpmap::sStandardBumpmapCount < (U32)TEM_BUMPMAP_COUNT) && std::getline(file, line) )
     {
         // *NOTE: This buffer size is hard coded into scanf() below.
         char label[2048] = "";  /* Flawfinder: ignore */
         char bump_image_id[2048] = "";  /* Flawfinder: ignore */
-        fields_read = fscanf(   /* Flawfinder: ignore */
-            file, "\n%2047s %2047s", label, bump_image_id);
+        const S32 fields_read = sscanf( line.c_str(), "%2047s %2047s", label, bump_image_id);    /* Flawfinder: ignore */
         if( EOF == fields_read )
         {
-            break;
+            continue;       // an empty line
         }
         if( fields_read != 2 )
         {
             LL_WARNS() << "Bad LLStandardBumpmap entry" << LL_ENDL;
-            fclose( file ); // <FS:ND/> Do not leak the file handle
             return;
         }
 
@@ -166,8 +163,6 @@ void LLStandardBumpmap::addstandard()
         gStandardBumpmapList[LLStandardBumpmap::sStandardBumpmapCount].mImage->forceToSaveRawImage(0, 30.f) ;
         LLStandardBumpmap::sStandardBumpmapCount++;
     }
-
-    fclose( file );
 }
 
 // static

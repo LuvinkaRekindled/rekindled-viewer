@@ -479,6 +479,8 @@ public:
     void            standUp();
     /// @brief ground-sit at agent's current position
     void            sitDown();
+    // <FS> ends the viewer's own ground sit state without waiting for the region (a ground sit has no seat: after a teleport the region does not think the agent sits, so its "stop sitting" never comes)
+    void            clearGroundSit();
 
     // <FS:Ansariel> FIRE-1568: Fix sit on AFK issues (standing up when sitting before)
     void            setIsAfkSitting(bool sitting) { mAfkSitting = sitting; }

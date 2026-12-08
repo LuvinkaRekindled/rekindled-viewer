@@ -25,8 +25,10 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 
 #include "fsgrouptitleregionmgr.h"
+#include "rkreadahead.h"
 
 #include "llagent.h"
 #include "lldir.h"
@@ -85,6 +87,7 @@ std::string FSGroupTitleRegionMgr::getFilename() const
 
 void FSGroupTitleRegionMgr::loadFromDisk()
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     if (mLoginRetryTimer)
     {
         delete mLoginRetryTimer;
@@ -105,7 +108,7 @@ void FSGroupTitleRegionMgr::loadFromDisk()
         return;
     }
 
-    llifstream file(filename.c_str());
+    RKReadAheadFile file(filename);
     if (!file.is_open())
     {
         LL_INFOS() << "No region group titles file found at: " << filename << LL_ENDL;
@@ -195,7 +198,7 @@ void FSGroupTitleRegionMgr::saveToDisk()
     data["default_role_id"]    = mDefaultRoleID;
     data["assignments"]        = assignments;
 
-    llofstream file(filename.c_str());
+    RKQueuedFile file(filename);
     if (!file.is_open())
     {
         LL_WARNS() << "Could not open file for writing: " << filename << LL_ENDL;

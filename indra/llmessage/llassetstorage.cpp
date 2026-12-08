@@ -43,6 +43,7 @@
 #include "message.h"
 #include "llxfermanager.h"
 #include "llfilesystem.h"
+#include "workqueue.h"
 #include "lldbstrings.h"
 
 #include "lltransfersourceasset.h"
@@ -441,37 +442,72 @@ bool LLAssetStorage::hasLocalAsset(const LLUUID &uuid, const LLAssetType::EType 
     return LLFileSystem::getExists(uuid, type);
 }
 
-bool LLAssetStorage::findInCacheAndInvokeCallback(const LLUUID& uuid, LLAssetType::EType type,
-                                                      LLGetAssetCallback callback, void *user_data)
+namespace
 {
-    if (user_data)
-    {
-        // The *user_data should not be passed without a callback to clean it up.
-        llassert(callback != NULL);
-    }
+// <FS> a cache file looked for and read on a background thread; the answer (null: not cached) comes back on the main loop. Without the pool (shutting down) it is done here
+typedef std::shared_ptr<std::vector<U8>> RKCacheBytes;
 
-    bool exists = LLFileSystem::getExists(uuid, type);
-    if (exists)
+void rk_read_cache_file(const LLUUID& uuid, LLAssetType::EType type, std::function<void(RKCacheBytes)> done)
+{
+    auto work = [uuid, type]()
     {
-        LL_PROFILE_ZONE_SCOPED;
-        LLFileSystem file(uuid, type);
-        U32 size = file.getSize();
-        if (size > 0)
+        RKCacheBytes data = std::make_shared<std::vector<U8>>();
+        return LLFileSystem::readWhole(uuid, type, *data) ? data : RKCacheBytes();
+    };
+    LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop");
+    LL::WorkQueue::ptr_t general_queue = LL::WorkQueue::getInstance("General");
+    if (!main_queue || !general_queue || !main_queue->postTo(general_queue, decltype(work)(work), decltype(done)(done)))    // temporaries, as the queue wants them; the originals serve the fallback
+    {
+        done(work());
+    }
+}
+}
+
+void LLAssetStorage::readCachedForDownloads(const LLUUID& uuid, LLAssetType::EType type)
+{
+    rk_read_cache_file(uuid, type, [uuid, type](RKCacheBytes data)
+    {
+        if (!gAssetStorage || gAssetStorage->mShutDown)
         {
-            // we've already got the file
-            if (callback)
-            {
-                callback(uuid, type, user_data, LL_ERR_NOERR, LLExtStat::CACHE_CACHED);
-            }
-            return true;
+            return;     // (the shutdown has answered the waiting requests)
+        }
+        if (data)
+        {
+            LLFileSystem::Staged staged(uuid, type, data->data(), (S32)data->size());
+            removeAndCallbackPendingDownloads(uuid, type, uuid, type, LL_ERR_NOERR, LLExtStat::CACHE_CACHED, 0);
         }
         else
         {
-            LL_WARNS("AssetStorage") << "Asset vfile " << uuid << ":" << type
-                                     << " found in static cache with bad size " << file.getSize() << ", ignoring" << LL_ENDL;
+            gAssetStorage->fetchPendingDownloads(uuid, type);
+        }
+    });
+}
+
+void LLAssetStorage::fetchPendingDownloads(const LLUUID& uuid, LLAssetType::EType type)
+{
+    // not cached: the requests that waited for the look are queued again, the first of them fetching
+    LLFileSystem::Timed timed(LLFileSystem::TIMED_REQUEST);
+    std::vector<LLAssetRequest*> waiting;
+    for (request_list_t::iterator iter = mPendingDownloads.begin(); iter != mPendingDownloads.end(); )
+    {
+        LLAssetRequest* request = *iter;
+        if (request->getType() == type && request->getUUID() == uuid)
+        {
+            waiting.push_back(request);
+            iter = mPendingDownloads.erase(iter);
+        }
+        else
+        {
+            ++iter;
         }
     }
-    return false;
+    bool duplicate = false;
+    for (LLAssetRequest* request : waiting)
+    {
+        _queueDataRequest(uuid, type, request->mDownCallback, request->mUserData, duplicate, request->mIsPriority);
+        duplicate = true;
+        delete request;
+    }
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -520,66 +556,35 @@ void LLAssetStorage::getAssetData(const LLUUID uuid,
         return;
     }
 
-    if (findInCacheAndInvokeCallback(uuid,type,callback,user_data))
+    LLFileSystem::Timed timed(LLFileSystem::TIMED_REQUEST);
+
+    // <FS> until the cache has been looked at, the request waits in mPendingDownloads like a download, so a second one for the same asset joins it
+    bool duplicate = false;
+    // check to see if there's a pending request for this uuid already
+    for (request_list_t::iterator iter = mPendingDownloads.begin();
+         iter != mPendingDownloads.end(); ++iter )
     {
-        LL_DEBUGS("AssetStorage") << "ASSET_TRACE asset " << uuid << " found in cache" << LL_ENDL;
-        return;
-    }
-
-    bool exists = LLFileSystem::getExists(uuid, type);
-    LLFileSystem file(uuid, type);
-    U32 size = exists ? file.getSize() : 0;
-
-    if (size > 0)
-    {
-        LL_PROFILE_ZONE_NAMED("gad - file in cache");
-        // we've already got the file
-        // theoretically, partial files w/o a pending request shouldn't happen
-        // unless there's a weird error
-        if (callback)
+        LLAssetRequest  *tmp = *iter;
+        if ((type == tmp->getType()) && (uuid == tmp->getUUID()))
         {
-            callback(uuid, type, user_data, LL_ERR_NOERR, LLExtStat::CACHE_CACHED);
-        }
-
-        LL_DEBUGS("AssetStorage") << "ASSET_TRACE asset " << uuid << " found in cache" << LL_ENDL;
-    }
-    else
-    {
-        if (exists)
-        {
-            LL_WARNS("AssetStorage") << "Asset vfile " << uuid << ":" << type << " found with bad size " << file.getSize() << ", removing" << LL_ENDL;
-            file.remove();
-        }
-
-        bool duplicate = false;
-        LL_PROFILE_ZONE_NAMED("gad - check pending downloads");
-        // check to see if there's a pending download of this uuid already
-        for (request_list_t::iterator iter = mPendingDownloads.begin();
-             iter != mPendingDownloads.end(); ++iter )
-        {
-            LLAssetRequest  *tmp = *iter;
-            if ((type == tmp->getType()) && (uuid == tmp->getUUID()))
+            if (callback == tmp->mDownCallback && user_data == tmp->mUserData)
             {
-                if (callback == tmp->mDownCallback && user_data == tmp->mUserData)
-                {
-                    // this is a duplicate from the same subsystem - throw it away
-                    LL_DEBUGS("AssetStorage") << "Discarding duplicate request for asset " << uuid
-                                             << "." << LLAssetType::lookup(type) << LL_ENDL;
-                    return;
-                }
-
-                // this is a duplicate request
-                // queue the request, but don't actually ask for it again
-                duplicate = true;
+                // this is a duplicate from the same subsystem - throw it away
+                LL_DEBUGS("AssetStorage") << "Discarding duplicate request for asset " << uuid
+                                         << "." << LLAssetType::lookup(type) << LL_ENDL;
+                return;
             }
-        }
-        if (duplicate)
-        {
-            LL_DEBUGS("AssetStorage") << "Adding additional non-duplicate request for asset " << uuid
-                                      << "." << LLAssetType::lookup(type) << LL_ENDL;
-        }
 
-        _queueDataRequest(uuid, type, callback, user_data, duplicate, is_priority);
+            // this is a duplicate request
+            // queue the request, but don't actually ask for it again
+            duplicate = true;
+        }
+    }
+
+    _queueDataRequest(uuid, type, callback, user_data, true, is_priority);     // (true: it waits in the list, nothing is fetched for it here)
+    if (!duplicate)
+    {
+        readCachedForDownloads(uuid, type);
     }
 }
 
@@ -592,6 +597,7 @@ void LLAssetStorage::removeAndCallbackPendingDownloads(const LLUUID& file_id, LL
     // find and callback ALL pending requests for this UUID
     // SJB: We process the callbacks in reverse order, I do not know if this is important,
     //      but I didn't want to mess with it.
+    LLFileSystem::Timed timed(LLFileSystem::TIMED_REQUEST);
     request_list_t requests;
     for (request_list_t::iterator iter = gAssetStorage->mPendingDownloads.begin();
          iter != gAssetStorage->mPendingDownloads.end();  )
@@ -718,78 +724,96 @@ void LLAssetStorage::getEstateAsset(
         return;
     }
 
-    // Try static first.
-    if (findInCacheAndInvokeCallback(asset_id,atype,callback,user_data))
-    {
-        return;
-    }
+    LLFileSystem::Timed timed(LLFileSystem::TIMED_REQUEST);
 
-    bool exists = LLFileSystem::getExists(asset_id, atype);
-    LLFileSystem file(asset_id, atype);
-    U32 size = exists ? file.getSize() : 0;
-
-    if (size > 0)
+    rk_read_cache_file(asset_id, atype, [object_sim, agent_id, session_id, asset_id, atype, etype, callback, user_data, is_priority](RKCacheBytes data)
     {
-        // we've already got the file
-        // theoretically, partial files w/o a pending request shouldn't happen
-        // unless there's a weird error
-        if (callback)
+        if (!gAssetStorage || gAssetStorage->mShutDown)
         {
+            return;
+        }
+        LLFileSystem::Timed answer(LLFileSystem::TIMED_REQUEST);
+        if (!data)
+        {
+            gAssetStorage->startEstateTransfer(object_sim, agent_id, session_id, asset_id, atype, etype, callback, user_data, is_priority);
+        }
+        else if (callback)
+        {
+            LLFileSystem::Staged staged(asset_id, atype, data->data(), (S32)data->size());
             callback(asset_id, atype, user_data, LL_ERR_NOERR, LLExtStat::CACHE_CACHED);
         }
+    });
+}
+
+void LLAssetStorage::startEstateTransfer(const LLHost &object_sim, const LLUUID &agent_id, const LLUUID &session_id, const LLUUID &asset_id, LLAssetType::EType atype, EstateAssetType etype,
+                                         LLGetAssetCallback callback, void *user_data, bool is_priority)
+{
+    // See whether we should talk to the object's originating sim, or the upstream provider.
+    LLHost source_host;
+    if (object_sim.isOk())
+    {
+        source_host = object_sim;
     }
     else
     {
-        if (exists)
-        {
-            LL_WARNS("AssetStorage") << "Asset vfile " << asset_id << ":" << atype << " found with bad size " << file.getSize() << ", removing" << LL_ENDL;
-            file.remove();
-        }
+        source_host = mUpstreamHost;
+    }
+    if (source_host.isOk())
+    {
+        // stash the callback info so we can find it after we get the response message
+        LLEstateAssetRequest req(asset_id, atype, etype);
+        req.mDownCallback = callback;
+        req.mUserData = user_data;
+        req.mIsPriority = is_priority;
 
-        // See whether we should talk to the object's originating sim, or the upstream provider.
-        LLHost source_host;
-        if (object_sim.isOk())
-        {
-            source_host = object_sim;
-        }
-        else
-        {
-            source_host = mUpstreamHost;
-        }
-        if (source_host.isOk())
-        {
-            // stash the callback info so we can find it after we get the response message
-            LLEstateAssetRequest req(asset_id, atype, etype);
-            req.mDownCallback = callback;
-            req.mUserData = user_data;
-            req.mIsPriority = is_priority;
+        // send request message to our upstream data provider
+        // Create a new asset transfer.
+        LLTransferSourceParamsEstate spe;
+        spe.setAgentSession(agent_id, session_id);
+        spe.setEstateAssetType(etype);
 
-            // send request message to our upstream data provider
-            // Create a new asset transfer.
-            LLTransferSourceParamsEstate spe;
-            spe.setAgentSession(agent_id, session_id);
-            spe.setEstateAssetType(etype);
+        // Set our destination file, and the completion callback.
+        LLTransferTargetParamsVFile tpvf;
+        tpvf.setAsset(asset_id, atype);
+        tpvf.setCallback(downloadEstateAssetCompleteCallback, req);
 
-            // Set our destination file, and the completion callback.
-            LLTransferTargetParamsVFile tpvf;
-            tpvf.setAsset(asset_id, atype);
-            tpvf.setCallback(downloadEstateAssetCompleteCallback, req);
-
-            LL_DEBUGS("AssetStorage") << "Starting transfer for " << asset_id << LL_ENDL;
-            LLTransferTargetChannel *ttcp = gTransferManager.getTargetChannel(source_host, LLTCT_ASSET);
-            ttcp->requestTransfer(spe, tpvf, 100.f + (is_priority ? 1.f : 0.f));
-        }
-        else
+        LL_DEBUGS("AssetStorage") << "Starting transfer for " << asset_id << LL_ENDL;
+        LLTransferTargetChannel *ttcp = gTransferManager.getTargetChannel(source_host, LLTCT_ASSET);
+        ttcp->requestTransfer(spe, tpvf, 100.f + (is_priority ? 1.f : 0.f));
+    }
+    else
+    {
+        // uh-oh, we shouldn't have gotten here
+        LL_WARNS("AssetStorage") << "Attempt to move asset data request upstream w/o valid upstream provider" << LL_ENDL;
+        if (callback)
         {
-            // uh-oh, we shouldn't have gotten here
-            LL_WARNS("AssetStorage") << "Attempt to move asset data request upstream w/o valid upstream provider" << LL_ENDL;
-            if (callback)
-            {
-                add(sFailedDownloadCount, 1);
-                callback(asset_id, atype, user_data, LL_ERR_CIRCUIT_GONE, LLExtStat::NO_UPSTREAM);
-            }
+            add(sFailedDownloadCount, 1);
+            callback(asset_id, atype, user_data, LL_ERR_CIRCUIT_GONE, LLExtStat::NO_UPSTREAM);
         }
     }
+}
+
+// static
+void LLAssetStorage::answerTransfer(const LLUUID& uuid, LLAssetType::EType type, LLGetAssetCallback callback, void *user_data, LLExtStat ext_status)
+{
+    rk_read_cache_file(uuid, type, [uuid, type, callback, user_data, ext_status](RKCacheBytes data)
+    {
+        if (!gAssetStorage || gAssetStorage->mShutDown || !callback)
+        {
+            return;
+        }
+        LLFileSystem::Timed answer(LLFileSystem::TIMED_REQUEST);
+        if (!data)
+        {
+            // we might have gotten a zero-size file
+            LL_WARNS("AssetStorage") << "downloadCompleteCallback has non-existent or zero-size asset!" << LL_ENDL;
+            add(sFailedDownloadCount, 1);
+            callback(uuid, type, user_data, LL_ERR_ASSET_REQUEST_NOT_IN_DATABASE, ext_status);
+            return;
+        }
+        LLFileSystem::Staged staged(uuid, type, data->data(), (S32)data->size());
+        callback(uuid, type, user_data, LL_ERR_NOERR, ext_status);
+    });
 }
 
 void LLAssetStorage::downloadEstateAssetCompleteCallback(
@@ -813,25 +837,16 @@ void LLAssetStorage::downloadEstateAssetCompleteCallback(
         return;
     }
 
+    LLFileSystem::Timed timed(LLFileSystem::TIMED_REQUEST);
     req->setUUID(file_id);
     req->setType(file_type);
-    if (LL_ERR_NOERR == result)
+    if (result == LL_ERR_NOERR)
     {
-        // we might have gotten a zero-size file
-        LLFileSystem vfile(req->getUUID(), req->getAType());
-        if (vfile.getSize() <= 0)
-        {
-            LL_WARNS("AssetStorage") << "downloadCompleteCallback has non-existent or zero-size asset!" << LL_ENDL;
-
-            result = LL_ERR_ASSET_REQUEST_NOT_IN_DATABASE;
-            vfile.remove();
-        }
+        answerTransfer(req->getUUID(), req->getAType(), req->mDownCallback, req->mUserData, ext_status);     // (req is freed when this returns)
+        return;
     }
 
-    if (result != LL_ERR_NOERR)
-    {
-        add(sFailedDownloadCount, 1);
-    }
+    add(sFailedDownloadCount, 1);
     req->mDownCallback(req->getUUID(), req->getAType(), req->mUserData, result, ext_status);
 }
 
@@ -850,91 +865,86 @@ void LLAssetStorage::getInvItemAsset(
 {
     LL_DEBUGS() << "LLAssetStorage::getInvItemAsset() - " << asset_id << "," << LLAssetType::lookup(atype) << LL_ENDL;
 
-    bool exists = false;
-    U32 size = 0;
+    LLFileSystem::Timed timed(LLFileSystem::TIMED_REQUEST);
 
-    if(asset_id.notNull())
+    if (asset_id.isNull())
     {
-        if (findInCacheAndInvokeCallback( asset_id, atype, callback, user_data))
+        startInvItemTransfer(object_sim, agent_id, session_id, owner_id, task_id, item_id, asset_id, atype, callback, user_data, is_priority);
+        return;
+    }
+
+    rk_read_cache_file(asset_id, atype, [object_sim, agent_id, session_id, owner_id, task_id, item_id, asset_id, atype, callback, user_data, is_priority](RKCacheBytes data)
+    {
+        if (!gAssetStorage || gAssetStorage->mShutDown)
         {
             return;
         }
-
-        exists = LLFileSystem::getExists(asset_id, atype);
-        LLFileSystem file(asset_id, atype);
-        size = exists ? file.getSize() : 0;
-        if(exists && size < 1)
+        LLFileSystem::Timed answer(LLFileSystem::TIMED_REQUEST);
+        if (!data)
         {
-            LL_WARNS("AssetStorage") << "Asset vfile " << asset_id << ":" << atype << " found with bad size " << file.getSize() << ", removing" << LL_ENDL;
-            file.remove();
+            gAssetStorage->startInvItemTransfer(object_sim, agent_id, session_id, owner_id, task_id, item_id, asset_id, atype, callback, user_data, is_priority);
         }
-
-    }
-
-    if (size > 0)
-    {
-        // we've already got the file
-        // theoretically, partial files w/o a pending request shouldn't happen
-        // unless there's a weird error
-        if (callback)
+        else if (callback)
         {
+            LLFileSystem::Staged staged(asset_id, atype, data->data(), (S32)data->size());
             callback(asset_id, atype, user_data, LL_ERR_NOERR, LLExtStat::CACHE_CACHED);
         }
+    });
+}
+
+void LLAssetStorage::startInvItemTransfer(const LLHost &object_sim, const LLUUID &agent_id, const LLUUID &session_id, const LLUUID &owner_id, const LLUUID &task_id, const LLUUID &item_id,
+                                          const LLUUID &asset_id, LLAssetType::EType atype, LLGetAssetCallback callback, void *user_data, bool is_priority)
+{
+    // See whether we should talk to the object's originating sim,
+    // or the upstream provider.
+    LLHost source_host;
+    if (object_sim.isOk())
+    {
+        source_host = object_sim;
     }
     else
     {
-        // See whether we should talk to the object's originating sim,
-        // or the upstream provider.
-        LLHost source_host;
-        if (object_sim.isOk())
-        {
-            source_host = object_sim;
-        }
-        else
-        {
-            source_host = mUpstreamHost;
-        }
-        if (source_host.isOk())
-        {
-            // stash the callback info so we can find it after we get the response message
-            LLInvItemRequest req(asset_id, atype);
-            req.mDownCallback = callback;
-            req.mUserData = user_data;
-            req.mIsPriority = is_priority;
+        source_host = mUpstreamHost;
+    }
+    if (source_host.isOk())
+    {
+        // stash the callback info so we can find it after we get the response message
+        LLInvItemRequest req(asset_id, atype);
+        req.mDownCallback = callback;
+        req.mUserData = user_data;
+        req.mIsPriority = is_priority;
 
-            // send request message to our upstream data provider
-            // Create a new asset transfer.
-            LLTransferSourceParamsInvItem spi;
-            spi.setAgentSession(agent_id, session_id);
-            spi.setInvItem(owner_id, task_id, item_id);
-            spi.setAsset(asset_id, atype);
+        // send request message to our upstream data provider
+        // Create a new asset transfer.
+        LLTransferSourceParamsInvItem spi;
+        spi.setAgentSession(agent_id, session_id);
+        spi.setInvItem(owner_id, task_id, item_id);
+        spi.setAsset(asset_id, atype);
 
-            LL_DEBUGS("ViewerAsset") << "requesting inv item id " << item_id << " asset_id " << asset_id << " type " << LLAssetType::lookup(atype) << LL_ENDL;
+        LL_DEBUGS("ViewerAsset") << "requesting inv item id " << item_id << " asset_id " << asset_id << " type " << LLAssetType::lookup(atype) << LL_ENDL;
 
-            // Set our destination file, and the completion callback.
-            LLTransferTargetParamsVFile tpvf;
-            tpvf.setAsset(asset_id, atype);
-            tpvf.setCallback(downloadInvItemCompleteCallback, req);
+        // Set our destination file, and the completion callback.
+        LLTransferTargetParamsVFile tpvf;
+        tpvf.setAsset(asset_id, atype);
+        tpvf.setCallback(downloadInvItemCompleteCallback, req);
 
-            LL_DEBUGS("AssetStorage") << "Starting transfer for inventory asset "
-                                      << item_id << " owned by " << owner_id << "," << task_id
-                                      << LL_ENDL;
-            LLTransferTargetChannel *ttcp = gTransferManager.getTargetChannel(source_host, LLTCT_ASSET);
-            ttcp->requestTransfer(spi, tpvf, 100.f + (is_priority ? 1.f : 0.f));
-        }
-        else
+        LL_DEBUGS("AssetStorage") << "Starting transfer for inventory asset "
+                                  << item_id << " owned by " << owner_id << "," << task_id
+                                  << LL_ENDL;
+        LLTransferTargetChannel *ttcp = gTransferManager.getTargetChannel(source_host, LLTCT_ASSET);
+        ttcp->requestTransfer(spi, tpvf, 100.f + (is_priority ? 1.f : 0.f));
+    }
+    else
+    {
+        // uh-oh, we shouldn't have gotten here
+        LL_WARNS("AssetStorage") << "Attempt to move asset data request upstream w/o valid upstream provider" << LL_ENDL;
+        if (callback)
         {
-            // uh-oh, we shouldn't have gotten here
-            LL_WARNS("AssetStorage") << "Attempt to move asset data request upstream w/o valid upstream provider" << LL_ENDL;
-            if (callback)
-            {
-                add(sFailedDownloadCount, 1);
-                callback(asset_id, atype, user_data, LL_ERR_CIRCUIT_GONE, LLExtStat::NO_UPSTREAM);
-            }
+            add(sFailedDownloadCount, 1);
+            callback(asset_id, atype, user_data, LL_ERR_CIRCUIT_GONE, LLExtStat::NO_UPSTREAM);
         }
     }
 }
-
 
 void LLAssetStorage::downloadInvItemCompleteCallback(
     S32 result,
@@ -956,29 +966,20 @@ void LLAssetStorage::downloadInvItemCompleteCallback(
         return;
     }
 
+    LLFileSystem::Timed timed(LLFileSystem::TIMED_REQUEST);
     req->setUUID(file_id);
     req->setType(file_type);
-    if (LL_ERR_NOERR == result)
+    if (result == LL_ERR_NOERR)
     {
-        // we might have gotten a zero-size file
-        LLFileSystem vfile(req->getUUID(), req->getType());
-        if (vfile.getSize() <= 0)
-        {
-            LL_WARNS("AssetStorage") << "downloadCompleteCallback has non-existent or zero-size asset!" << LL_ENDL;
-
-            result = LL_ERR_ASSET_REQUEST_NOT_IN_DATABASE;
-            vfile.remove();
-        }
+        answerTransfer(req->getUUID(), req->getType(), req->mDownCallback, req->mUserData, ext_status);      // (req is freed when this returns)
+        return;
     }
 
-    if (result != LL_ERR_NOERR)
-    {
-        add(sFailedDownloadCount, 1);
-    }
+    add(sFailedDownloadCount, 1);
     req->mDownCallback(req->getUUID(), req->getType(), req->mUserData, result, ext_status);
 }
 
-/////////////////////////////////////////////////////////////////////////////////////////////////////////////////
+///////////////////////////////////////////////////////////////////////////
 // Store routines
 /////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -1341,99 +1342,6 @@ const char* LLAssetStorage::getErrorString(S32 status)
         default:
             return "Unknown status";
     }
-}
-
-void LLAssetStorage::getAssetData(const LLUUID uuid,
-                                  LLAssetType::EType type,
-                                  void (*callback)(const char*,
-                                                   const LLUUID&,
-                                                   void *,
-                                                   S32,
-                                                   LLExtStat),
-                                  void *user_data,
-                                  bool is_priority)
-{
-    // check for duplicates here, since we're about to fool the normal duplicate checker
-    for (request_list_t::iterator iter = mPendingDownloads.begin();
-         iter != mPendingDownloads.end();  )
-    {
-        LLAssetRequest* tmp = *iter++;
-
-        auto cbptr = tmp->mDownCallback.target<void(*)(const LLUUID &, LLAssetType::EType, void *, S32, LLExtStat)>();
-
-        if (type == tmp->getType() &&
-            uuid == tmp->getUUID() &&
-            (cbptr && (*cbptr == legacyGetDataCallback)) &&
-            callback == ((LLLegacyAssetRequest *)tmp->mUserData)->mDownCallback &&
-            user_data == ((LLLegacyAssetRequest *)tmp->mUserData)->mUserData)
-        {
-            // this is a duplicate from the same subsystem - throw it away
-            LL_DEBUGS("AssetStorage") << "Discarding duplicate request for UUID " << uuid << LL_ENDL;
-            return;
-        }
-    }
-
-
-    LLLegacyAssetRequest *legacy = new LLLegacyAssetRequest;
-
-    legacy->mDownCallback = callback;
-    legacy->mUserData = user_data;
-
-    getAssetData(uuid, type, legacyGetDataCallback, (void **)legacy,
-                 is_priority);
-}
-
-// static
-void LLAssetStorage::legacyGetDataCallback(const LLUUID &uuid,
-                                           LLAssetType::EType type,
-                                           void *user_data,
-                                           S32 status,
-                                           LLExtStat ext_status)
-{
-    LLLegacyAssetRequest *legacy = (LLLegacyAssetRequest *)user_data;
-    std::string filename;
-
-    // Check if the asset is marked toxic, and don't load bad stuff
-    bool toxic = gAssetStorage->isAssetToxic( uuid );
-
-    if ( !status
-         && !toxic )
-    {
-        LLFileSystem file(uuid, type);
-
-        std::string uuid_str;
-
-        uuid.toString(uuid_str);
-        filename = llformat("%s.%s",gDirUtilp->getExpandedFilename(LL_PATH_CACHE,uuid_str).c_str(),LLAssetType::lookup(type));
-
-        LLFILE* fp = LLFile::fopen(filename, "wb");     /* Flawfinder: ignore */
-        if (fp)
-        {
-            const S32 buf_size = 65536;
-            U8 copy_buf[buf_size];
-            while (file.read(copy_buf, buf_size))   /* Flawfinder: ignore */
-            {
-                if (fwrite(copy_buf, file.getLastBytesRead(), 1, fp) < 1)
-                {
-                    // return a bad file error if we can't write the whole thing
-                    status = LL_ERR_CANNOT_OPEN_FILE;
-                }
-            }
-
-            fclose(fp);
-        }
-        else
-        {
-            status = LL_ERR_CANNOT_OPEN_FILE;
-        }
-    }
-
-    if (status != LL_ERR_NOERR)
-    {
-        add(sFailedDownloadCount, 1);
-    }
-    legacy->mDownCallback(filename.c_str(), uuid, legacy->mUserData, status, ext_status);
-    delete legacy;
 }
 
 // static

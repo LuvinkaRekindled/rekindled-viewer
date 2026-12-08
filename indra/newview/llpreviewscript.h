@@ -127,7 +127,7 @@ public:
     // NaCl End
     void            makeEditorPristine();
     bool            loadScriptText(const std::string& filename);
-    bool            writeToFile(const std::string& filename, bool unprocessed);
+    bool            writeToFile(const std::string& filename, bool unprocessed, bool queued = false);
     void            sync();
 
     // <FS:Ansariel> FIRE-7514: Script in external editor needs to be saved twice

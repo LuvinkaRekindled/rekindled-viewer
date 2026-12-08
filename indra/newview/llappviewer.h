@@ -160,6 +160,7 @@ public:
     void saveFinalSnapshot();
 
     void loadNameCache();
+    void readAheadNameCache();     // <FS> its files, read before the login needs them
     void saveNameCache();
 
     void removeMarkerFiles();

@@ -25,6 +25,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 #include "llpanelmaininventory.h"
 
 #include "llagent.h"
@@ -268,6 +269,7 @@ LLPanelMainInventory::LLPanelMainInventory(const LLPanel::Params& p)
 
 bool LLPanelMainInventory::postBuild()
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     gInventory.addObserver(this);
 
     // <FS:Zi> Inventory Collapse and Expand Buttons
@@ -516,7 +518,7 @@ LLPanelMainInventory::~LLPanelMainInventory( void )
     {
     // </FS:Ansariel>
     std::string filterSaveName(gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, FILTERS_FILENAME));
-    llofstream filtersFile(filterSaveName.c_str());
+    RKQueuedFile filtersFile(filterSaveName);
     if(!LLSDSerialize::toPrettyXML(filterRoot, filtersFile))
     {
         LL_WARNS() << "Could not write to filters save file " << filterSaveName << LL_ENDL;

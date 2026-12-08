@@ -24,6 +24,7 @@
  * $/LicenseInfo$
  */
 #include "llexperiencecache.h"
+#include "rkreadahead.h"
 
 #include "llavatarname.h"
 #include "llsdserialize.h"
@@ -108,7 +109,7 @@ void LLExperienceCache::initSingleton()
     // </FS:Ansariel>
 
     LL_INFOS("ExperienceCache") << "Loading " << mCacheFileName << LL_ENDL;
-    llifstream cache_stream(mCacheFileName.c_str());
+    RKReadAheadFile cache_stream(mCacheFileName);
 
     if (cache_stream.is_open())
     {

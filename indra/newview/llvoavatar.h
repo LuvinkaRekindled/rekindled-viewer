@@ -297,6 +297,8 @@ public:
     /*virtual*/ LLVector3d      getPosGlobalFromAgent(const LLVector3 &position);
     /*virtual*/ LLVector3       getPosAgentFromGlobal(const LLVector3d &position);
     virtual void                updateVisualParams();
+    // <FS> the part of updateVisualParams that takes over the shape's sex (and restarts the sit motion for it): also the handler of the sex change event, made on the main thread before the avatar's pose job
+    void                        updateSexChange();
 
 /**                    Inherited
  **                                                                            **
@@ -414,7 +416,6 @@ public:
     void            rebuildAttRows();
     void            markAttRowsStale() { mAttRowsRevision.store(~0u, std::memory_order_relaxed); }       // <FS> 2026-11-20: an attachment's flexible or animated flag, or its children, changed (LLViewerObject::parameterChanged, addChild, removeChild)
 
-    static void     sPalGpuFlush(U32 frame);        // <FS> PLAN-avatars-100.md D3 stage 3a (RK_VK_PALGPU=1): after the palette jobs, the main thread sends what the GPU needs to make the palettes (skin blocks, the frame's entries and world arrays)
     static void     sPalJobsJoin();                 // <FS> the palette jobs of the last batch run beside the rest of the idle (RK_VK_PALJOIN=0: the old joined launch): the main thread joins them here, before the frame count advances
     static void     sPalJobDone();                  // (the palette jobs of a batch are done: remember the joint touch serial; a joint touched after it makes the job's palettes suspect)
     static void     sPalJobWallNsAdd(U64 ns);       // (RK_VK_PALTIME: the wall time of the palette jobs of a batch)
@@ -754,11 +755,11 @@ private:
     bool        mMotionUpdateDeferred = false;
     F32         mFactsExpectSpeed = 0.f;        // (RK_VK_AVEVENTS_VERIFY: what updateCharacter would have made on this thread, for the job to compare)
     bool        mFactsExpectSit = false;
-    bool        mFactsInJob = false;            // <FS> step C: the speed and the ground sit fact are made at the start of the pool job (the row planned the job and no event is pending)
+    bool        mSpeedInJob = false;            // <FS> step C: the speed is made at the start of the pool job, after the front moves (the row planned the job)
+    bool        mFactsInJob = false;            // <FS> step C: the ground sit fact is made at the start of the pool job (the row planned the job and no event is pending)
     bool        mFrontPending = false;          // <FS> step B: the front moves are made at the start of the pool job (the row planned it)
     F64         mFrontTime = 0.0;               // (the frame time idleUpdate was called with)
     bool        mLedgerPending = false;         // the avatar's ledger (mAttLedger) holds writes from this frame's job: replayLedger makes them
-    bool        mBeginInJob = false;            // <FS> ownership map step 1a: the motion controller's begin (timing only: nothing loading, under the cap) is made by the pool job, not by updateCharacter
     bool        mBelowWaterDone = false;        // <FS> B3d: the pool job already worked out mBelowWater this frame
     U32         mWindFrame = 0xFFFFFFFFu;       // <FS> B3d: the frame the cloth wind state was last worked out (at draw)
     bool        mRootInJob = false;             // <FS> stage B3d: the root position and rotation are worked out at the start of the pool job (updateCharacter set it with the batch entry)
@@ -771,6 +772,10 @@ private:
     F32         mDeferredSpeed = 0.f;           // (the speed updateCharacter worked out, for the root update in the job)
     bool        mDeferredMatricesOnly = false; // <FS> hidden avatar: only its skeleton's world matrices are worked out on the worker (no pose blend)
     bool        mDeferredSitGroundConstrained = false;
+    bool        mAppearanceInJob = false;       // <FS> this frame's step of the appearance change is the pool job's (not your own avatar)
+    bool        mLipSyncInJob = false;          // <FS> the pool job made this frame's lip sync
+    void        applyAppearanceStep();
+    U32         mDeferredTurnFlags = 0;        // <FS> your own avatar turned in its job: the agent control flags the completion sets
     bool        mHoverDone = false;             // <FS> PLAN-avatars-100.md D2c: the pool job already added the ground sit hover offset (applyGroundSitHoverInJob); the completion writes nothing
     F32         mHoverZ = 0.f;                  // (the offset it added, for the completion's check)
     bool        mDeferredVisible = false;
@@ -1172,7 +1177,6 @@ public:
         // <FS> stage B3b: where this palette sits in the frame's shared palette list (rk_frame_palette): frame << 32 | float offset, ~0 none. A request that finds its frame needs no lock.
         mutable std::atomic<U64> mListSlot{ ~0ull };
         U32 mJobFor = 0xFFFFFFFFu;
-        bool mJobChecked = false;               // (RK_VK_PALJOB=2) the job's palette was compared with a rebuild at the first request
 
         // <FS> P1 step 3: the palette's id (0 = none yet): what a record names the palette by instead of a float offset in a frame's list; made at the first write into a list, given back with the entry
         mutable std::atomic<U32> mPaletteId{ 0 };

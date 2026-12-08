@@ -25,8 +25,10 @@
 */
 
 #include "llviewerprecompiledheaders.h" // must be first include
+#include "rkdiskqueue.h"
 
 #include "llnotificationstorage.h"
+#include "rkreadahead.h"
 
 #include <string>
 #include <map>
@@ -88,7 +90,7 @@ LLNotificationStorage::~LLNotificationStorage()
 bool LLNotificationStorage::writeNotifications(const LLSD& pNotificationData) const
 {
 
-    llofstream notifyFile(mFileName.c_str());
+    RKQueuedFile notifyFile(mFileName);
     bool didFileOpen = notifyFile.is_open();
 
     if (!didFileOpen)
@@ -106,6 +108,7 @@ bool LLNotificationStorage::writeNotifications(const LLSD& pNotificationData) co
 
 bool LLNotificationStorage::readNotifications(LLSD& pNotificationData, bool is_new_filename) const
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::string filename = is_new_filename? mFileName : mOldFileName;
 
     LL_INFOS("LLNotificationStorage") << "starting read '" << filename << "'" << LL_ENDL;
@@ -114,7 +117,7 @@ bool LLNotificationStorage::readNotifications(LLSD& pNotificationData, bool is_n
 
     pNotificationData.clear();
 
-    llifstream notifyFile(filename.c_str());
+    RKReadAheadFile notifyFile(filename);
     didFileRead = notifyFile.is_open();
     if (!didFileRead)
     {

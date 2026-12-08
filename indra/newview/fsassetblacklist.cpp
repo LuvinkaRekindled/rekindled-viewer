@@ -27,8 +27,10 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 
 #include "fsassetblacklist.h"
+#include "rkreadahead.h"
 
 #include "llaudioengine.h"
 #include "llsdserialize.h"
@@ -302,9 +304,10 @@ bool FSAssetBlacklist::addEntryToBlacklistMap(const LLUUID& id, LLAssetType::ETy
 
 void FSAssetBlacklist::loadBlacklist()
 {
-    if (gDirUtilp->fileExists(mBlacklistFileName))
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
+    if (RKReadAhead::exists(mBlacklistFileName))
     {
-        llifstream blacklist_data_stream(mBlacklistFileName.c_str());
+        RKReadAheadFile blacklist_data_stream(mBlacklistFileName);
         if (blacklist_data_stream.is_open())
         {
             LLSD data;
@@ -386,7 +389,7 @@ void FSAssetBlacklist::loadBlacklist()
 
 void FSAssetBlacklist::saveBlacklist()
 {
-    llofstream save_file(mBlacklistFileName.c_str());
+    RKQueuedFile save_file(mBlacklistFileName);
     LLSD savedata;
 
     for (const auto& [id, data] : mBlacklistData)

@@ -71,7 +71,8 @@ class LLSpatialPartition;
 class LLEventPump;
 class LLDataPacker;
 class LLDataPackerBinaryBuffer;
-class LLHost;
+#include "llhost.h"
+#include <memory>
 class LLBBox;
 class LLSpatialGroup;
 class LLDrawable;
@@ -116,7 +117,7 @@ public:
     ~LLViewerRegion();
 
     // Call this after you have the region name and handle.
-    void loadObjectCache();
+    void loadObjectCache();        // <FS> starts the read; applyObjectCache gets what was read
     void saveObjectCache();
 
     void sendMessage(); // Send the current message to this region's simulator
@@ -607,6 +608,13 @@ public:
     // a structure of size 2^14 = 16,000
     bool                                    mCacheLoaded;
     bool                                    mCacheDirty;
+    // <FS> the cache is read on its own thread; the simulator is told that we are ready when it is here
+    void applyObjectCache(const std::shared_ptr<struct RKObjectCacheLoad>& load);
+    void sendHandshakeReply();
+    bool                                    mCacheLoading = false;
+    U32                                     mCacheSerial = 0;       // a read is applied to the region that asked for it
+    bool                                    mReplyHandshake = false;
+    LLHost                                  mHandshakeHost;
     bool    mAlive;                 // can become false if circuit disconnects
     bool    mSimulatorFeaturesReceived;
     bool    mReleaseNotesRequested;

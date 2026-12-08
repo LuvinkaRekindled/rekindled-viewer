@@ -30,6 +30,8 @@
 
 #include "llappviewer.h"
 #include "llstartup.h"
+#include "rkreadahead.h"
+#include "lllogchat.h"
 
 #if LL_VELOPACK && LL_WINDOWS
 #include "llvelopack.h"
@@ -649,6 +651,37 @@ void set_flags_and_update_appearance()
 
 // Returns false to skip other idle processing. Should only return
 // true when all initialization done.
+// <FS> what the login reads of the account's own and cached files, by the names their loaders use
+static void rk_read_account_files_ahead(const std::string& settings_per_account)
+{
+    const std::string grid_id = LLGridManager::getInstance()->getGridId();
+    const std::string grid_lower = utf8str_tolower(LLDir::getScrubbedFileName(grid_id));
+    auto account = [](const std::string& name) { return gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, name); };
+    auto cache = [](const std::string& name) { return gDirUtilp->getExpandedFilename(LL_PATH_CACHE, name); };
+
+    RKReadAhead::request(settings_per_account);
+    RKReadAhead::request(account("asset_blacklist.xml"));
+    RKReadAhead::request(gDirUtilp->getLindenUserDir() + gDirUtilp->getDirDelimiter() + "url_history.xml");
+    RKReadAhead::request(account("typed_locations.txt"));
+    RKReadAhead::request(account("avatar_render_settings.xml"));
+    RKReadAhead::request(account("media_autoplay.xml"));
+    RKReadAhead::request(gDirUtilp->getLindenUserDir() + gDirUtilp->getDirDelimiter() + "local_environment_data.bin", true);
+    RKReadAhead::request(account("experience_events.xml"));
+    RKReadAhead::request(cache("experience_cache." + utf8str_tolower(grid_id) + ".xml"));
+    RKReadAhead::request(account("open_notifications_" + LLDir::getScrubbedFileName(LLGridManager::getInstance()->getGrid()) + ".xml"));
+    RKReadAhead::request(account("dnd_notifications.xml"));
+    RKReadAhead::request(account("settings_friends_groups.xml"));
+    RKReadAhead::request(account("region_group_titles.xml"));
+    RKReadAhead::request(account("volume_settings.xml"));
+    RKReadAhead::request(account("highlights.xml"));
+    RKReadAhead::request(cache("avatar_icons_cache." + grid_lower + ".txt"));
+    LLAppViewer::instance()->readAheadNameCache();
+    gTextureList.readAheadPrefetchList();
+    // (the avatar definitions, parsed when the world is set up)
+    RKReadAhead::request(gDirUtilp->getExpandedFilename(LL_PATH_CHARACTER, "avatar_lad.xml"), true);
+    RKReadAhead::request(gDirUtilp->getExpandedFilename(LL_PATH_CHARACTER, "avatar_skeleton.xml"), true);
+}
+
 bool idle_startup()
 {
     if (gViewerWindow == NULL)
@@ -1550,6 +1583,21 @@ bool idle_startup()
         gSavedSettings.setString("PerAccountSettingsFile", settings_per_account);
         gDebugInfo["PerAccountSettingsFilename"] = settings_per_account;
 
+        // <FS> the account's files are read on a background thread; this step waits for them with the screen drawing (it is run again each frame until they are here; what is above
+        // can be run again, as it is after a failed login)
+        static bool account_files_asked = false;
+        if (!account_files_asked)
+        {
+            account_files_asked = true;
+            rk_read_account_files_ahead(settings_per_account);
+        }
+        if (!RKReadAhead::ready())
+        {
+            do_startup_frame();
+            return false;
+        }
+        account_files_asked = false;
+
         // Note: can't store warnings files per account because some come up before login
 
         // Overwrite default user settings with user settings
@@ -1611,6 +1659,16 @@ bool idle_startup()
 // </FS:CR>
         LLFile::mkdir(gDirUtilp->getChatLogsDir());
         LLFile::mkdir(gDirUtilp->getPerAccountChatLogsDir());
+        // <FS> (the chat log folder is the account's own from here: the conversation list is read ahead)
+        {
+            const std::string conversation_log = gDirUtilp->getExpandedFilename(LL_PATH_PER_ACCOUNT_CHAT_LOGS, "conversation");
+            if (!conversation_log.empty())
+            {
+                RKReadAhead::request(conversation_log + ".log", true);
+            }
+            RKReadAhead::request(LLLogChat::makeLogFileName("chat"), true);      // the nearby chat history
+            LLLogChat::scanTranscripts();                                          // which chat logs there are
+        }
 
         // NaCl - Antispam
         NACLAntiSpamRegistry::instance();
@@ -2096,6 +2154,7 @@ bool idle_startup()
         do_startup_frame();
 
         LLAvatarAppearance::initClass("avatar_lad.xml","avatar_skeleton.xml");
+        LLAvatarAppearance::loadAhead();      // <FS> the body meshes and masks, on a background thread before the first avatar is made
         do_startup_frame();
 
         LLViewerObject::initVOClasses();
@@ -2673,6 +2732,12 @@ bool idle_startup()
 
     if (STATE_INVENTORY_SKEL == LLStartUp::getStartupState())
     {
+        // <FS> the cached inventories are still being unpacked: draw and come back
+        if (!LLInventoryModel::cacheReadDone())
+        {
+            do_startup_frame();
+            return false;
+        }
         LL_PROFILE_ZONE_NAMED("State inventory load skeleton")
 
         LLSD response = LLLoginInstance::getInstance()->getResponse();
@@ -4810,6 +4875,18 @@ bool process_login_success_response(U32 &first_sim_size_x, U32 &first_sim_size_y
 
     LLPerfStats::StatsRecorder::setEnabled(gSavedSettings.getBOOL("PerfStatsCaptureEnabled"));
     LLPerfStats::StatsRecorder::setFocusAv(gAgentID);
+
+    // <FS> now that the ids are known: the cached inventories and the cached mute list, read before their login steps
+    {
+        LLInventoryModel::readCacheAhead(gAgentID);
+        const LLSD library_owner = response["inventory-lib-owner"];
+        const LLSD library_id = library_owner[0]["agent_id"];
+        if (library_id.isDefined())
+        {
+            LLInventoryModel::readCacheAhead(library_id.asUUID());
+        }
+        RKReadAhead::request(gDirUtilp->getExpandedFilename(LL_PATH_CACHE, gAgentID.asString()) + ".cached_mute", true);
+    }
 
     // Agent id needed for parcel info request in LLUrlEntryParcel
     // to resolve parcel name.

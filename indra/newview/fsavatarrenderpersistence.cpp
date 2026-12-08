@@ -27,6 +27,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "fsavatarrenderpersistence.h"
+#include "rkreadahead.h"
 #include "llsdserialize.h"
 
 
@@ -78,9 +79,9 @@ void FSAvatarRenderPersistence::loadAvatarRenderSettings()
 {
     const std::string filename = gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, "avatar_render_settings.xml");
 
-    if (LLFile::isfile(filename))
+    if (RKReadAhead::exists(filename))
     {
-        llifstream file(filename.c_str());
+        RKReadAheadFile file(filename);
         if (!file.is_open())
         {
             LL_WARNS() << "Failed to open avatar render settings file." << LL_ENDL;

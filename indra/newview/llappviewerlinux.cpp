@@ -27,6 +27,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "llappviewerlinux.h"
+#include "rkdiskqueue.h"
 
 #include "llcommandlineparser.h"
 
@@ -103,6 +104,7 @@ namespace
 
 static void exceptionTerminateHandler()
 {
+    RKDiskQueue::crashDrain();      // <FS> the log lines still queued
     // reinstall default terminate() handler in case we re-terminate.
     if (gOldTerminateHandler) std::set_terminate(gOldTerminateHandler);
     // treat this like a regular viewer crash, with nice stacktrace etc.

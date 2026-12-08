@@ -29,6 +29,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "llsyntaxid.h"
+#include "workqueue.h"
 #include "llagent.h"
 #include "llappviewer.h"
 #include "llsdserialize.h"
@@ -270,29 +271,51 @@ void LLSyntaxIdLSL::loadDefaultKeywordsIntoLLSD()
  */
 void LLSyntaxIdLSL::loadKeywordsIntoLLSD()
 {
-    LLSD content;
-    llifstream file;
-    file.open(mFullFileSpec.c_str());
-    if (file.is_open())
+    // <FS> read and parsed on a background thread; those who show keywords are told when they are in
+    const U32 asked = ++mLoadSerial;
+    const std::string filename = mFullFileSpec;
+    auto work = [filename]()
     {
-        if (LLSDSerialize::fromXML(content, file) != LLSDParser::PARSE_FAILURE)
+        std::pair<std::shared_ptr<LLSD>, bool> read(std::make_shared<LLSD>(), false);      // the content, and whether it parsed
+        llifstream file;
+        file.open(filename.c_str());
+        if (file.is_open())
         {
-            if (isSupportedVersion(content))
-            {
-                LL_DEBUGS("SyntaxLSL") << "Deserialized: " << mFullFileSpec << LL_ENDL;
-            }
-            else
-            {
-                LL_WARNS("SyntaxLSL") << "Unknown or unsupported version of syntax file." << LL_ENDL;
-            }
+            read.second = LLSDSerialize::fromXML(*read.first, file) != LLSDParser::PARSE_FAILURE;
         }
-    }
-    else
+        else
+        {
+            LL_WARNS("SyntaxLSL") << "Failed to open: " << filename << LL_ENDL;
+        }
+        return read;
+    };
+    auto done = [asked, filename](std::pair<std::shared_ptr<LLSD>, bool> read)
     {
-        LL_WARNS("SyntaxLSL") << "Failed to open: " << mFullFileSpec << LL_ENDL;
+        LLSyntaxIdLSL& self = LLSyntaxIdLSL::instance();
+        if (self.mLoadSerial == asked)
+        {
+            if (read.second)
+            {
+                if (self.isSupportedVersion(*read.first))
+                {
+                    LL_DEBUGS("SyntaxLSL") << "Deserialized: " << filename << LL_ENDL;
+                }
+                else
+                {
+                    LL_WARNS("SyntaxLSL") << "Unknown or unsupported version of syntax file." << LL_ENDL;
+                }
+            }
+            self.mKeywordsXml = *read.first;
+            self.mSyntaxIDChangedSignal();
+        }
+        *read.first = LLSD();       // (its values are counted without locks: let go of them on this thread)
+    };
+    LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop");
+    LL::WorkQueue::ptr_t general_queue = LL::WorkQueue::getInstance("General");
+    if (!main_queue || !general_queue || !main_queue->postTo(general_queue, decltype(work)(work), decltype(done)(done)))
+    {
+        done(work());
     }
-    mKeywordsXml = content;
-    mSyntaxIDChangedSignal();
 }
 
 bool LLSyntaxIdLSL::keywordFetchInProgress()

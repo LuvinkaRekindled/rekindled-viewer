@@ -26,6 +26,7 @@
 #include "linden_common.h"
 
 #include "lllivefile.h"
+#include "rkfilestamp.h"
 #include "llframetimer.h"
 #include "lleventtimer.h"
 
@@ -51,6 +52,7 @@ public:
     bool mLastExists;
 
     LLEventTimer* mEventTimer;
+    RKFileStamp mStamp;     // <FS> the periodic looks are made on a background thread
 private:
     LOG_CLASS(LLLiveFile);
 };
@@ -90,12 +92,25 @@ bool LLLiveFile::Impl::check()
     // forcing a check of the file
     if (mForceCheck || mRefreshTimer.getElapsedTimeF32() >= mRefreshPeriod)
     {
+        const bool forced = mForceCheck;
         mForceCheck = false;   // force only forces one check
         mRefreshTimer.reset(); // don't check again until mRefreshPeriod has passed
 
         // Stat the file to see if it exists and when it was last modified.
-        llstat stat_data;
-        if (LLFile::stat(mFilename, &stat_data))
+        // <FS> the first (forced) look is made here, its answer is wanted at once; the later ones answer one period after they were asked
+        bool exists = false;
+        time_t written = 0;
+        if (forced)
+        {
+            llstat stat_data;
+            exists = LLFile::stat(mFilename, &stat_data) == 0;
+            written = exists ? stat_data.st_mtime : 0;
+        }
+        else if (!mStamp.poll(mFilename, exists, written))
+        {
+            return false;
+        }
+        if (!exists)
         {
             // Couldn't stat the file, that means it doesn't exist or is
             // broken somehow.
@@ -115,14 +130,14 @@ bool LLLiveFile::Impl::check()
                 LL_DEBUGS() << "detected created file '" << mFilename << "'" << LL_ENDL;
                 detected_change = true;
             }
-            else if ( stat_data.st_mtime > mLastModTime )
+            else if ( written > mLastModTime )
             {
                 // file modification time is newer than last check
                 LL_DEBUGS() << "detected updated file '" << mFilename << "'" << LL_ENDL;
                 detected_change = true;
             }
             mLastExists = true;
-            mLastStatTime = stat_data.st_mtime;
+            mLastStatTime = written;
         }
     }
     if (detected_change)

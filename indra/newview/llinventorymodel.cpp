@@ -30,6 +30,8 @@
 #include <random>
 
 #include "llinventorymodel.h"
+#include "workqueue.h"
+#include <mutex>
 
 #include "llaisapi.h"
 #include "llagent.h"
@@ -2897,6 +2899,117 @@ bool LLInventoryModel::isCategoryComplete(const LLUUID& cat_id) const
     return false;
 }
 
+// <FS> a cache file unpacked and parsed, on a background thread ahead of the login step that needs it, or by that step itself
+namespace
+{
+    struct RKInventoryCache
+    {
+        bool mOpened = false;           // the unpacked file could be read
+        bool mObsolete = true;
+        bool mRemoveUnpacked = false;
+        std::string mUnpacked;          // the unpacked file's name
+        LLSD mInventory;
+    };
+    std::mutex sInventoryCacheMutex;
+    std::map<std::string, std::shared_ptr<RKInventoryCache>> sInventoryCaches;     // by the packed file's name
+    S32 sInventoryCachesPending = 0;
+}
+
+// any thread: no look at the inventory model
+static void rk_read_inventory_cache(const std::string& gzip_filename, const std::string& unpacked, bool remove_unpacked, S32 current_version, RKInventoryCache& cache)
+{
+    cache.mUnpacked = unpacked;
+    cache.mRemoveUnpacked = remove_unpacked;
+    if (LLFile::isfile(gzip_filename))
+    {
+        if (gunzip_file(gzip_filename, unpacked))
+        {
+            // we only want to remove the inventory file if it was
+            // gzipped before we loaded, and we successfully
+            // gunziped it.
+            cache.mRemoveUnpacked = true;
+        }
+        else
+        {
+            LL_INFOS("Inventory") << "Unable to gunzip " << gzip_filename << LL_ENDL;
+        }
+    }
+
+    LL_INFOS("Inventory") << "loading inventory from: (" << unpacked << ")" << LL_ENDL;
+    llifstream file(unpacked.c_str(), std::ifstream::in | std::ifstream::binary);
+    if (!file.is_open())
+    {
+        LL_INFOS("Inventory") << "unable to load inventory from: " << unpacked << LL_ENDL;
+        return;
+    }
+    cache.mOpened = true;
+    U32 value_nbo = 0;
+    file.read((char*)&value_nbo, sizeof(U32));
+    if (file.fail())
+    {
+        LL_WARNS("Inventory") << "Failed to read cache version. Unable to load inventory from: " << unpacked << LL_ENDL;
+    }
+    else if ((S32)ntohl(value_nbo) == current_version)
+    {
+        // Cache is up to date
+        cache.mObsolete = false;
+    }
+    else
+    {
+        LL_WARNS("Inventory") << "Inventory cache is out of date" << LL_ENDL;
+    }
+
+    if (!cache.mObsolete)
+    {
+        LL_PROFILE_ZONE_NAMED("inventory load from file - llsd parse");
+        LLPointer<LLSDParser> parser = new LLSDBinaryParser();
+        if (parser->parse(file, cache.mInventory, LLSDSerialize::SIZE_UNLIMITED) == LLSDParser::PARSE_FAILURE)
+        {
+            cache.mObsolete = true;
+            LL_WARNS("Inventory") << "Parsing inventory cache failed" << LL_ENDL;
+        }
+    }
+}
+
+// static
+void LLInventoryModel::readCacheAhead(const LLUUID& owner_id)
+{
+    LL::WorkQueue::ptr_t queue = LL::WorkQueue::getInstance("General");
+    // (a second viewer unpacks to a file of its own, and a marked cache is thrown away by loadSkeleton first: neither is read ahead)
+    if (!queue || owner_id.isNull() || LLAppViewer::instance()->isSecondInstance()
+        || LLFile::isfile(gDirUtilp->getExpandedFilename(LL_PATH_CACHE, owner_id.asString() + "_DELETE_INV_GZ")))
+    {
+        return;
+    }
+    const std::string unpacked = getInvCacheAddres(owner_id);
+    const std::string gzip_filename = unpacked + ".gz";
+    const S32 current_version = sCurrentInvCacheVersion;
+    {
+        std::lock_guard<std::mutex> lock(sInventoryCacheMutex);
+        ++sInventoryCachesPending;
+    }
+    const bool posted = queue->post([gzip_filename, unpacked, current_version]()
+    {
+        std::shared_ptr<RKInventoryCache> cache = std::make_shared<RKInventoryCache>();
+        rk_read_inventory_cache(gzip_filename, unpacked, false, current_version, *cache);
+        std::lock_guard<std::mutex> lock(sInventoryCacheMutex);
+        sInventoryCaches[gzip_filename] = std::move(cache);
+        --sInventoryCachesPending;
+    });
+    if (!posted)
+    {
+        std::lock_guard<std::mutex> lock(sInventoryCacheMutex);
+        --sInventoryCachesPending;
+    }
+}
+
+// static
+bool LLInventoryModel::cacheReadDone()
+{
+    std::lock_guard<std::mutex> lock(sInventoryCacheMutex);
+    return sInventoryCachesPending == 0;
+}
+
 bool LLInventoryModel::loadSkeleton(
     const LLSD& options,
     const LLUUID& owner_id)
@@ -3006,38 +3119,39 @@ bool LLInventoryModel::loadSkeleton(
         const S32 NO_VERSION = LLViewerInventoryCategory::VERSION_UNKNOWN;
         std::string gzip_filename(inventory_filename);
         gzip_filename.append(".gz");
-        LLFILE* fp = LLFile::fopen(gzip_filename, "rb");
-        bool remove_inventory_file = false;
-        if (LLAppViewer::instance()->isSecondInstance())
+        std::shared_ptr<RKInventoryCache> cache;
         {
-            // Safeguard viewer against trying to unpack file twice
-            // ex: user logs into two accounts simultaneously, so two
-            // viewers are trying to unpack library into same file
-            //
-            // Would be better to do it in gunzip_file, but it doesn't
-            // have access to llfilesystem
-            inventory_filename = gDirUtilp->getTempFilename();
-            remove_inventory_file = true;
-        }
-        if(fp)
-        {
-            fclose(fp);
-            fp = NULL;
-            if(gunzip_file(gzip_filename, inventory_filename))
+            std::lock_guard<std::mutex> lock(sInventoryCacheMutex);
+            auto it = sInventoryCaches.find(gzip_filename);
+            if (it != sInventoryCaches.end())
             {
-                // we only want to remove the inventory file if it was
-                // gzipped before we loaded, and we successfully
-                // gunziped it.
-                remove_inventory_file = true;
-            }
-            else
-            {
-                LL_INFOS(LOG_INV) << "Unable to gunzip " << gzip_filename << LL_ENDL;
+                cache = std::move(it->second);
+                sInventoryCaches.erase(it);
             }
         }
-        bool is_cache_obsolete = false;
-        if (loadFromFile(inventory_filename, categories, items, categories_to_update, is_cache_obsolete))
+        if (!cache)
         {
+            bool remove_unpacked = false;
+            if (LLAppViewer::instance()->isSecondInstance())
+            {
+                // Safeguard viewer against trying to unpack file twice
+                // ex: user logs into two accounts simultaneously, so two
+                // viewers are trying to unpack library into same file
+                //
+                // Would be better to do it in gunzip_file, but it doesn't
+                // have access to llfilesystem
+                inventory_filename = gDirUtilp->getTempFilename();
+                remove_unpacked = true;
+            }
+            cache = std::make_shared<RKInventoryCache>();
+            rk_read_inventory_cache(gzip_filename, inventory_filename, remove_unpacked, sCurrentInvCacheVersion, *cache);
+        }
+        inventory_filename = cache->mUnpacked;
+        const bool remove_inventory_file = cache->mRemoveUnpacked;
+        const bool is_cache_obsolete = cache->mOpened && cache->mObsolete;
+        if (cache->mOpened && !cache->mObsolete)
+        {
+            loadFromLLSD(cache->mInventory, categories, items, categories_to_update);
             LL_PROFILE_ZONE_NAMED("loadFromFile");
             // We were able to find a cache of files. So, use what we
             // found to generate a set of categories we should add. We
@@ -3681,66 +3795,12 @@ bool LLUUIDAndName::operator>(const LLUUIDAndName& rhs) const
     return (mID > rhs.mID);
 }
 
-// static
-bool LLInventoryModel::loadFromFile(const std::string& filename,
+void LLInventoryModel::loadFromLLSD(const LLSD& inventory,
                                     LLInventoryModel::cat_array_t& categories,
                                     LLInventoryModel::item_array_t& items,
-                                    LLInventoryModel::changed_items_t& cats_to_update,
-                                    bool &is_cache_obsolete)
+                                    LLInventoryModel::changed_items_t& cats_to_update)
 {
     LL_PROFILE_ZONE_NAMED("inventory load from file");
-
-    if(filename.empty())
-    {
-        LL_ERRS(LOG_INV) << "filename is Null!" << LL_ENDL;
-        return false;
-    }
-    LL_INFOS(LOG_INV) << "loading inventory from: (" << filename << ")" << LL_ENDL;
-
-    llifstream file(filename.c_str(), std::ifstream::in | std::ifstream::binary);
-
-    if (!file.is_open())
-    {
-        LL_INFOS(LOG_INV) << "unable to load inventory from: " << filename << LL_ENDL;
-        return false;
-    }
-
-    is_cache_obsolete = true; // Obsolete until proven current
-    U32 value_nbo = 0;
-    file.read((char*)&value_nbo, sizeof(U32));
-    if (file.fail())
-    {
-        LL_WARNS(LOG_INV) << "Failed to read cache version. Unable to load inventory from: " << filename << LL_ENDL;
-    }
-    else
-    {
-        S32 version = (S32)ntohl(value_nbo);
-        if (version == sCurrentInvCacheVersion)
-        {
-            // Cache is up to date
-            is_cache_obsolete = false;
-        }
-        else
-        {
-            LL_WARNS(LOG_INV) << "Inventory cache is out of date" << LL_ENDL;
-        }
-    }
-
-    LLSD inventory;
-    if (!is_cache_obsolete)
-    {
-        LL_PROFILE_ZONE_NAMED("inventory load from file - llsd parse");
-        LLPointer<LLSDParser> parser = new LLSDBinaryParser();
-
-        if (parser->parse(file, inventory, LLSDSerialize::SIZE_UNLIMITED) == LLSDParser::PARSE_FAILURE)
-        {
-            is_cache_obsolete = true;
-            LL_WARNS(LOG_INV) << "Parsing inventory cache failed" << LL_ENDL;
-        }
-    }
-
-    if (!is_cache_obsolete)
-    {
         {
             LL_PROFILE_ZONE_NAMED("inventory load from file - categories");
             const LLSD& llsd_cats = inventory["categories"];
@@ -3798,11 +3858,6 @@ bool LLInventoryModel::loadFromFile(const std::string& filename,
                 }
             }
         }
-    }
-
-    file.close();
-
-    return !is_cache_obsolete;
 }
 
 // static

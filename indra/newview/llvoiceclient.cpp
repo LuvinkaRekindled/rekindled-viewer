@@ -25,6 +25,7 @@
  */
 
 #include "llvoiceclient.h"
+#include "rkreadahead.h"
 // <FS:TJ> Keep Vivox only for OpenSim viewers
 #ifdef OPENSIM
 #include "llvoicevivox.h"
@@ -1351,8 +1352,8 @@ void LLSpeakerVolumeStorage::load()
     LL_INFOS("Voice") << "Loading stored speaker volumes from: " << filename << LL_ENDL;
 
     LLSD settings_llsd;
-    llifstream file;
-    file.open(filename.c_str());
+    RKReadAheadFile file;
+    file.open(filename);
     if (file.is_open())
     {
         if (LLSDParser::PARSE_FAILURE == LLSDSerialize::fromXML(settings_llsd, file))
@@ -1375,6 +1376,7 @@ void LLSpeakerVolumeStorage::load()
 
 void LLSpeakerVolumeStorage::save()
 {
+    RKReadAhead::forget(gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, SETTINGS_FILE_NAME));
     // If we quit from the login screen we will not have an SL account
     // name.  Don't try to save, otherwise we'll dump a file in
     // C:\Program Files\SecondLife\ or similar. JC

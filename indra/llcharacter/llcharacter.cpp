@@ -192,12 +192,25 @@ void LLCharacter::updateMotions(e_update_t update_type)
 }
 
 //-----------------------------------------------------------------------------
+// prepareMotionUpdate()
+//-----------------------------------------------------------------------------
+void LLCharacter::prepareMotionUpdate()
+{
+    // unpause if the number of outstanding pause requests has dropped to the initial one
+    if (mMotionController.isPaused() && mPauseRequest->getNumRefs() == 1)
+    {
+        mMotionController.unpauseAllMotions();
+    }
+    mMotionController.mainThreadStep();
+}
+
+//-----------------------------------------------------------------------------
 // beginNormalMotionUpdate()
 //-----------------------------------------------------------------------------
 bool LLCharacter::beginNormalMotionUpdate(bool on_job)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_AVATAR;
-    // unpause if the number of outstanding pause requests has dropped to the initial one (not in the job: it is planned only for a controller that is not paused)
+    // unpause if the number of outstanding pause requests has dropped to the initial one (not in the job: prepareMotionUpdate did it)
     if (!on_job && mMotionController.isPaused() && mPauseRequest->getNumRefs() == 1)
     {
         mMotionController.unpauseAllMotions();

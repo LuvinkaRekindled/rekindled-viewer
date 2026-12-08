@@ -305,6 +305,28 @@ LLAvatarAppearance::~LLAvatarAppearance()
 }
 
 //static
+void LLAvatarAppearance::loadAhead()
+{
+    if (!sAvatarXmlInfo)
+    {
+        return;
+    }
+    // the full meshes first: the levels of detail are built from them
+    std::vector<std::pair<std::string, std::string>> meshes;
+    for (int detail = 0; detail < 2; ++detail)
+    {
+        for (const LLAvatarXmlInfo::LLAvatarMeshInfo* info : sAvatarXmlInfo->mMeshInfoList)
+        {
+            if (info->mReferenceMeshName.empty() == (detail == 0))
+            {
+                meshes.emplace_back(info->mMeshFileName, info->mReferenceMeshName);
+            }
+        }
+    }
+    LLPolyMesh::loadAhead(meshes);
+    LLTexLayerStaticImageList::getInstance()->loadAhead();
+}
+
 void LLAvatarAppearance::initClass()
 {
     initClass("","");

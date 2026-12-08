@@ -620,6 +620,7 @@ void LLViewerAssetStorage::assetRequestCoro(
     mCountCompleted++;
 
     S32 bytes_fetched = 0;
+    const LLSD::Binary* fetched = nullptr;      // <FS> the downloaded bytes, once they are in the cache
     LLSD httpResults = result[LLCoreHttpUtil::HttpCoroutineAdapter::HTTP_RESULTS];
     LLCore::HttpStatus status = LLCoreHttpUtil::HttpCoroutineAdapter::getStatusFromLLSD(httpResults);
     if (!status)
@@ -686,6 +687,7 @@ void LLViewerAssetStorage::assetRequestCoro(
             else
             {
                 mCountSucceeded++;
+                fetched = &raw;
             }
         }
         else
@@ -698,6 +700,8 @@ void LLViewerAssetStorage::assetRequestCoro(
     }
 
     // Clean up pending downloads and trigger callbacks
+    // <FS> the callbacks read the bytes that are here, not the file just written
+    LLFileSystem::Staged staged(uuid, atype, fetched ? fetched->data() : nullptr, fetched ? (S32)fetched->size() : 0);
     removeAndCallbackPendingDownloads(uuid, atype, uuid, atype, result_code, ext_status, bytes_fetched);
 }
 

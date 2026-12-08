@@ -29,6 +29,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "llagentlistener.h"
+#include "llkeyframemotion.h"
 
 #include "llagent.h"
 #include "llagentcamera.h"
@@ -746,6 +747,10 @@ void LLAgentListener::getAnimationInfo(LLSD const &event_data)
     {
         // if motion exists, will return existing one
         LLMotion* motion = gAgentAvatarp->createMotion(item->getAssetUUID());
+        if (LLKeyframeMotion* keyframe = dynamic_cast<LLKeyframeMotion*>(motion))
+        {
+            keyframe->loadNow();    // <FS> this answers in the same call
+        }
         response["anim_info"] = llsd::map("duration", motion->getDuration(),
                                                "is_loop", motion->getLoop(),
                                                "num_joints", motion->getNumJointMotions(),

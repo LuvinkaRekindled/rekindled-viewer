@@ -77,6 +77,8 @@ public:
 
 protected:
     std::unique_ptr<Hunspell>   mHunspell;
+    bool mLoading = false;       // <FS> the dictionaries are being read on a background thread: spell checking is on, and everything passes until they are in
+    U32 mLoadSerial = 0;
     std::string mDictLanguage;
     std::string mDictFile;
     dict_list_t mDictSecondary;

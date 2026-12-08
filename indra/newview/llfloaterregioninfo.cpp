@@ -2964,7 +2964,7 @@ void LLPanelEstateCovenant::loadInvItem(LLInventoryItem *itemp)
                                     itemp->getAssetUUID(),
                                     itemp->getType(),
                                     onLoadComplete,
-                                    (void*)this,
+                                    (void*)new LLHandle<LLPanel>(getHandle()),     // <FS> the answer comes later: the panel may be gone
                                     high_priority);
         mAssetStatus = ASSET_LOADING;
     }
@@ -2982,7 +2982,8 @@ void LLPanelEstateCovenant::onLoadComplete(const LLUUID& asset_uuid,
                                            void* user_data, S32 status, LLExtStat ext_status)
 {
     LL_INFOS() << "LLPanelEstateCovenant::onLoadComplete()" << LL_ENDL;
-    LLPanelEstateCovenant* panelp = (LLPanelEstateCovenant*)user_data;
+    std::unique_ptr<LLHandle<LLPanel>> handle((LLHandle<LLPanel>*)user_data);
+    LLPanelEstateCovenant* panelp = handle ? static_cast<LLPanelEstateCovenant*>(handle->get()) : nullptr;
     if( panelp )
     {
         if(0 == status)

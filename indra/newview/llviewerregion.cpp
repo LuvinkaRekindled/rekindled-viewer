@@ -69,6 +69,7 @@
 #include "llvlcomposition.h"
 #include "llvoavatarself.h"
 #include "llvocache.h"
+#include "rkgpuzonetimer.h"
 #include "llworld.h"
 #include "llspatialpartition.h"
 #include "lldrawable.h"
@@ -846,31 +847,74 @@ void LLViewerRegion::setRegionID(const LLUUID& region_id)
     mImpl->mRegionID = region_id;
 }
 
+// <FS> what a read of the object cache hands back (LLVOCache::LoadResult, named here so the header need not know the cache)
+struct RKObjectCacheLoad
+{
+    std::shared_ptr<LLVOCache::LoadResult> mResult;
+};
+
 void LLViewerRegion::loadObjectCache()
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_NETWORK;
-    if (mCacheLoaded)
+    if (mCacheLoaded || mCacheLoading)
     {
         return;
     }
 
-    // Presume success.  If it fails, we don't want to try again.
-    mCacheLoaded = true;
-
-    if(LLVOCache::instanceExists())
+    if(!LLVOCache::instanceExists())
     {
-        LLVOCache & vocache = LLVOCache::instance();
-        // Without this a "corrupted" vocache persists until a cache clear or other rewrite. Mark as dirty hereif read fails to force a rewrite.
-        mCacheDirty = !vocache.readFromCache(mHandle, mImpl->mCacheID, mImpl->mCacheMap);
-        vocache.readGenericExtrasFromCache(mHandle, mImpl->mCacheID, mImpl->mGLTFOverridesLLSD, mImpl->mCacheMap);
-
-        if (mImpl->mCacheMap.empty())
-        {
-            mCacheDirty = true;
-        }
+        mCacheLoaded = true;
+        return;
     }
+
+    static U32 serial = 0;
+    mCacheSerial = ++serial;
+    mCacheLoading = true;
+    LLVOCache::instance().loadRegion(mHandle, mImpl->mCacheID, [handle = mHandle, asked = mCacheSerial](const std::shared_ptr<LLVOCache::LoadResult>& result)
+    {
+        LLViewerRegion* region = LLWorld::instanceExists() ? LLWorld::getInstance()->getRegionFromHandle(handle) : nullptr;
+        if (region && region->mCacheSerial == asked)
+        {
+            std::shared_ptr<RKObjectCacheLoad> load = std::make_shared<RKObjectCacheLoad>();
+            load->mResult = result;
+            region->applyObjectCache(load);
+        }
+        // (the entries are counted without locks: let go of them on this thread)
+        result->mEntries.clear();
+        result->mExtras.clear();
+    });
 }
 
+void LLViewerRegion::applyObjectCache(const std::shared_ptr<RKObjectCacheLoad>& load)
+{
+    RK_CPU_ZONE("load: object cache apply");
+    const LLVOCache::LoadResult& result = *load->mResult;
+    mCacheLoading = false;
+    mCacheLoaded = true;
+    // Without this a "corrupted" vocache persists until a cache clear or other rewrite. Mark as dirty hereif read fails to force a rewrite.
+    mCacheDirty = mCacheDirty || !result.mComplete || !mImpl->mCacheMap.empty();
+
+    // what has arrived from the simulator meanwhile is newer than the file: the file fills the gaps
+    for (const auto& entry : result.mEntries)
+    {
+        mImpl->mCacheMap.insert(entry);
+    }
+    for (const auto& extra : result.mExtras)
+    {
+        auto inserted = mImpl->mGLTFOverridesLLSD.insert(extra);
+        // attempt to backfill a null objectId, though these shouldn't be in the persisted cache really
+        if (inserted.second && inserted.first->second.mObjectId.isNull())
+        {
+            gObjectList.getUUIDFromLocal(inserted.first->second.mObjectId, extra.first, getHost().getAddress(), getHost().getPort());
+        }
+    }
+
+    if (mImpl->mCacheMap.empty())
+    {
+        mCacheDirty = true;
+    }
+    sendHandshakeReply();
+}
 
 void LLViewerRegion::saveObjectCache()
 {
@@ -891,8 +935,16 @@ void LLViewerRegion::saveObjectCache()
 
         LLVOCache & instance = LLVOCache::instance();
 
-        instance.writeToCache(mHandle, mImpl->mCacheID, mImpl->mCacheMap, mCacheDirty, removal_enabled);
-        instance.writeGenericExtrasToCache(mHandle, mImpl->mCacheID, mImpl->mGLTFOverridesLLSD, mCacheDirty, removal_enabled);
+        // <FS> the bytes are made here, the files are written on the cache's thread
+        RK_CPU_ZONE("load: object cache pack");
+        std::shared_ptr<std::string> entries;
+        bool entries_failed = false;
+        if (mCacheDirty)
+        {
+            entries = std::make_shared<std::string>();
+            entries_failed = !LLVOCache::packEntries(mImpl->mCacheID, mImpl->mCacheMap, removal_enabled, *entries);
+        }
+        instance.saveRegion(mHandle, entries, entries_failed, LLVOCache::packExtras(mHandle, mImpl->mCacheID, mImpl->mGLTFOverridesLLSD));
         mCacheDirty = false;
     }
 
@@ -3673,12 +3725,27 @@ void LLViewerRegion::unpackRegionHandshake()
 
     // Now that we have the name, we can load the cache file
     // off disk.
+    mHandshakeHost = msg->getSender();
+    mReplyHandshake = true;
     loadObjectCache();
+    if (!mCacheLoading)
+    {
+        sendHandshakeReply();
+    }
+}
 
-    // After loading cache, signal that simulator can start
-    // sending data.
-    // TODO: Send all upstream viewer->sim handshake info here.
-    LLHost host = msg->getSender();
+// After loading cache, signal that simulator can start
+// sending data.
+// TODO: Send all upstream viewer->sim handshake info here.
+void LLViewerRegion::sendHandshakeReply()
+{
+    if (!mReplyHandshake)
+    {
+        return;
+    }
+    mReplyHandshake = false;
+
+    LLMessageSystem *msg = gMessageSystem;
     msg->newMessage("RegionHandshakeReply");
     msg->nextBlock("AgentData");
     msg->addUUID("AgentID", gAgent.getID());
@@ -3697,7 +3764,7 @@ void LLViewerRegion::unpackRegionHandshake()
         flags |= 0x00000002; //set the bit 1 to be 1 to tell sim the cache file is empty, no need to send cache probes.
     }
     msg->addU32("Flags", flags );
-    msg->sendReliable(host);
+    msg->sendReliable(mHandshakeHost);
 
     mRegionTimer.reset(); //reset region timer.
 }

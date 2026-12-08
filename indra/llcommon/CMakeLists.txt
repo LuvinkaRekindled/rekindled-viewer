@@ -37,6 +37,8 @@ set(llcommon_SOURCE_FILES
     lldependencies.cpp
     lldictionary.cpp
     llerror.cpp
+    rkdiskqueue.cpp
+    rkreadahead.cpp
     llevent.cpp
     lleventapi.cpp
     lleventcoro.cpp
@@ -153,6 +155,9 @@ set(llcommon_HEADER_FILES
     lldoubledispatch.h
     llendianswizzle.h
     llerror.h
+    rkdiskqueue.h
+    rkreadahead.h
+    rkfilestamp.h
     llerrorcontrol.h
     llevent.h
     lleventapi.h

@@ -208,6 +208,10 @@ public:
 
     static std::string getInvCacheAddres(const LLUUID& owner_id);
 
+    // <FS> unpacks and parses an owner's cached inventory on a background thread, ahead of loadSkeleton; cacheReadDone: nothing is being read
+    static void readCacheAhead(const LLUUID& owner_id);
+    static bool cacheReadDone();
+
     // Call on logout to save a terse representation.
     void cache(const LLUUID& parent_folder_id, const LLUUID& agent_id);
 private:
@@ -731,11 +735,10 @@ public:
     // File I/O
     //--------------------------------------------------------------------
 protected:
-    static bool loadFromFile(const std::string& filename,
+    static void loadFromLLSD(const LLSD& inventory,      // <FS> the objects of a parsed cache file
                              cat_array_t& categories,
                              item_array_t& items,
-                             changed_items_t& cats_to_update,
-                             bool& is_cache_obsolete);
+                             changed_items_t& cats_to_update);
     static bool saveToFile(const std::string& filename,
                            const cat_array_t& categories,
                            const item_array_t& items);

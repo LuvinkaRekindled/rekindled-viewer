@@ -18,8 +18,10 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 
 #include "lggcontactsets.h"
+#include "rkreadahead.h"
 
 #include "fscommon.h"
 #include "fsdata.h"
@@ -170,22 +172,23 @@ LLSD LGGContactSets::exportContactSet(std::string_view set_name)
 
 void LGGContactSets::loadFromDisk()
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     const std::string filename(getFilename());
     if (filename.empty())
     {
         LL_INFOS("ContactSets") << "No valid user directory." << LL_ENDL;
     }
 
-    if (!gDirUtilp->fileExists(filename))
+    if (!RKReadAhead::exists(filename))
     {
         std::string defaultName(getDefaultFilename());
         LL_INFOS("ContactSets") << "User settings file doesnt exist, going to try and read default one from " << defaultName.c_str() << LL_ENDL;
 
-        if (gDirUtilp->fileExists(defaultName))
+        if (RKReadAhead::exists(defaultName))
         {
             LLSD blankllsd;
-            llifstream file;
-            file.open(defaultName.c_str());
+            RKReadAheadFile file;
+            file.open(defaultName);
             if (file.is_open())
             {
                 LLSDSerialize::fromXMLDocument(blankllsd, file);
@@ -202,8 +205,8 @@ void LGGContactSets::loadFromDisk()
     else
     {
         LLSD data;
-        llifstream file;
-        file.open(filename.c_str());
+        RKReadAheadFile file;
+        file.open(filename);
         if (file.is_open())
         {
             LLSDSerialize::fromXML(data, file);
@@ -216,8 +219,7 @@ void LGGContactSets::loadFromDisk()
 
 void LGGContactSets::saveToDisk()
 {
-    llofstream file;
-    file.open(getFilename().c_str());
+    RKQueuedFile file(getFilename());
     LLSDSerialize::toPrettyXML(exportToLLSD(), file);
     file.close();
 }

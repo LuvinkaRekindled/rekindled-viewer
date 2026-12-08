@@ -1296,6 +1296,22 @@ void LLLocalBitmapMgr::feedScrollList(LLScrollListCtrl* ctrl)
 
 }
 
+bool LLLocalBitmap::changedOnDisk()
+{
+    bool exists = false;
+    time_t written = 0;
+    if (!mStamp.poll(mFilename, exists, written))
+    {
+        return false;
+    }
+    if (!exists)
+    {
+        return true;
+    }
+    const std::time_t time_written = written;
+    return mLastModified.asString() != std::string(asctime(localtime(&time_written)));
+}
+
 void LLLocalBitmapMgr::doUpdates()
 {
     // preventing theoretical overlap in cases with huge number of loaded images.
@@ -1304,7 +1320,10 @@ void LLLocalBitmapMgr::doUpdates()
 
     for (local_list_iter iter = mBitmapList.begin(); iter != mBitmapList.end(); iter++)
     {
-        (*iter)->updateSelf();
+        if ((*iter)->changedOnDisk())
+        {
+            (*iter)->updateSelf();
+        }
     }
 
     doRebake();

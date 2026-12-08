@@ -24,6 +24,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 
 #include "llfloateremojipicker.h"
 
@@ -1214,6 +1215,7 @@ void LLFloaterEmojiPicker::onEmojiUsed(llwchar emoji)
 // static
 void LLFloaterEmojiPicker::loadState()
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     if (!sStateFileName.empty())
         return; // Already loaded
 
@@ -1335,6 +1337,6 @@ void LLFloaterEmojiPicker::saveState()
         state[sKeyFrequentlyUsed] = frequentlyUsed;
     }
 
-    llofstream stream(sStateFileName.c_str());
+    RKQueuedFile stream(sStateFileName);
     LLSDSerialize::toPrettyXML(state, stream);
 }

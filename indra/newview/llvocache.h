@@ -35,6 +35,11 @@
 #include "llgltfmaterial.h"
 
 #include <unordered_map>
+#include <atomic>
+#include <functional>
+#include <memory>
+
+#include "threadpool.h"
 
 //---------------------------------------------------------------------------
 // Cache entries
@@ -109,7 +114,7 @@ protected:
     ~LLVOCacheEntry();
 public:
     LLVOCacheEntry(U32 local_id, U32 crc, LLDataPackerBinaryBuffer &dp);
-    LLVOCacheEntry(LLAPRFile* apr_file);
+    LLVOCacheEntry(const U8* data, size_t available, size_t& used);      // <FS> one entry of a cache file read into memory
     LLVOCacheEntry();
 
     void updateEntry(U32 crc, LLDataPackerBinaryBuffer &dp);
@@ -292,13 +297,20 @@ public:
     void initCache(ELLPath location, U32 size, U32 cache_version);
     void removeCache(ELLPath location, bool started = false) ;
 
-    bool readFromCache(U64 handle, const LLUUID& id, LLVOCacheEntry::vocache_entry_map_t& cache_entry_map) ;
-    void readGenericExtrasFromCache(U64 handle, const LLUUID& id, LLVOCacheEntry::vocache_gltf_overrides_map_t& cache_extras_entry_map, const LLVOCacheEntry::vocache_entry_map_t& cache_entry_map);
-
-    void writeToCache(U64 handle, const LLUUID& id, const LLVOCacheEntry::vocache_entry_map_t& cache_entry_map, bool dirty_cache, bool removal_enabled);
-    void writeGenericExtrasToCache(U64 handle, const LLUUID& id, const LLVOCacheEntry::vocache_gltf_overrides_map_t& cache_extras_entry_map, bool dirty_cache, bool removal_enabled);
-    void removeEntry(U64 handle) ;
-    void removeGenericExtrasForHandle(U64 handle);
+    // <FS> all work on the cache's files and their list is made on one thread of its own, in the order it is asked for: a region read after it was written gets what was written
+    struct LoadResult
+    {
+        bool mComplete = true;      // false: the region's cache is to be written again
+        LLVOCacheEntry::vocache_entry_map_t mEntries;
+        LLVOCacheEntry::vocache_gltf_overrides_map_t mExtras;
+    };
+    // reads the region's cache; done runs on the main loop
+    void loadRegion(U64 handle, const LLUUID& id, std::function<void(const std::shared_ptr<LoadResult>&)> done);
+    // what a region writes, made into bytes on the main thread (its objects live there). packEntries fails on an entry too large for the file
+    static bool packEntries(const LLUUID& id, const LLVOCacheEntry::vocache_entry_map_t& entries, bool removal_enabled, std::string& bytes);
+    static std::string packExtras(U64 handle, const LLUUID& id, const LLVOCacheEntry::vocache_gltf_overrides_map_t& extras);
+    // entries null: the region's objects have not changed, only its time and its overrides are written
+    void saveRegion(U64 handle, std::shared_ptr<std::string> entries, bool entries_failed, std::string extras);
 
     U32 getCacheEntries() { return mNumEntries; }
     U32 getCacheEntriesMax() { return mCacheSize; }
@@ -314,6 +326,16 @@ private:
     void clearCacheInMemory();
     void removeCache() ;
     void removeEntry(HeaderEntryInfo* entry) ;
+    // (the file thread)
+    bool readFromCache(U64 handle, const LLUUID& id, LLVOCacheEntry::vocache_entry_map_t& cache_entry_map);
+    bool readGenericExtrasFromCache(U64 handle, const LLUUID& id, LLVOCacheEntry::vocache_gltf_overrides_map_t& cache_extras_entry_map, const LLVOCacheEntry::vocache_entry_map_t& cache_entry_map);
+    void writeToCache(U64 handle, const std::string* entries, bool entries_failed);
+    void writeGenericExtrasToCache(U64 handle, const std::string& extras);
+    void removeEntry(U64 handle) ;
+    void removeGenericExtrasForHandle(U64 handle);
+
+    void onFileThread(std::function<void()> job);   // here if the thread is not there
+    void waitForFileThread();
     void purgeEntries(U32 size);
     bool updateEntry(const HeaderEntryInfo* entry);
 
@@ -323,12 +345,13 @@ private:
     bool                 mReadOnly ;
     HeaderMetaInfo       mMetaInfo;
     U32                  mCacheSize;
-    U32                  mNumEntries;
+    std::atomic<U32>     mNumEntries;      // (the main thread reads it for the statistics)
     std::string          mHeaderFileName ;
     std::string          mObjectCacheDirName;
     LLVolatileAPRPool*   mLocalAPRFilePoolp ;
     header_entry_queue_t mHeaderEntryQueue;
     handle_entry_map_t   mHandleEntryMap;
+    std::unique_ptr<LL::ThreadPool> mFilePool;
 };
 
 #endif

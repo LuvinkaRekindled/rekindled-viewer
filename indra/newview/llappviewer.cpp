@@ -29,6 +29,11 @@
 #include "rkgpuzonetimer.h"
 
 #include "llappviewer.h"
+#include "rkreadahead.h"
+#include <boost/filesystem.hpp>
+#include "workqueue.h"
+#include "rkdiskqueue.h"
+#include "rkdiag.h"
 #include "rkforkjoinpool.h"
 #include "rkretirelist.h"
 
@@ -929,6 +934,62 @@ public:
 };
 
 
+// <FS> the installed layout files of the skin and language in use, read on a background thread and kept: building a window or a menu then reads no file
+static void rk_read_layout_files_ahead()
+{
+    const std::string base = gDirUtilp->getSkinBaseDir();
+    RKReadAhead::keepUnder(base);
+    LL::WorkQueue::ptr_t queue = LL::WorkQueue::getInstance("General");
+    if (!queue)
+    {
+        return;
+    }
+    std::vector<std::string> skins{ "default", gDirUtilp->getSkinFolder() };
+    if (!gDirUtilp->getSkinThemeFolder().empty())
+    {
+        skins.push_back(gDirUtilp->getSkinFolder() + "/themes/" + gDirUtilp->getSkinThemeFolder());
+    }
+    std::vector<std::string> languages{ "en" };
+    if (LLUI::getLanguage() != "en")
+    {
+        languages.push_back(LLUI::getLanguage());
+    }
+    const std::string delimiter = gDirUtilp->getDirDelimiter();
+    queue->post([base, skins, languages, delimiter]()
+    {
+        for (const std::string& skin : skins)
+        {
+            for (const std::string& language : languages)
+            {
+                const std::string folder = base + delimiter + skin + delimiter + "xui" + delimiter + language;
+                boost::system::error_code ec;
+#if LL_WINDOWS
+                boost::filesystem::recursive_directory_iterator it(ll_convert<std::wstring>(folder), ec);
+#else
+                boost::filesystem::recursive_directory_iterator it(folder, ec);
+#endif
+                while (!ec.failed() && it != boost::filesystem::recursive_directory_iterator())
+                {
+                    if (it->path().extension() == ".xml")
+                    {
+#if LL_WINDOWS
+                        const std::string path = ll_convert<std::string>(it->path().wstring());
+#else
+                        const std::string path = it->path().string();
+#endif
+                        std::string content = LLFile::getContents(path);
+                        if (!content.empty())
+                        {
+                            RKReadAhead::keep(path, std::move(content));
+                        }
+                    }
+                    it.increment(ec);
+                }
+            }
+        }
+    });
+}
+
 bool LLAppViewer::init()
 {
     LL_PROFILE_ZONE_SCOPED;
@@ -1128,6 +1189,7 @@ bool LLAppViewer::init()
     // that use findSkinnedFilenames(), will include the localized files.
 // [SL:KB] - Patch: Viewer-Skins | Checked: 2012-12-26 (Catznip-3.4)
     gDirUtilp->setSkinFolder(gDirUtilp->getSkinFolder(), gDirUtilp->getSkinThemeFolder(),LLUI::getLanguage());
+    rk_read_layout_files_ahead();      // <FS> the skin and language are known now
 // [/SL:KB]
 //  gDirUtilp->setSkinFolder(gDirUtilp->getSkinFolder(), LLUI::getLanguage());
 
@@ -2799,6 +2861,9 @@ bool LLAppViewer::cleanup()
 
     LLSplashScreen::hide();
 
+    RK_DIAG("DiskQueue") << RKDiskQueue::stats() << LL_ENDL;
+    RKDiskQueue::goDirect();    // <FS> what is logged from here on is written at once
+
     LL_INFOS() << "Goodbye!" << LL_ENDL;
 
     removeDumpDir();
@@ -4206,7 +4271,11 @@ void LLAppViewer::writeDebugInfo(bool isStatic)
         : getDynamicDebugFile() );
 
     LL_INFOS() << "Writing debug file " << *debug_filename << LL_ENDL;
-    llofstream out_file(debug_filename->c_str());
+    if (LLApp::isError())
+    {
+        RKDiskQueue::goDirect();
+    }
+    RKQueuedFile out_file(*debug_filename);
 
     isStatic ?  LLSDSerialize::toPrettyXML(gDebugInfo, out_file)
              :  LLSDSerialize::toPrettyXML(gDebugInfo["Dynamic"], out_file);
@@ -6012,7 +6081,8 @@ void LLAppViewer::saveFinalSnapshot()
                                     true,
                                     false,
                                     LLSnapshotModel::SNAPSHOT_TYPE_COLOR,
-                                    LLSnapshotModel::SNAPSHOT_FORMAT_PNG);
+                                    LLSnapshotModel::SNAPSHOT_FORMAT_PNG,
+                                    true /*in the background; the disk queue is emptied before the viewer ends*/);
         mSavedFinalSnapshot = true;
 
         if (gAgent.isInHomeRegion())
@@ -6063,6 +6133,12 @@ std::string get_name_cache_filename(const std::string &base_file, const std::str
     return filename;
 }
 
+void LLAppViewer::readAheadNameCache()
+{
+    RKReadAhead::request(get_name_cache_filename("avatar_name_cache", "xml"));
+    RKReadAhead::request(get_name_cache_filename("name", "cache"));
+}
+
 void LLAppViewer::loadNameCache()
 {
     LL_PROFILE_ZONE_SCOPED;
@@ -6070,7 +6146,7 @@ void LLAppViewer::loadNameCache()
     // display names cache
     std::string filename = get_name_cache_filename("avatar_name_cache", "xml");
     LL_INFOS("AvNameCache") << filename << LL_ENDL;
-    llifstream name_cache_stream(filename.c_str());
+    RKReadAheadFile name_cache_stream(filename);
     if(name_cache_stream.is_open())
     {
         if ( ! LLAvatarNameCache::getInstance()->importFile(name_cache_stream))
@@ -6085,7 +6161,7 @@ void LLAppViewer::loadNameCache()
 
     // is there a reason for the "cache" extention?
     std::string name_cache = get_name_cache_filename("name", "cache");
-    llifstream cache_file(name_cache.c_str());
+    RKReadAheadFile cache_file(name_cache);
     if(cache_file.is_open())
     {
         if(gCacheName->importFile(cache_file)) return;

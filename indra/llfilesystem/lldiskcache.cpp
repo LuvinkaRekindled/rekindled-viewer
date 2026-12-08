@@ -38,6 +38,8 @@
 #include <chrono>
 
 #include "lldiskcache.h"
+#include "workqueue.h"
+#include <atomic>
 
  /**
   * The prefix inserted at the start of a cache file filename to
@@ -368,13 +370,27 @@ const std::string LLDiskCache::getCacheInfo()
     }
     else
     {
-        percent_used = ((F32)dirFileSize(sCacheDir) / (F32)mMaxSizeBytes) * 100.0f; 
+        percent_used = -1.f;
+        // <FS> not counted yet: count in the background, the next look has it (counting every file of the cache here stalled the viewer for a second)
+        static std::atomic<bool> counting{ false };
+        LL::WorkQueue::ptr_t queue = LL::WorkQueue::getInstance("General");
+        if (queue && !counting.exchange(true))
+        {
+            queue->post([this]() { dirFileSize(sCacheDir, true); counting = false; });
+        }
     }
     // </FS:Beq>
     cache_info << std::fixed;
     cache_info << std::setprecision(1);
     cache_info << "Max size " << max_in_mb << " MB ";
-    cache_info << "(" << percent_used << "% used)";
+    if (percent_used < 0.f)
+    {
+        cache_info << "(use not yet known)";
+    }
+    else
+    {
+        cache_info << "(" << percent_used << "% used)";
+    }
 
     return cache_info.str();
 }

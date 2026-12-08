@@ -31,6 +31,7 @@
 #include <map>
 
 #include "llxmlnode.h"
+#include "rkreadahead.h"
 
 #include "v3color.h"
 #include "v4color.h"
@@ -656,7 +657,16 @@ bool LLXMLNode::updateNode(
 // static
 bool LLXMLNode::parseFile(const std::string& filename, LLXMLNodePtr& node, LLXMLNode* defaults_tree)
 {
-    std::string xml = LLFile::getContents(filename);
+    // <FS> the installed layout files are read once (most of them by a background thread at startup) and parsed from memory
+    std::string xml;
+    if (!RKReadAhead::kept(filename, xml))
+    {
+        xml = LLFile::getContents(filename);
+        if (!xml.empty())
+        {
+            RKReadAhead::keep(filename, xml);
+        }
+    }
     if (xml.empty())
     {
         LL_WARNS("XMLNode") << "no XML file: " << filename << LL_ENDL;

@@ -59,7 +59,8 @@ public:
     LLViewerWearable*           createNewWearable(LLWearableType::EType type, LLAvatarAppearance *avatarp);
 
     // Callback
-    static void         processGetAssetReply(const char* filename, const LLAssetID& assetID, void* user_data, S32 status, LLExtStat ext_status);
+    static void         processGetAssetReply(const LLUUID& assetID, LLAssetType::EType type, void* user_data, S32 status, LLExtStat ext_status);
+    static void         processAssetData(const LLUUID& assetID, const std::string& data, void* user_data, S32 status);
 
 protected:
     LLViewerWearable* generateNewWearable(); // used for the create... functions

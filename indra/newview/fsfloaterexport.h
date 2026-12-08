@@ -46,6 +46,7 @@ struct FSAssetResourceData
     std::string description;
     void* user_data;
     LLUUID uuid;
+    LLHandle<LLFloater> floater;      // <FS> the answer comes later: the window may be gone
 };
 
 class FSFloaterObjectExport : public LLFloater, public LLVOInventoryListener

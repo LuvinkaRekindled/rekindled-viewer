@@ -28,6 +28,8 @@
 #include "llagent.h"
 #include "llavatarnamecache.h"
 #include "llconversationlog.h"
+#include "rkreadahead.h"
+#include "rkdiskqueue.h"
 #include "lldiriterator.h"
 #include "llnotificationsutil.h"
 #include "lltrans.h"
@@ -456,6 +458,7 @@ void LLConversationLog::verifyFilename(const LLUUID& session_id, const std::stri
 
 bool LLConversationLog::moveLog(const std::string &originDirectory, const std::string &targetDirectory)
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
 
     std::string backupFileName;
     unsigned backupFileCount = 0;
@@ -530,13 +533,7 @@ bool LLConversationLog::saveToFile(const std::string& filename)
         return false;
     }
 
-    LLFILE* fp = LLFile::fopen(filename, "wb");
-    if (!fp)
-    {
-        LL_WARNS() << "Couldn't open call log list" << filename << LL_ENDL;
-        return false;
-    }
-
+    std::string text;
     std::string participant_id;
     std::string conversation_id;
 
@@ -553,21 +550,15 @@ bool LLConversationLog::saveToFile(const std::string& filename)
         // examples of two file entries
         // [1343221177] 0 1 0 John Doe| 7e4ec5be-783f-49f5-71dz-16c58c64c145 4ec62a74-c246-0d25-2af6-846beac2aa55 john.doe|
         // [1343222639] 2 0 0 Ad-hoc Conference| c3g67c89-c479-4c97-b21d-32869bcfe8rc 68f1c33e-4135-3e3e-a897-8c9b23115c09 Ad-hoc Conference hash597394a0-9982-766d-27b8-c75560213b9a|
-        fprintf(fp, "[%lld] %d %d %d %s| %s %s %s|\n",
-                (S64)conv_it->getTime().value(),
-                (S32)conv_it->getConversationType(),
-                (S32)0,
-                (S32)conv_it->hasOfflineMessages(),
-                conv_name.c_str(),
-                participant_id.c_str(),
-                conversation_id.c_str(),
-                file_name.c_str());
+        text += "[" + std::to_string((S64)conv_it->getTime().value()) + "] " + std::to_string((S32)conv_it->getConversationType()) + " 0 "
+                + std::to_string((S32)conv_it->hasOfflineMessages()) + " " + conv_name + "| " + participant_id + " " + conversation_id + " " + file_name + "|\n";
     }
-    fclose(fp);
+    RKDiskQueue::replace(filename, std::move(text));      // <FS> the main thread does not wait for the disk
     return true;
 }
 bool LLConversationLog::loadFromFile(const std::string& filename)
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     // <FS:Ansariel> Don't try to access
     if (gDirUtilp->getLindenUserDir().empty())
     {
@@ -582,8 +573,8 @@ bool LLConversationLog::loadFromFile(const std::string& filename)
         return false;
     }
 
-    LLFILE* fp = LLFile::fopen(filename, "rb");
-    if (!fp)
+    RKReadAheadFile file(filename, std::ios_base::in | std::ios_base::binary);
+    if (!file.is_open())
     {
         LL_WARNS() << "Couldn't open call log list" << filename << LL_ENDL;
         return false;
@@ -604,8 +595,10 @@ bool LLConversationLog::loadFromFile(const std::string& filename)
     int prereserved_unused;
 
     memset(buffer, '\0', UTF_BUFFER);
-    while (!feof(fp) && fgets(buffer, UTF_BUFFER, fp))
+    std::string line;
+    while (std::getline(file, line))
     {
+        strncpy(buffer, line.c_str(), UTF_BUFFER - 1);       // (the rest of the buffer is zeroed by this)
         // force blank for added safety
         memset(conv_name_buffer, '\0', MAX_STRING);
         memset(part_id_buffer, '\0', MAX_STRING);
@@ -651,7 +644,7 @@ bool LLConversationLog::loadFromFile(const std::string& filename)
         mConversations.push_back(conversation);
         memset(buffer, '\0', UTF_BUFFER);
     }
-    fclose(fp);
+    file.close();
 
     if(purge_required)
     {

@@ -36,12 +36,81 @@
 
 #include "boost/filesystem.hpp"
 
+#include <algorithm>
+#include <cerrno>
+
+namespace
+{
+    thread_local std::vector<LLFileSystem::Staged*> sStaged;
+
+    const LLFileSystem::Staged* find_staged(const LLUUID& id, LLAssetType::EType type)
+    {
+        for (const LLFileSystem::Staged* staged : sStaged)
+        {
+            if (staged->mValid && staged->mType == type && staged->mID == id)
+            {
+                return staged;
+            }
+        }
+        return nullptr;
+    }
+
+    void drop_staged(const LLUUID& id, LLAssetType::EType type)
+    {
+        for (LLFileSystem::Staged* staged : sStaged)
+        {
+            if (staged->mType == type && staged->mID == id)
+            {
+                staged->mValid = false;
+            }
+        }
+    }
+}
+
+LLFileSystem::Staged::Staged(const LLUUID& id, LLAssetType::EType type, const U8* data, S32 size)
+    : mID(id), mType(type), mData(data), mSize(size), mValid(data && size > 0)
+{
+    sStaged.push_back(this);
+}
+
+LLFileSystem::Staged::~Staged()
+{
+    sStaged.erase(std::remove(sStaged.begin(), sStaged.end(), this), sStaged.end());
+}
+
+bool LLFileSystem::readWhole(const LLUUID& id, LLAssetType::EType type, std::vector<U8>& data)
+{
+    data.clear();
+    if (!getExists(id, type))
+    {
+        removeFile(id, type, ENOENT);   // an empty leftover would stand in the way of the download
+        return false;
+    }
+    LLFileSystem file(id, type);        // (marks the file as used)
+    const S32 size = file.getSize();
+    if (size <= 0)
+    {
+        return false;
+    }
+    data.resize(size);
+    if (!file.read(data.data(), size))
+    {
+        data.clear();
+        return false;
+    }
+    data.resize(file.getLastBytesRead());
+    return true;
+}
+
 constexpr S32 LLFileSystem::READ        = 0x00000001;
 constexpr S32 LLFileSystem::WRITE       = 0x00000002;
 constexpr S32 LLFileSystem::READ_WRITE  = 0x00000003;  // LLFileSystem::READ & LLFileSystem::WRITE
 constexpr S32 LLFileSystem::APPEND      = 0x00000006;  // 0x00000004 & LLFileSystem::WRITE
 
 static LLTrace::BlockTimerStatHandle FTM_VFILE_WAIT("VFile Wait");
+
+void* (*LLFileSystem::sTimeHook)(LLFileSystem::ETimed what, void* open) = nullptr;
+thread_local S32 LLFileSystem::sRequestDepth = 0;
 
 LLFileSystem::LLFileSystem(const LLUUID& file_id, const LLAssetType::EType file_type, S32 mode)
 {
@@ -54,8 +123,9 @@ LLFileSystem::LLFileSystem(const LLUUID& file_id, const LLAssetType::EType file_
     // This block of code was originally called in the read() method but after comments here:
     // https://bitbucket.org/lindenlab/viewer/commits/e28c1b46e9944f0215a13cab8ee7dded88d7fc90#comment-10537114
     // we decided to follow Henri's suggestion and move the code to update the last access time here.
-    if (mode == LLFileSystem::READ)
+    if (mode == LLFileSystem::READ && !find_staged(file_id, file_type))
     {
+        Timed timed(TIMED_FILE_IN_REQUEST);
         // build the filename (TODO: we do this in a few places - perhaps we should factor into a single function)
         const std::string filename = LLDiskCache::metaDataToFilepath(mFileID, mFileType);
 
@@ -75,6 +145,11 @@ LLFileSystem::LLFileSystem(const LLUUID& file_id, const LLAssetType::EType file_
 bool LLFileSystem::getExists(const LLUUID& file_id, const LLAssetType::EType file_type)
 {
     LL_PROFILE_ZONE_SCOPED;
+    if (find_staged(file_id, file_type))
+    {
+        return true;
+    }
+    Timed timed(TIMED_FILE_IN_REQUEST);
     const std::string filename = LLDiskCache::metaDataToFilepath(file_id, file_type);
 
     boost::system::error_code ec;
@@ -89,6 +164,7 @@ bool LLFileSystem::getExists(const LLUUID& file_id, const LLAssetType::EType fil
 bool LLFileSystem::removeFile(const LLUUID& file_id, const LLAssetType::EType file_type, int suppress_error /*= 0*/)
 {
     LL_PROFILE_ZONE_COLOR(tracy::Color::Gold); // <FS:Beq> measure cache performance
+    drop_staged(file_id, file_type);
     const std::string filename = LLDiskCache::metaDataToFilepath(file_id, file_type);
 
     LLFile::remove(filename.c_str(), suppress_error);
@@ -101,6 +177,8 @@ bool LLFileSystem::renameFile(const LLUUID& old_file_id, const LLAssetType::ETyp
                               const LLUUID& new_file_id, const LLAssetType::EType new_file_type)
 {
     LL_PROFILE_ZONE_COLOR(tracy::Color::Gold); // <FS:Beq> measure cache performance
+    drop_staged(old_file_id, old_file_type);
+    drop_staged(new_file_id, new_file_type);
     const std::string old_filename = LLDiskCache::metaDataToFilepath(old_file_id, old_file_type);
     const std::string new_filename = LLDiskCache::metaDataToFilepath(new_file_id, new_file_type);
 
@@ -120,6 +198,11 @@ bool LLFileSystem::renameFile(const LLUUID& old_file_id, const LLAssetType::ETyp
 S32 LLFileSystem::getFileSize(const LLUUID& file_id, const LLAssetType::EType file_type)
 {
     LL_PROFILE_ZONE_COLOR(tracy::Color::Gold); // <FS:Beq> measure cache performance
+    if (const Staged* staged = find_staged(file_id, file_type))
+    {
+        return staged->mSize;
+    }
+    Timed timed(TIMED_FILE_IN_REQUEST);
     const std::string filename = LLDiskCache::metaDataToFilepath(file_id, file_type);
 
     boost::system::error_code ec;
@@ -135,6 +218,19 @@ bool LLFileSystem::read(U8* buffer, S32 bytes)
     LL_PROFILE_ZONE_COLOR(tracy::Color::Gold); // <FS:Beq> measure cache performance
     bool success = false;
 
+    if (const Staged* staged = find_staged(mFileID, mFileType))
+    {
+        mBytesRead = llmax(0, llmin(bytes, staged->mSize - mPosition));
+        if (mBytesRead)
+        {
+            memcpy(buffer, staged->mData + mPosition, mBytesRead);
+            mPosition += mBytesRead;
+            success = true;
+        }
+        return success;
+    }
+
+    Timed timed(TIMED_FILE_IN_REQUEST);
     const std::string filename = LLDiskCache::metaDataToFilepath(mFileID, mFileType);
 
     // <FS:Ansariel> IO-streams replacement
@@ -199,6 +295,7 @@ bool LLFileSystem::eof() const
 bool LLFileSystem::write(const U8* buffer, S32 bytes)
 {
     LL_PROFILE_ZONE_COLOR(tracy::Color::Gold); // <FS:Beq> measure cache performance
+    drop_staged(mFileID, mFileType);
     const std::string filename = LLDiskCache::metaDataToFilepath(mFileID, mFileType);
 
     bool success = false;
