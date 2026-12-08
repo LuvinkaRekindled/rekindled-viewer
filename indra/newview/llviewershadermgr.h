@@ -241,6 +241,7 @@ extern RKShaderProgram         gExposureProgramNoFade;
 extern RKShaderProgram         gLuminanceProgram;
 extern RKShaderProgram         gMotionVectorProgram;
 extern RKShaderProgram         gOpaqueSnapProgram;            // <FS> the lit scene colour before the post-deferred geometry (opaque_snap.frag)
+extern RKShaderProgram         gUpscaleLinearProgram;         // <FS> the upscaler's input decoded to linear colour (srgb_to_linear.frag)
 extern RKShaderProgram         gSkinSoftenAcrossProgram;      // <FS> the skin softening pass (skin_soften.frag): along the rows
 extern RKShaderProgram         gSkinSoftenProgram;            // <FS> ... and down the columns, over the picture
 extern RKShaderProgram         gSkinSheenProgram;             // <FS> the skin's highlight (skin_sheen.frag)
