@@ -1292,7 +1292,7 @@ struct BlendOverlap
 {
     static constexpr size_t kChunk = 8;
     std::vector<LLVOAvatar*> mPending;      // joined the batch, not launched yet
-    std::vector<LLVOAvatar*> mHeld;         // sitters: not launched before the object loop is over (their jobs read the seat, which the loop moves)
+    std::vector<LLVOAvatar*> mHeld;         // rezzed animated objects: not launched before the avatar loop is over (their jobs read their object, and the loop starts and stops their animations)
     std::vector<std::pair<RKForkJoinPool::Handle, std::shared_ptr<BlendChunk> > > mFlight;
     U64 mBatches = 0, mChunks = 0, mLaunchedEarly = 0, mFinalLaunched = 0, mInline = 0;
 } sBlendOverlap;
@@ -1315,9 +1315,9 @@ static void blend_overlap_pushed(LLVOAvatar* avatar)
     {
         return;
     }
-    // <FS> an avatar on a seat: its job places it from the seat's world transform, and the object loop still moves seats (the sitters' own moves, the seat's update). It is launched with the rest after the loop.
-    // So is a rezzed animated object: its job reads its object, which the loop moves, and the loop starts and stops its animations (a worn one is a later wave, above).
-    if (avatar->getParent() || avatar->isControlAvatar())
+    // <FS> a rezzed animated object is launched with the rest after the loop: its job reads its object, and the loop starts and stops its animations (a worn one is a later wave, above). An avatar on a seat is
+    // launched as it joins: the objects and the seats are done before the first avatar (LLViewerObjectList::update).
+    if (avatar->isControlAvatar())
     {
         sBlendOverlap.mHeld.push_back(avatar);
         return;
@@ -1355,7 +1355,7 @@ static bool blend_overlap_finish(RKForkJoinPool* pool)
     {
         return false;
     }
-    // (the sitters, held until the object loop was over)
+    // (the rezzed animated objects, held until the avatar loop was over)
     sBlendOverlap.mPending.insert(sBlendOverlap.mPending.end(), sBlendOverlap.mHeld.begin(), sBlendOverlap.mHeld.end());
     sBlendOverlap.mHeld.clear();
     if (!sBlendOverlap.mPending.empty())
@@ -1836,28 +1836,56 @@ void LLViewerObjectList::update(LLAgent &agent)
         // blend is collected into the batch and run below.
         blend_overlap_begin();      // <FS> D2b: the avatars' pose blends are launched as they join the batch
 
-        for (std::vector<LLViewerObject*>::iterator idle_iter = idle_list.begin();
-            idle_iter != idle_end; idle_iter++)
+        const auto idle_one = [&](LLViewerObject* object)
         {
-            objectp = *idle_iter;
-            llassert(objectp->isActive());
-                if (ItemCensus::on())
+            llassert(object->isActive());
+            if (ItemCensus::on())
+            {
+                ItemCensus::Slot cls = ItemCensus::IDLE_AV;
+                if (!object->isAvatar())
                 {
-                    ItemCensus::Slot cls = ItemCensus::IDLE_AV;
-                    if (!objectp->isAvatar())
+                    cls = object->isAttachment() ? ItemCensus::IDLE_ATT
+                        : (object->getVelocity().isExactlyZero() && object->getAcceleration().isExactlyZero() && object->getAngularVelocity().isExactlyZero()) ? ItemCensus::IDLE_STILL : ItemCensus::IDLE_MOVING;
+                    if (cls == ItemCensus::IDLE_STILL)
                     {
-                        cls = objectp->isAttachment() ? ItemCensus::IDLE_ATT
-                            : (objectp->getVelocity().isExactlyZero() && objectp->getAcceleration().isExactlyZero() && objectp->getAngularVelocity().isExactlyZero()) ? ItemCensus::IDLE_STILL : ItemCensus::IDLE_MOVING;
-                        if (cls == ItemCensus::IDLE_STILL)
-                        {
-                            ItemCensus::add(cls, objectp->mDrawable.notNull() ? 1 : 0);
-                        }
+                        ItemCensus::add(cls, object->mDrawable.notNull() ? 1 : 0);
                     }
-                    ItemCensus::Scope census_scope(cls);
-                    objectp->idleUpdate(agent, frame_time);
                 }
-                else
-                { RK_CPU_ZONE(objectp->isAvatar() ? "objectlist: idleUpdate (avatars)" : "objectlist: idleUpdate (other objects)"); objectp->idleUpdate(agent, frame_time); }
+                ItemCensus::Scope census_scope(cls);
+                object->idleUpdate(agent, frame_time);
+            }
+            else
+            {
+                RK_CPU_ZONE(object->isAvatar() ? "objectlist: idleUpdate (avatars)" : "objectlist: idleUpdate (other objects)");
+                object->idleUpdate(agent, frame_time);
+            }
+        };
+
+        // <FS> the frame order by parents, objects: everything that is not an avatar first, then each occupied seat once, then the avatars. A sitter is placed from its seat's world transform, so every write of a
+        // seat is made before the first avatar's job can be launched (a seat used to be moved from inside the avatar loop, by each of its sitters).
+        for (std::vector<LLViewerObject*>::iterator idle_iter = idle_list.begin(); idle_iter != idle_end; idle_iter++)
+        {
+            if (!(*idle_iter)->isAvatar())
+            {
+                idle_one(*idle_iter);
+            }
+        }
+        {
+            RK_CPU_ZONE("objectlist: seat moves");
+            for (std::vector<LLViewerObject*>::iterator idle_iter = idle_list.begin(); idle_iter != idle_end; idle_iter++)
+            {
+                if ((*idle_iter)->isAvatar())
+                {
+                    static_cast<LLVOAvatar*>(*idle_iter)->moveSeat();
+                }
+            }
+        }
+        for (std::vector<LLViewerObject*>::iterator idle_iter = idle_list.begin(); idle_iter != idle_end; idle_iter++)
+        {
+            if ((*idle_iter)->isAvatar())
+            {
+                idle_one(*idle_iter);
+            }
         }
 
         LLVOAvatar::sMotionUpdateBatch = nullptr;

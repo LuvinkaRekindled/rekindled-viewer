@@ -334,7 +334,8 @@ public:
     virtual bool    computeNeedsUpdate();
     virtual bool    updateCharacter(LLAgent &agent);
     // <FS> PLAN-avatars.md stage A: the avatar table's decision for this avatar this frame (rkavatartable.h): the gates of idleUpdate / updateCharacter in their order; returns a RKAvatarTable::Mode
-    unsigned char   decideFrameMode(bool& visible, bool& needs_update, bool& root_job, bool& front_job, signed char& can_defer, unsigned char& events);
+    unsigned char   decideFrameMode(bool& visible, bool& needs_update, bool& root_job, bool& front_job, signed char& can_defer, unsigned char& events, bool& seat_move);
+    void            moveSeat();                             // <FS> the seat's move, before the avatar loop (LLViewerObjectList::update), for an avatar whose row says it sits and takes part
     unsigned char   pendingEvents(bool visible);            // <FS> ownership map step C: RKAvatarTable::Events
     void            updateSitState();                       // the sit / get off transitions updateCharacter made every frame (the seat set or cleared since the last frame: EV_SIT)
     // <FS> ownership map step B: who runs what, decided once a frame by decideFrameMode (the row): the pool job's share (root and below water, and for the avatars that can the moves idleUpdate used to make first)
