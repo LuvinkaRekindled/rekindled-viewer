@@ -673,6 +673,7 @@ public:
     virtual S32 getLOD() const { return 3; }
     virtual U32 getPartitionType() const;
     void dirtySpatialGroup() const;
+    void dirtySpatialMesh() const;      // <FS> its group wants a repack (a pool job's request goes to its ledger)
     virtual void dirtyMesh();
 
     LLFlexibleObjectData* getFlexibleObjectData() const { return mFlexibleObjectDataInUse ? mFlexibleObjectData.get() : nullptr; }

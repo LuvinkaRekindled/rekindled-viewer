@@ -912,6 +912,13 @@ void LLDrawable::movePartition()
     }
 }
 
+// <FS> the move runs in pool jobs: the damping value it asks for is made on the main thread first (the helper stores it the first time it is asked)
+//static
+void LLDrawable::primeMove()
+{
+    LLSmoothInterpolation::getInterpolant(OBJECT_DAMPING_TIME_CONSTANT);
+}
+
 bool LLDrawable::updateMove()
 {
     RK_CPU_ZONE("drawable: updateMove");
@@ -1985,14 +1992,19 @@ void LLSpatialBridge::move(LLDrawable *drawablep, LLSpatialGroup *curp, bool imm
     gPipeline.markMoved(this, false);
 }
 
-bool LLSpatialBridge::updateMove()
+void LLSpatialBridge::balanceForMove()
 {
-    RK_CPU_ZONE("bridge: updateMove");
-    RKAttCensus::Scope att_census(RKAttCensus::sBridgeMove, mDrawable);
     llassert_always(mDrawable);
     llassert_always(mDrawable->mVObjp);
     llassert_always(mDrawable->getRegion());
     mOctree->balance();
+}
+
+bool LLSpatialBridge::updateMove()
+{
+    RK_CPU_ZONE("bridge: updateMove");
+    RKAttCensus::Scope att_census(RKAttCensus::sBridgeMove, mDrawable);
+    balanceForMove();
     // D2a-bridge (PLAN-avatars-100.md): made here, in the avatar's job as on the main thread (it used to be a BRIDGE_MOVE op replayed after the loop). A partition move into this bridge's octree is replayed
     // after the loop, and the replay makes the extents again (LLPipeline::applyAvOpsRange, MOVE_PARTITION). Compared over a crowd lap against the replayed op: 0 differences in 40,000 bridge moves.
     updateSpatialExtents();

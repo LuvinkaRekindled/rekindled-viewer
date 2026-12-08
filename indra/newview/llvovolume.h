@@ -110,6 +110,7 @@ public:
     virtual void updateRelativeXform(bool force_identity = false) = 0;
     virtual U32 getID() const = 0;
     virtual void preRebuild() = 0;
+    virtual bool onlyBends() const { return false; }     // <FS> its next doUpdateGeometry changes no faces and marks nothing a pool job may not
 };
 
 // Class which embodies all Volume objects (with pcode LL_PCODE_VOLUME)
@@ -435,6 +436,8 @@ public:
         bool rebuild_face_octrees = true,
         bool skip_if_unchanged = false);
     LLRiggedVolume* getRiggedVolume();
+    bool canRebuildInJob(LLDrawable* drawable);     // <FS> the queued rebuild of this drawable changes no shape (LLPipeline::rebuildQueueInJobs)
+    static void primeRebuild();                     // <FS> what updateGeometry reads once, read before the jobs
 
     //returns true if volume should be treated as a rigged volume
     // - Build tools are open
