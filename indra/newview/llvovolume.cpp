@@ -1970,6 +1970,12 @@ void LLVOVolume::sculpt()
             }
             if (frame - mSculptDeferStamp < 180 || !RKVkBridge::readbackAffordable())
             {
+                // <FS> a sculpt that has never had a shape gets the empty placeholder stock gives one whose map is not there yet. With no faces it has no box, is put into no group and is never seen, and the
+                // retry (updateTextureVirtualSize, for visible objects) never came: the parts of a sculpted car stayed away until something selected them.
+                if (getVolume()->getNumVolumeFaces() == 0)
+                {
+                    getVolume()->sculpt(0, 0, 0, nullptr, -1, false);
+                }
                 mSculptDeferred = true;
                 return;
             }
