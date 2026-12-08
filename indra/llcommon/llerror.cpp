@@ -56,6 +56,9 @@
 #include "llstl.h"
 #include "lltimer.h"
 #include "llprofiler.h"
+#include "rkdiskqueue.h"
+#include <memory>
+#include <mutex>
 
 // On Mac, got:
 // #error "Boost.Stacktrace requires `_Unwind_Backtrace` function. Define
@@ -131,12 +134,14 @@ namespace {
     {
     public:
         RecordToFile(const std::string& filename):
-            mName(filename)
+            mName(filename),
+            mState(std::make_shared<State>())
         {
             // <FS:Ansariel> Don't screw up log file output
             this->showMultiline(true);
-            mFile.open(filename.c_str(), std::ios_base::out | std::ios_base::app);
-            if (!mFile)
+            mState->mFile.open(filename.c_str(), std::ios_base::out | std::ios_base::app);
+            mOkay = mState->mFile.good();
+            if (!mState->mFile)
             {
                 LL_INFOS() << "Error setting log file to " << filename << LL_ENDL;
             }
@@ -144,14 +149,15 @@ namespace {
             {
                 if (!LLError::getAlwaysFlush())
                 {
-                    mFile.sync_with_stdio(false);
+                    mState->mFile.sync_with_stdio(false);
                 }
             }
         }
 
         ~RecordToFile()
         {
-            mFile.close();
+            RKDiskQueue::drain();
+            mState->mFile.close();
         }
 
         virtual bool enabled() override
@@ -163,7 +169,7 @@ namespace {
 #endif
         }
 
-        bool okay() const { return mFile.good(); }
+        bool okay() const { return mOkay; }
 
         std::string getFilename() const { return mName; }
 
@@ -171,19 +177,44 @@ namespace {
                                     const std::string& message) override
         {
             LL_PROFILE_ZONE_SCOPED_CATEGORY_LOGGING;
-            if (LLError::getAlwaysFlush())
+            // <FS> the line joins what is waiting; the disk queue writes it. A job is posted only when nothing was waiting: it takes everything there is when it runs
+            bool post = false;
             {
-                mFile << message << std::endl;
+                std::lock_guard<std::mutex> lock(mState->mMutex);
+                post = mState->mPending.empty();
+                mState->mPending += message;
+                mState->mPending += '\n';
             }
-            else
+            if (post)
             {
-                mFile << message << "\n";
+                std::shared_ptr<State> state = mState;
+                const bool flush = LLError::getAlwaysFlush();
+                RKDiskQueue::post([state, flush]()
+                {
+                    std::string text;
+                    {
+                        std::lock_guard<std::mutex> lock(state->mMutex);
+                        text.swap(state->mPending);
+                    }
+                    state->mFile << text;
+                    if (flush)
+                    {
+                        state->mFile.flush();
+                    }
+                });
             }
         }
 
     private:
+        struct State
+        {
+            std::mutex mMutex;
+            std::string mPending;      // lines not written yet
+            llofstream mFile;          // the writer's
+        };
         const std::string mName;
-        llofstream mFile;
+        std::shared_ptr<State> mState;
+        bool mOkay = false;
     };
 
 
@@ -1449,6 +1480,7 @@ namespace LLError
 
         if (site.mLevel == LEVEL_ERROR)
         {
+            RKDiskQueue::goDirect();    // <FS> the program is ending: the log is on disk before anything else happens
             g->mFatalMessage = message;
             if (s->mCrashFunction)
             {

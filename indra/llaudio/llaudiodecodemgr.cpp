@@ -605,7 +605,7 @@ void LLAudioDecodeMgr::Impl::startMoreDecodes()
         {
             continue;
         }
-        if (gAudiop->hasDecodedFile(decode_id))
+        if (LLAudioData* adp = gAudiop->getAudioData(decode_id); adp && adp->hasDecodedData())
         {
             continue;
         }
@@ -620,9 +620,6 @@ void LLAudioDecodeMgr::Impl::startMoreDecodes()
 
                 if (!decode_state)
                 {
-                    if (gAudiop)
-                        gAudiop->markSoundCorrupt(decode_id);
-
                     // Audio decode has errored
                     return decode_state;
                 }
@@ -643,6 +640,20 @@ void LLAudioDecodeMgr::Impl::startMoreDecodes()
                 // is valid because the lifetime of "this" is dependent upon
                 // the lifetime of gAudiop.
 
+                if (!decode_state)
+                {
+                    // <FS> a failed conversion is over: it leaves the queue (it used to keep its place for good, and a few of them stopped all conversion), and what waits for the
+                    // sound is told that it failed
+                    if (LLAudioData* adp = gAudiop->getAudioData(decode_id))
+                    {
+                        adp->setHasCompletedDecode(true);
+                        adp->setHasDecodeFailed(true);
+                        adp->setHasDecodedData(false);
+                    }
+                    gAudiop->markSoundCorrupt(decode_id);      // (here, not on the decoding thread: the list is the main thread's)
+                    mDecodes.erase(decode_id);
+                    return;
+                }
                 enqueueFinishAudio(decode_id, decode_state);
             });
         if (! posted)
@@ -797,14 +808,25 @@ bool LLAudioDecodeMgr::addDecodeRequest(const LLUUID &uuid)
         return false;
     // </FS:ND>
 
-    if (gAudiop && gAudiop->hasDecodedFile(uuid))
+    // <FS> what the engine knows of the sound, not a look at the disk (LLAudioData looks on a background thread)
+    LLAudioData* adp = gAudiop ? gAudiop->getAudioData(uuid) : nullptr;
+    if (!adp)
+    {
+        return false;
+    }
+    if (adp->hasDecodedData())
     {
         // Already have a decoded version, don't need to decode it.
         LL_DEBUGS("AudioEngine") << "addDecodeRequest for " << uuid << " has decoded file already" << LL_ENDL;
         return true;
     }
+    if (adp->isChecking())
+    {
+        adp->wantDecode();
+        return true;
+    }
 
-    if (gAssetStorage->hasLocalAsset(uuid, LLAssetType::AT_SOUND))
+    if (adp->hasLocalData())
     {
         // Just put it on the decode queue it if it's not already in the queue
         LL_DEBUGS("AudioEngine") << "addDecodeRequest for " << uuid << " has local asset file already" << LL_ENDL;

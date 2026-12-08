@@ -7,6 +7,7 @@
 
 #include "rkgpuzonetimer.h"
 #include "rkdiag.h"        // <FS> the development switch files and the crash folder
+#include "rkdiskqueue.h"
 
 #include <algorithm>
 #include <deque>
@@ -205,6 +206,7 @@ namespace
         unsigned mCalls = 0;
         unsigned long long mCycles = 0;     // RK_CPU_ZONES_CPU=1: the thread's own cycles inside the zone (what ran; wall time minus this is time spent blocked or descheduled)
         unsigned mCycleCalls = 0;           // ... over this many calls (only zones nested at most three deep are read: one reading costs about 170 ns)
+        long long mMaxNanos = 0;            // the longest single call of the window
     };
     CpuZone sCpuZones[1024];
     unsigned sCpuZoneCount = 0;
@@ -393,6 +395,7 @@ RKCpuZoneScope::~RKCpuZoneScope()
             sCpuZones[i].mCycles += cycles;
             sCpuZones[i].mCycleCalls += measured;
             ++sCpuZones[i].mCalls;
+            sCpuZones[i].mMaxNanos = std::max(sCpuZones[i].mMaxNanos, d);
             return;
         }
     }
@@ -403,14 +406,40 @@ RKCpuZoneScope::~RKCpuZoneScope()
         sCpuZones[sCpuZoneCount].mCycles = cycles;
         sCpuZones[sCpuZoneCount].mCycleCalls = measured ? 1 : 0;
         sCpuZones[sCpuZoneCount].mCalls = 1;
+        sCpuZones[sCpuZoneCount].mMaxNanos = d;
         ++sCpuZoneCount;
     }
 }
 
 
 #include "llview.h"
+#include "llkeyframemotion.h"
+#include "llfilesystem.h"
 namespace
 {
+    // the animation loads (LLKeyframeMotion::sLoadHook): zones named "load: ..." are file loads, listed with their totals and longest call at the end of the CpuZones line
+    void* cpu_anim_load_hook(bool from_callback, void* open)
+    {
+        if (open)
+        {
+            delete static_cast<RKCpuZoneScope*>(open);
+            return nullptr;
+        }
+        return new RKCpuZoneScope(from_callback ? "load: animation, asset callback" : "load: animation, first start");
+    }
+
+    // cached assets (LLFileSystem::sTimeHook): the main thread's handling of asset requests, and the cache files it looks for or reads inside and outside that
+    void* cpu_asset_hook(LLFileSystem::ETimed what, void* open)
+    {
+        if (open)
+        {
+            delete static_cast<RKCpuZoneScope*>(open);
+            return nullptr;
+        }
+        static const char* const kNames[] = { "load: asset request", "load: asset file, in a request", "load: asset file, elsewhere", "load: sound apply" };
+        return new RKCpuZoneScope(kNames[what]);
+    }
+
     // the draw time of the views near the top of the UI tree, by view name (inclusive: a floater counts its children)
     std::vector<RKCpuZoneScope*> sViewScopes;
     void cpu_view_hook(const LLView* view, bool begin)
@@ -567,6 +596,8 @@ void RKCpuZoneScope::frame()
         sCpuMainThread = std::this_thread::get_id();
         sCpuMainThreadKnown = true;
         LLView::sDrawHook = &cpu_view_hook;
+        LLKeyframeMotion::sLoadHook = &cpu_anim_load_hook;
+        LLFileSystem::sTimeHook = &cpu_asset_hook;
         if (sCpuCyclesOn)
         {
             calibrate_cycles();
@@ -663,6 +694,19 @@ void RKCpuZoneScope::frame()
         extern std::string rk_hero_probe_report(double frames);     // (llheroprobemanager.cpp)
         blocked_text += rk_hero_probe_report(frames);
     }
+    // file loads happen a few times a window, so per frame figures round them away: their counts, totals and longest calls for the whole window
+    std::string loads;
+    for (const CpuZone& z : zones)
+    {
+        if (z.mCalls > 0 && strncmp(z.mName, "load: ", 6) == 0)
+        {
+            loads += llformat(" | %s: %u calls, %.2f ms in all, longest %.2f ms", z.mName, z.mCalls, (double)z.mNanos / 1.0e6, (double)z.mMaxNanos / 1.0e6);
+        }
+    }
+    if (!loads.empty())
+    {
+        text += " || file loads in this window" + loads;
+    }
     LL_INFOS("CpuZones") << "main thread per frame over " << sCpuFrames << " frames: loop interval " << interval_ms << " ms" << blocked_text << " (inclusive zones, nested ones count in their parents)" << text << LL_ENDL;
     uni_census_report(frames);
     for (unsigned i = 0; i < sCpuZoneCount; ++i)
@@ -671,6 +715,7 @@ void RKCpuZoneScope::frame()
         sCpuZones[i].mCycles = 0;
         sCpuZones[i].mCycleCalls = 0;
         sCpuZones[i].mCalls = 0;
+        sCpuZones[i].mMaxNanos = 0;
     }
     sCpuFrames = 0;
 }
@@ -1369,6 +1414,7 @@ namespace
             busy.store(false);
             return EXCEPTION_CONTINUE_SEARCH;
         }
+        RKDiskQueue::crashDrain();      // <FS> the log lines still queued
         static char text[8192];
         static char name[MAX_PATH];
         static CONTEXT ctx;
@@ -1439,6 +1485,7 @@ namespace
             }
             append(named.data(), named.size());
             LL_WARNS("CrashStack") << std::string(text, used) << named << LL_ENDL;
+            RKDiskQueue::crashDrain();      // <FS> the stack's own lines too: the process may end when this returns
         }
         busy.store(false);
         return EXCEPTION_CONTINUE_SEARCH;

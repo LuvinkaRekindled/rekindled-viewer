@@ -33,6 +33,8 @@
 #include "llimagej2c.h"
 #include "llimagetga.h"
 #include "lldir.h"
+#include "lldiriterator.h"
+#include "workqueue.h"
 #include "lltexlayerparams.h"
 #include "lltexturemanagerbridge.h"
 #include "lllocaltextureobject.h"
@@ -2067,14 +2069,52 @@ RKBaseTexture* LLTexLayerStaticImageList::getTexture(const std::string& file_nam
 
 // Reads a .tga file, decodes it, and puts the decoded data in image_raw.
 // Returns true if successful.
+void LLTexLayerStaticImageList::loadAhead()
+{
+    LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop");
+    LL::WorkQueue::ptr_t general_queue = LL::WorkQueue::getInstance("General");
+    if (!main_queue || !general_queue)
+    {
+        return;
+    }
+    typedef std::vector<std::pair<std::string, LLPointer<LLImageTGA>>> read_t;
+    auto work = []()
+    {
+        read_t read;
+        LLDirIterator files(gDirUtilp->getExpandedFilename(LL_PATH_CHARACTER, ""), "*.tga");
+        std::string name;
+        while (files.next(name))
+        {
+            LLPointer<LLImageTGA> image = new LLImageTGA(gDirUtilp->getExpandedFilename(LL_PATH_CHARACTER, name));
+            if (image->getDataSize() > 0)
+            {
+                read.emplace_back(name, image);
+            }
+        }
+        return read;
+    };
+    auto done = [](read_t read)
+    {
+        LLTexLayerStaticImageList* list = LLTexLayerStaticImageList::getInstance();
+        for (const auto& [name, image] : read)
+        {
+            const char* key = list->mImageNames.addString(name);
+            if (!list->mStaticImageListTGA.count(key))
+            {
+                list->mStaticImageListTGA[key] = image;
+                list->mTGABytes += image->getDataSize();
+            }
+        }
+    };
+    main_queue->postTo(general_queue, decltype(work)(work), decltype(done)(done));
+}
+
 bool LLTexLayerStaticImageList::loadImageRaw(const std::string& file_name, LLImageRaw* image_raw)
 {
     LL_PROFILE_ZONE_SCOPED;
     bool success = false;
-    std::string path;
-    path = gDirUtilp->getExpandedFilename(LL_PATH_CHARACTER,file_name);
-    LLPointer<LLImageTGA> image_tga = new LLImageTGA( path );
-    if( image_tga->getDataSize() > 0 )
+    LLPointer<LLImageTGA> image_tga = getImageTGA(file_name);      // <FS> (the file, from the list when it was read ahead)
+    if( image_tga.notNull() )
     {
         // Copy data from tga to raw.
         success = image_tga->decode( image_raw );

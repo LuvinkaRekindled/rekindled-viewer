@@ -30,6 +30,7 @@
 #include "llsdserialize.h"
 
 #include "llspellcheck.h"
+#include "workqueue.h"
 #include <hunspell/hunspell.hxx>
 
 static const std::string DICT_DIR = "dictionaries";
@@ -256,7 +257,7 @@ void LLSpellChecker::setSecondaryDictionaries(dict_list_t dict_list)
     dict_list_t::iterator end_added = std::set_difference(dict_list.begin(), dict_list.end(), mDictSecondary.begin(), mDictSecondary.end(), dict_add.begin());
     dict_list_t::iterator end_removed = std::set_difference(mDictSecondary.begin(), mDictSecondary.end(), dict_list.begin(), dict_list.end(), dict_rem.begin());
 
-    if (end_removed != dict_rem.begin())        // We can't remove secondary dictionaries so we need to recreate the Hunspell instance
+    if (end_removed != dict_rem.begin() || (mLoading && end_added != dict_add.begin()))        // We can't remove secondary dictionaries so we need to recreate the Hunspell instance (<FS> or one is being made)
     {
         mDictSecondary = dict_list;
 
@@ -295,13 +296,15 @@ void LLSpellChecker::initHunspell(const std::string& dict_language)
     if (mHunspell)
     {
         mHunspell.reset();
-        mDictLanguage.clear();
-        mDictFile.clear();
-        mIgnoreList.clear();
     }
+    mDictLanguage.clear();
+    mDictFile.clear();
+    mIgnoreList.clear();
+    mLoading = false;
+    const U32 asked = ++mLoadSerial;
 
     const LLSD dict_entry = (!dict_language.empty()) ? getDictionaryData(dict_language) : LLSD();
-    if ( (!dict_entry.isDefined()) || (!dict_entry["installed"].asBoolean()) || (!dict_entry["is_primary"].asBoolean()))
+    if ( (!dict_entry.isDefined()) || (!dict_entry["installed"].asBoolean()) || (!dict_entry["is_primary"].asBoolean()) || !dict_entry.has("name"))
     {
         sSettingsChangeSignal();
         return;
@@ -309,29 +312,47 @@ void LLSpellChecker::initHunspell(const std::string& dict_language)
 
     const std::string app_path = getDictionaryAppPath();
     const std::string user_path = getDictionaryUserPath();
-    if (dict_entry.has("name"))
+    const std::string name = dict_entry["name"].asString();
+    std::vector<std::string> secondary;
+    for (dict_list_t::const_iterator it = mDictSecondary.begin(); it != mDictSecondary.end(); ++it)
     {
-        const std::string filename_aff = dict_entry["name"].asString() + ".aff";
-        const std::string filename_dic = dict_entry["name"].asString() + ".dic";
+        const LLSD entry = getDictionaryData(*it);
+        if ( (entry.isDefined()) && (entry["installed"].asBoolean()) )
+        {
+            secondary.push_back(entry["name"].asString() + ".dic");
+        }
+    }
+
+    // <FS> the dictionaries are read on a background thread
+    mDictLanguage = dict_language;
+    mDictFile = name;
+    mLoading = true;
+    struct Loaded
+    {
+        std::unique_ptr<Hunspell> mHunspell;
+        std::vector<std::string> mIgnore;
+    };
+    auto work = [app_path, user_path, name, secondary]()
+    {
+        std::shared_ptr<Loaded> loaded = std::make_shared<Loaded>();
+        const std::string filename_aff = name + ".aff";
+        const std::string filename_dic = name + ".dic";
         if ( (gDirUtilp->fileExists(user_path + filename_aff)) && (gDirUtilp->fileExists(user_path + filename_dic)) )
         {
-            mHunspell = std::make_unique<Hunspell>((user_path + filename_aff).c_str(), (user_path + filename_dic).c_str());
+            loaded->mHunspell = std::make_unique<Hunspell>((user_path + filename_aff).c_str(), (user_path + filename_dic).c_str());
         }
         else if ( (gDirUtilp->fileExists(app_path + filename_aff)) && (gDirUtilp->fileExists(app_path + filename_dic)) )
         {
-            mHunspell = std::make_unique<Hunspell>((app_path + filename_aff).c_str(), (app_path + filename_dic).c_str());
+            loaded->mHunspell = std::make_unique<Hunspell>((app_path + filename_aff).c_str(), (app_path + filename_dic).c_str());
         }
-        if (!mHunspell)
+        if (!loaded->mHunspell)
         {
-            return;
+            return loaded;
         }
-
-        mDictLanguage = dict_language;
-        mDictFile = dict_entry["name"].asString();
 
         if (gDirUtilp->fileExists(user_path + DICT_FILE_CUSTOM))
         {
-            mHunspell->add_dic((user_path + DICT_FILE_CUSTOM).c_str());
+            loaded->mHunspell->add_dic((user_path + DICT_FILE_CUSTOM).c_str());
         }
 
         if (gDirUtilp->fileExists(user_path + DICT_FILE_IGNORE))
@@ -346,31 +367,43 @@ void LLSpellChecker::initHunspell(const std::string& dict_language)
                     if (0 != idxLine)
                     {
                         LLStringUtil::toLower(word);
-                        mIgnoreList.push_back(word);
+                        loaded->mIgnore.push_back(word);
                     }
                     idxLine++;
                 }
             }
         }
 
-        for (dict_list_t::const_iterator it = mDictSecondary.begin(); it != mDictSecondary.end(); ++it)
+        for (const std::string& file : secondary)
         {
-            const LLSD dict_entry = getDictionaryData(*it);
-            if ( (!dict_entry.isDefined()) || (!dict_entry["installed"].asBoolean()) )
+            if (gDirUtilp->fileExists(user_path + file))
             {
-                continue;
+                loaded->mHunspell->add_dic((user_path + file).c_str());
             }
-
-            const std::string filename_dic = dict_entry["name"].asString() + ".dic";
-            if (gDirUtilp->fileExists(user_path + filename_dic))
+            else if (gDirUtilp->fileExists(app_path + file))
             {
-                mHunspell->add_dic((user_path + filename_dic).c_str());
-            }
-            else if (gDirUtilp->fileExists(app_path + filename_dic))
-            {
-                mHunspell->add_dic((app_path + filename_dic).c_str());
+                loaded->mHunspell->add_dic((app_path + file).c_str());
             }
         }
+        return loaded;
+    };
+    auto done = [asked](std::shared_ptr<Loaded> loaded)
+    {
+        if (!LLSpellChecker::instanceExists() || LLSpellChecker::instance().mLoadSerial != asked)
+        {
+            return;
+        }
+        LLSpellChecker& checker = LLSpellChecker::instance();
+        checker.mLoading = false;
+        checker.mHunspell = std::move(loaded->mHunspell);
+        checker.mIgnoreList.insert(checker.mIgnoreList.end(), loaded->mIgnore.begin(), loaded->mIgnore.end());
+        sSettingsChangeSignal();
+    };
+    LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop");
+    LL::WorkQueue::ptr_t general_queue = LL::WorkQueue::getInstance("General");
+    if (!main_queue || !general_queue || !main_queue->postTo(general_queue, decltype(work)(work), decltype(done)(done)))
+    {
+        done(work());
     }
 
     sSettingsChangeSignal();
@@ -413,7 +446,7 @@ const std::string LLSpellChecker::getDictionaryUserPath()
 // static
 bool LLSpellChecker::getUseSpellCheck()
 {
-    return (LLSpellChecker::instanceExists()) && (LLSpellChecker::instance().mHunspell);
+    return (LLSpellChecker::instanceExists()) && (LLSpellChecker::instance().mHunspell || LLSpellChecker::instance().mLoading);
 }
 
 bool LLSpellChecker::canRemoveDictionary(const std::string& dict_language)

@@ -41,8 +41,10 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 
 #include "llmutelist.h"
+#include "rkreadahead.h"
 
 #include "pipeline.h"
 
@@ -720,6 +722,7 @@ std::vector<LLMute> LLMuteList::getMutes() const
 //-----------------------------------------------------------------------------
 bool LLMuteList::loadFromFile(const std::string& filename, EMuteListSource source)
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     LL_PROFILE_ZONE_SCOPED;
 
     if(!filename.size())
@@ -729,8 +732,8 @@ bool LLMuteList::loadFromFile(const std::string& filename, EMuteListSource sourc
         return false;
     }
 
-    LLFILE* fp = LLFile::fopen(filename, "rb");     /*Flawfinder: ignore*/
-    if (!fp)
+    RKReadAheadFile file(filename, std::ios_base::in | std::ios_base::binary);
+    if (!file.is_open())
     {
         LL_WARNS() << "Couldn't open mute list " << filename << LL_ENDL;
         setFailed("cannot open " + filename);
@@ -744,10 +747,10 @@ bool LLMuteList::loadFromFile(const std::string& filename, EMuteListSource sourc
     // in the scanf below.
     char id_buffer[MAX_STRING];     /*Flawfinder: ignore*/
     char name_buffer[MAX_STRING];       /*Flawfinder: ignore*/
-    char buffer[MAX_STRING];        /*Flawfinder: ignore*/
-    while (!feof(fp)
-           && fgets(buffer, MAX_STRING, fp))
+    std::string line;
+    while (std::getline(file, line))
     {
+        const char* buffer = line.c_str();
         id_buffer[0] = '\0';
         name_buffer[0] = '\0';
         S32 type = 0;
@@ -767,7 +770,6 @@ bool LLMuteList::loadFromFile(const std::string& filename, EMuteListSource sourc
             mMutes.insert(mute);
         }
     }
-    fclose(fp);
     setLoaded(source);
 
     // server does not maintain up-to date account names (not display names!)
@@ -796,12 +798,7 @@ bool LLMuteList::saveToFile(const std::string& filename)
         return false;
     }
 
-    LLFILE* fp = LLFile::fopen(filename, "wb");     /*Flawfinder: ignore*/
-    if (!fp)
-    {
-        LL_WARNS() << "Couldn't open mute list " << filename << LL_ENDL;
-        return false;
-    }
+    std::string text;
     // legacy mutes have null uuid
     std::string id_string;
     LLUUID::null.toString(id_string);
@@ -809,7 +806,7 @@ bool LLMuteList::saveToFile(const std::string& filename)
          it != mLegacyMutes.end();
          ++it)
     {
-        fprintf(fp, "%d %s %s|\n", (S32)LLMute::BY_NAME, id_string.c_str(), it->c_str());
+        text += std::to_string((S32)LLMute::BY_NAME) + " " + id_string + " " + *it + "|\n";
     }
     for (mute_set_t::iterator it = mMutes.begin();
          it != mMutes.end();
@@ -821,10 +818,10 @@ bool LLMuteList::saveToFile(const std::string& filename)
         {
             it->mID.toString(id_string);
             const std::string& name = it->mName;
-            fprintf(fp, "%d %s %s|%u\n", (S32)it->mType, id_string.c_str(), name.c_str(), it->mFlags);
+            text += std::to_string((S32)it->mType) + " " + id_string + " " + name + "|" + std::to_string((U32)it->mFlags) + "\n";
         }
     }
-    fclose(fp);
+    RKDiskQueue::replace(filename, std::move(text));
     return true;
 }
 
@@ -901,7 +898,19 @@ void LLMuteList::requestFromServer(const LLUUID& agent_id)
     }
     const std::string filename = getCacheFilename(agent_id);
     LLCRC crc;
-    crc.update(filename);
+    {
+        // <FS> the checksum of the cached list, from memory if it has been read ahead (loadFromFile takes it later)
+        std::string content;
+        bool found = false;
+        if (!RKReadAhead::peek(filename, content, found))
+        {
+            crc.update(filename);
+        }
+        else if (found)
+        {
+            crc.update((const U8*)content.data(), content.size());
+        }
+    }
     mTriedCacheFallback = false;
     mLoadSource = MLS_NONE;
 
@@ -1146,12 +1155,7 @@ LLRenderMuteList::LLRenderMuteList()
 bool LLRenderMuteList::saveToFile()
 {
     std::string filename = gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, "render_mute_settings.txt");
-    LLFILE* fp = LLFile::fopen(filename, "wb");
-    if (!fp)
-    {
-        LL_WARNS() << "Couldn't open render mute list file: " << filename << LL_ENDL;
-        return false;
-    }
+    std::string text;
 
     for (std::map<LLUUID, S32>::iterator it = sVisuallyMuteSettingsMap.begin(); it != sVisuallyMuteSettingsMap.end(); ++it)
     {
@@ -1159,15 +1163,16 @@ bool LLRenderMuteList::saveToFile()
         {
             std::string id_string;
             it->first.toString(id_string);
-            fprintf(fp, "%d %s [%d]\n", (S32)it->second, id_string.c_str(), (S32)sVisuallyMuteDateMap[it->first]);
+            text += std::to_string((S32)it->second) + " " + id_string + " [" + std::to_string((S32)sVisuallyMuteDateMap[it->first]) + "]\n";
         }
     }
-    fclose(fp);
+    RKDiskQueue::replace(filename, std::move(text));
     return true;
 }
 
 bool LLRenderMuteList::loadFromFile()
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     LL_PROFILE_ZONE_SCOPED;
 
     std::string filename = gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, "render_mute_settings.txt");

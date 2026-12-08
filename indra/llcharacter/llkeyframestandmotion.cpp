@@ -94,7 +94,7 @@ LLMotion::LLMotionInitStatus LLKeyframeStandMotion::onInitialize(LLCharacter *ch
 
     // load keyframe data, setup pose and joint states
     LLMotion::LLMotionInitStatus status = LLKeyframeMotion::onInitialize(character);
-    if ( status == STATUS_FAILURE )
+    if ( status != STATUS_SUCCESS )     // <FS> still loading is not a failure: the joint states are not there yet
     {
         return status;
     }

@@ -28,6 +28,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "llviewerparcelaskplay.h"
+#include "rkreadahead.h"
 
 #include "llnotifications.h"
 #include "llnotificationsutil.h"
@@ -220,14 +221,14 @@ void LLViewerParcelAskPlay::loadSettings()
     mRegionMap.clear();
 
     std::string path = getAskPlayFilename();
-    if (!gDirUtilp->fileExists(path))
+    if (!RKReadAhead::exists(path))
     {
         return;
     }
 
     LLSD autoplay_llsd;
-    llifstream file;
-    file.open(path.c_str());
+    RKReadAheadFile file;
+    file.open(path);
     if (!file.is_open())
     {
         return;

@@ -488,6 +488,22 @@ void LLLocalGLTFMaterialMgr::feedScrollList(LLScrollListCtrl* ctrl)
 
 }
 
+bool LLLocalGLTFMaterial::changedOnDisk()
+{
+    bool exists = false;
+    time_t written = 0;
+    if (!mStamp.poll(mFilename, exists, written))
+    {
+        return false;
+    }
+    if (!exists)
+    {
+        return true;
+    }
+    const std::time_t time_written = written;
+    return mLastModified.asString() != std::string(asctime(localtime(&time_written)));
+}
+
 void LLLocalGLTFMaterialMgr::doUpdates()
 {
     // preventing theoretical overlap in cases with huge number of loaded images.
@@ -495,7 +511,10 @@ void LLLocalGLTFMaterialMgr::doUpdates()
 
     for (local_list_iter iter = mMaterialList.begin(); iter != mMaterialList.end(); iter++)
     {
-        (*iter)->updateSelf();
+        if ((*iter)->changedOnDisk())
+        {
+            (*iter)->updateSelf();
+        }
     }
 
     mTimer.startTimer();

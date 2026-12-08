@@ -1585,19 +1585,31 @@ void LLViewerFetchedTexture::loadFromFastCache()
     {
         return; //no need to access the fast cache.
     }
+    LLTimer timer;
+    S32 discard_level = INVALID_DISCARD_LEVEL;
+    LLPointer<LLImageRaw> raw = LLAppViewer::getTextureCache()->readFromFastCache(getID(), discard_level);
+    applyFastCache(raw, discard_level, timer.getElapsedTimeF32());
+}
+
+// <FS> what the fast cache had for this texture, read here or on a background thread
+void LLViewerFetchedTexture::applyFastCache(const LLPointer<LLImageRaw>& raw, S32 discard_level, F32 read_seconds)
+{
+    if(!mInFastCacheList)
+    {
+        return;
+    }
     mInFastCacheList = false;
 
     add(LLTextureFetch::sCacheAttempt, 1.0);
 
-    LLTimer fastCacheTimer;
-    mRawImage = LLAppViewer::getTextureCache()->readFromFastCache(getID(), mRawDiscardLevel);
-    if(mRawImage.notNull())
+    if(raw.notNull() && mRawImage.isNull())
     {
-        F32 cachReadTime = fastCacheTimer.getElapsedTimeF32();
+        mRawImage = raw;
+        mRawDiscardLevel = discard_level;
 
         add(LLTextureFetch::sCacheHit, 1.0);
         record(LLTextureFetch::sCacheHitRate, LLUnits::Ratio::fromValue(1));
-        sample(LLTextureFetch::sCacheReadLatency, cachReadTime);
+        sample(LLTextureFetch::sCacheReadLatency, read_seconds);
 
         mFullWidth = mRawImage->getWidth() << mRawDiscardLevel;
         mFullHeight = mRawImage->getHeight() << mRawDiscardLevel;

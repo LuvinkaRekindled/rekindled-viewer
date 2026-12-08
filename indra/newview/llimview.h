@@ -128,6 +128,18 @@ public:
         void buildHistoryFileName();
 
         void loadHistory();
+        // <FS> the log is read on the disk queue's thread; the conversation gets it when it is read, ahead of what has been said meanwhile
+        void historyArrived(U32 serial, std::list<LLSD>& history);
+        struct PendingServerHistory
+        {
+            LLSD mHistory;
+            std::string mFrom;
+            std::string mMessage;
+            U32 mTimestamp;
+        };
+        bool mHistoryLoading = false;
+        U32 mHistorySerial = 0;
+        std::vector<PendingServerHistory> mPendingServerHistory;     // the server's history waits for the log's
 
         LLUUID mSessionID;
         std::string mName;

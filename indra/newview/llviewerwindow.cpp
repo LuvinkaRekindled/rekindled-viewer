@@ -27,6 +27,8 @@
 #include "llviewerprecompiledheaders.h"
 #include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 #include "llviewerwindow.h"
+#include "rkdiskqueue.h"
+#include "workqueue.h"
 
 
 // system library includes
@@ -5895,6 +5897,10 @@ void LLViewerWindow::onSelectionFailure(const snapshot_saved_signal_t::slot_type
 }
 
 
+static std::set<std::string> sSnapshotsBeingWritten;
+static void rk_snapshot_written(const std::string& filepath, bool written, const LLViewerWindow::snapshot_saved_signal_t::slot_type& success_cb,
+                                const LLViewerWindow::snapshot_saved_signal_t::slot_type& failure_cb);
+
 void LLViewerWindow::saveImageLocal(LLImageFormatted *image, const snapshot_saved_signal_t::slot_type& success_cb, const snapshot_saved_signal_t::slot_type& failure_cb)
 {
     std::string lastSnapshotDir = LLViewerWindow::getLastSnapshotDir();
@@ -5978,15 +5984,43 @@ void LLViewerWindow::saveImageLocal(LLImageFormatted *image, const snapshot_save
 
         llstat stat_info;
         err = LLFile::stat(filepath, &stat_info);
+        if (sSnapshotsBeingWritten.count(filepath))
+        {
+            err = 0;        // <FS> taken, though not on the disk yet
+        }
         i++;
     }
     while( -1 != err  // Search until the file is not found (i.e., stat() gives an error).
             && is_snapshot_name_loc_set); // Or stop if we are rewriting.
 
     LL_INFOS() << "Saving snapshot to " << filepath << LL_ENDL;
-    if (image->save(filepath))
+    // <FS> the disk queue's thread writes the file; what follows a save follows when it has
+    std::shared_ptr<std::string> bytes = std::make_shared<std::string>((const char*)image->getData(), (size_t)image->getDataSize());
+    sSnapshotsBeingWritten.insert(filepath);
+    LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop");
+    RKDiskQueue::post([filepath, bytes, success_cb, failure_cb, main_queue]()
     {
-        playSnapshotAnimAndSound();
+        bool written = false;
+        {
+            llofstream file(filepath.c_str(), std::ios_base::out | std::ios_base::binary | std::ios_base::trunc);
+            file.write(bytes->data(), bytes->size());
+            file.close();
+            written = !bytes->empty() && file.good();
+        }
+        if (main_queue)
+        {
+            main_queue->post([filepath, written, success_cb, failure_cb]() { rk_snapshot_written(filepath, written, success_cb, failure_cb); });
+        }
+    });
+}
+
+static void rk_snapshot_written(const std::string& filepath, bool written, const LLViewerWindow::snapshot_saved_signal_t::slot_type& success_cb,
+                                const LLViewerWindow::snapshot_saved_signal_t::slot_type& failure_cb)
+{
+    sSnapshotsBeingWritten.erase(filepath);
+    if (written && gViewerWindow)
+    {
+        gViewerWindow->playSnapshotAnimAndSound();
 
         // Show clickable notification with filepath
         LLSD args;
@@ -6056,7 +6090,7 @@ void LLViewerWindow::movieSize(S32 new_width, S32 new_height)
 
 }
 
-bool LLViewerWindow::saveSnapshot(const std::string& filepath, S32 image_width, S32 image_height, bool show_ui, bool show_hud, bool do_rebuild, bool show_balance, LLSnapshotModel::ESnapshotLayerType type, LLSnapshotModel::ESnapshotFormat format)
+bool LLViewerWindow::saveSnapshot(const std::string& filepath, S32 image_width, S32 image_height, bool show_ui, bool show_hud, bool do_rebuild, bool show_balance, LLSnapshotModel::ESnapshotLayerType type, LLSnapshotModel::ESnapshotFormat format, bool in_background)
 {
     LL_INFOS() << "Saving snapshot to: " << filepath << LL_ENDL;
 
@@ -6077,6 +6111,26 @@ bool LLViewerWindow::saveSnapshot(const std::string& filepath, S32 image_width, 
         default:
             image_codec = IMG_CODEC_BMP;
             break;
+        }
+
+        if (in_background)
+        {
+            RKDiskQueue::post([raw, image_codec, filepath]()
+            {
+                LLPointer<LLImageFormatted> image = LLImageFormatted::createFromType(image_codec);
+                if (!image->encode(raw, 0.0f))
+                {
+                    LL_WARNS() << "Unable to encode snapshot " << filepath << LL_ENDL;
+                    return;
+                }
+                llofstream file(filepath.c_str(), std::ios_base::out | std::ios_base::binary | std::ios_base::trunc);
+                file.write((const char*)image->getData(), image->getDataSize());
+                if (!file.good())
+                {
+                    LL_WARNS() << "Unable to write snapshot " << filepath << LL_ENDL;
+                }
+            });
+            return true;
         }
 
         LLPointer<LLImageFormatted> formated_image = LLImageFormatted::createFromType(image_codec);
@@ -6239,8 +6293,9 @@ bool LLViewerWindow::rawSnapshot(LLImageRaw *raw, S32 image_width, S32 image_hei
             // </FS:Ansariel>
             if (scratch_space.allocate(image_width, image_height, color_fmt, true))
             {
-                original_width = gPipeline.mRT->deferredScreen.getWidth();
-                original_height = gPipeline.mRT->deferredScreen.getHeight();
+                // <FS> the size the buffers were made for, not the render target's: an upscaler renders below it, and restoring that size left the world scaled down twice until the window changed
+                original_width = gPipeline.mRT->width;
+                original_height = gPipeline.mRT->height;
 
                 if (gPipeline.allocateScreenBuffer(image_width, image_height))
                 {
@@ -6589,8 +6644,9 @@ bool LLViewerWindow::simpleSnapshot(LLImageRaw* raw, S32 image_width, S32 image_
 
     LLRect window_rect = getWorldViewRectRaw();
 
-    S32 original_width = LLPipeline::sRenderDeferred ? gPipeline.mRT->deferredScreen.getWidth() : gViewerWindow->getWorldViewWidthRaw();
-    S32 original_height = LLPipeline::sRenderDeferred ? gPipeline.mRT->deferredScreen.getHeight() : gViewerWindow->getWorldViewHeightRaw();
+    // <FS> as in rawSnapshot: what the buffers were made for, not the (possibly smaller) render target
+    S32 original_width = LLPipeline::sRenderDeferred ? (S32)gPipeline.mRT->width : gViewerWindow->getWorldViewWidthRaw();
+    S32 original_height = LLPipeline::sRenderDeferred ? (S32)gPipeline.mRT->height : gViewerWindow->getWorldViewHeightRaw();
 
     LLRenderTarget scratch_space;
     RenderPassScope scratch_pass;       // F3.5b: begun when the scratch target is bound for the snapshot, ended where it was flushed

@@ -36,6 +36,9 @@
 #include "llsdserialize.h"
 #include "llagent.h" // <FS:Beq/> For gAgent
 #include "llworld.h" // For LLWorld::getInstance()
+#include "workqueue.h"
+#include <future>
+#include <sstream>
 
 //static variables
 U32 LLVOCacheEntry::sMinFrameRange = 0;
@@ -195,8 +198,13 @@ LLVOCacheEntry::LLVOCacheEntry()
     mDP.assignBuffer(mBuffer, 0);
 }
 
-LLVOCacheEntry::LLVOCacheEntry(LLAPRFile* apr_file)
+LLVOCacheEntry::LLVOCacheEntry(const U8* data, size_t available, size_t& used)
 :   LLViewerOctreeEntryData(LLViewerOctreeEntry::LLVOCACHEENTRY),
+    mLocalID(0),
+    mCRC(0),
+    mHitCount(0),
+    mDupeCount(0),
+    mCRCChangeCount(0),
     mBuffer(NULL),
     mUpdateFlags(-1),
     mState(INACTIVE),
@@ -205,61 +213,30 @@ LLVOCacheEntry::LLVOCacheEntry(LLAPRFile* apr_file)
     mParentID(0),
     mBSphereRadius(-1.0f)
 {
-    S32 size = -1;
-    bool success;
-    static U8 data_buffer[ENTRY_HEADER_SIZE];
-
+    used = 0;
     mDP.assignBuffer(mBuffer, 0);
-
-    success = check_read(apr_file, (void *)data_buffer, ENTRY_HEADER_SIZE);
-    if (success)
+    if (available < (size_t)ENTRY_HEADER_SIZE)
     {
-        memcpy(&mLocalID, data_buffer, sizeof(U32));
-        memcpy(&mCRC, data_buffer + sizeof(U32), sizeof(U32));
-        memcpy(&mHitCount, data_buffer + (2 * sizeof(U32)), sizeof(S32));
-        memcpy(&mDupeCount, data_buffer + (3 * sizeof(U32)), sizeof(S32));
-        memcpy(&mCRCChangeCount, data_buffer + (4 * sizeof(U32)), sizeof(S32));
-        memcpy(&size, data_buffer + (5 * sizeof(U32)), sizeof(S32));
-
-        // Corruption in the cache entries
-        if ((size > MAX_ENTRY_BODY_SIZE) || (size < 1))
-        {
-            // We've got a bogus size, skip reading it.
-            // We won't bother seeking, because the rest of this file
-            // is likely bogus, and will be tossed anyway.
-            LL_WARNS() << "Bogus cache entry, size " << size << ", aborting!" << LL_ENDL;
-            success = false;
-        }
+        return;
     }
-    if(success && size > 0)
+    S32 size = -1;
+    memcpy(&size, data + (5 * sizeof(U32)), sizeof(S32));
+    // Corruption in the cache entries
+    if ((size > MAX_ENTRY_BODY_SIZE) || (size < 1) || available - ENTRY_HEADER_SIZE < (size_t)size)
     {
-        mBuffer = new U8[size];
-        success = check_read(apr_file, mBuffer, size);
-
-        if(success)
-        {
-            mDP.assignBuffer(mBuffer, size);
-        }
-        else
-        {
-            // Improve logging around vocache
-            LL_WARNS() << "Error loading cache entry for " << mLocalID << ", size " << size << " aborting!" << LL_ENDL;
-            delete[] mBuffer ;
-            mBuffer = NULL ;
-        }
+        // We've got a bogus size, skip reading it. The rest of this file is likely bogus, and will be tossed anyway.
+        LL_WARNS() << "Bogus cache entry, size " << size << ", aborting!" << LL_ENDL;
+        return;
     }
-
-    if(!success)
-    {
-        mLocalID = 0;
-        mCRC = 0;
-        mHitCount = 0;
-        mDupeCount = 0;
-        mCRCChangeCount = 0;
-        mBuffer = NULL;
-        mEntry = NULL;
-        mState = INACTIVE;
-    }
+    memcpy(&mLocalID, data, sizeof(U32));
+    memcpy(&mCRC, data + sizeof(U32), sizeof(U32));
+    memcpy(&mHitCount, data + (2 * sizeof(U32)), sizeof(S32));
+    memcpy(&mDupeCount, data + (3 * sizeof(U32)), sizeof(S32));
+    memcpy(&mCRCChangeCount, data + (4 * sizeof(U32)), sizeof(S32));
+    mBuffer = new U8[size];
+    memcpy(mBuffer, data + ENTRY_HEADER_SIZE, size);
+    mDP.assignBuffer(mBuffer, size);
+    used = (size_t)ENTRY_HEADER_SIZE + (size_t)size;
 }
 
 LLVOCacheEntry::~LLVOCacheEntry()
@@ -1204,6 +1181,12 @@ LLVOCache::LLVOCache(bool read_only) :
 
 LLVOCache::~LLVOCache()
 {
+    if (mFilePool)
+    {
+        waitForFileThread();
+        mFilePool->close();
+        mFilePool.reset();
+    }
     if(mEnabled)
     {
         writeCacheHeader();
@@ -1267,10 +1250,40 @@ void LLVOCache::initCache(ELLPath location, U32 size, U32 cache_version)
             removeCache();
         }
     }
+
+    if (!mFilePool)
+    {
+        // (not closed by the application's quit event: the regions are saved after it, and the destructor closes it)
+        mFilePool = std::make_unique<LL::ThreadPool>("VOCache", 1, 1024, false);
+        mFilePool->start();
+    }
+}
+
+void LLVOCache::onFileThread(std::function<void()> job)
+{
+    if (!mFilePool || !mFilePool->getQueue().post(job))
+    {
+        job();
+    }
+}
+
+void LLVOCache::waitForFileThread()
+{
+    if (!mFilePool)
+    {
+        return;
+    }
+    auto reached = std::make_shared<std::promise<void>>();
+    std::future<void> done = reached->get_future();
+    if (mFilePool->getQueue().post([reached]() { reached->set_value(); }))
+    {
+        done.wait();
+    }
 }
 
 void LLVOCache::removeCache(ELLPath location, bool started)
 {
+    waitForFileThread();       // (only this thread asks it for work, so it stays idle while the files go)
     if(started)
     {
         removeCache();
@@ -1332,13 +1345,6 @@ void LLVOCache::removeEntry(HeaderEntryInfo* entry)
     std::string filename;
     getObjectCacheFilename(entry->mHandle, filename);
     LL_INFOS() << "Removing entry for region with filename" << filename << LL_ENDL;
-
-    // make sure corresponding LLViewerRegion also clears its in-memory cache
-    LLViewerRegion* regionp = LLWorld::instance().getRegionFromHandle(entry->mHandle);
-    if (regionp)
-    {
-        regionp->clearVOCacheFromMemory();
-    }
 
     header_entry_queue_t::iterator iter = mHeaderEntryQueue.find(entry);
     if(iter != mHeaderEntryQueue.end())
@@ -1592,34 +1598,58 @@ bool LLVOCache::readFromCache(U64 handle, const LLUUID& id, LLVOCacheEntry::voca
 		LL_PROFILE_ZONE_NAMED_CATEGORY_NETWORK("VOCache:loadRegionObjectCache");        
         LLUUID cache_id;
         getObjectCacheFilename(handle, filename);
-        LLAPRFile apr_file(filename, APR_READ|APR_BINARY, mLocalAPRFilePoolp);
+        std::vector<U8> bytes;
+        {
+            llifstream file(filename.c_str(), std::ios::in | std::ios::binary);
+            if (file.is_open())
+            {
+                file.seekg(0, std::ios::end);
+                const std::streamoff size = file.tellg();
+                if (size > 0)
+                {
+                    bytes.resize((size_t)size);
+                    file.seekg(0, std::ios::beg);
+                    file.read((char*)bytes.data(), size);
+                    if (!file)
+                    {
+                        bytes.clear();
+                    }
+                }
+            }
+        }
 
-        success = check_read(&apr_file, cache_id.mData, UUID_BYTES);
+        success = bytes.size() >= (size_t)UUID_BYTES;
 
         if(success)
         {
             LL_PROFILE_ZONE_NAMED_CATEGORY_NETWORK("VOCache:loadCacheForRegion");
+            memcpy(cache_id.mData, bytes.data(), UUID_BYTES);
             if(cache_id != id)
             {
                 LL_INFOS() << "Cache ID doesn't match for this region, discarding"<< LL_ENDL;
                 success = false ;
             }
 
+            size_t at = UUID_BYTES;
             if(success)
             {
-                success = check_read(&apr_file, &num_entries, sizeof(S32)) ;
+                success = bytes.size() >= at + sizeof(S32);
 
                 if(success)
                 {
-                    for (S32 i = 0; i < num_entries && apr_file.eof() != APR_EOF; i++)
+                    memcpy(&num_entries, bytes.data() + at, sizeof(S32));
+                    at += sizeof(S32);
+                    for (S32 i = 0; i < num_entries && at < bytes.size(); i++)
                     {
-                        LLPointer<LLVOCacheEntry> entry = new LLVOCacheEntry(&apr_file);
-                        if (!entry->getLocalID())
+                        size_t used = 0;
+                        LLPointer<LLVOCacheEntry> entry = new LLVOCacheEntry(bytes.data() + at, bytes.size() - at, used);
+                        if (!used || !entry->getLocalID())
                         {
                             LL_WARNS() << "Aborting cache file load for " << filename << ", cache file corruption!" << LL_ENDL;
                             success = false ;
                             break ;
                         }
+                        at += used;
                         cache_entry_map[entry->getLocalID()] = entry;
                     }
                 }
@@ -1640,17 +1670,16 @@ bool LLVOCache::readFromCache(U64 handle, const LLUUID& id, LLVOCacheEntry::voca
 }
 
 // We now pass in the cache entry map, so that we can remove entries from extras that are no longer in the primary cache.
-void LLVOCache::readGenericExtrasFromCache(U64 handle, const LLUUID& id, LLVOCacheEntry::vocache_gltf_overrides_map_t& cache_extras_entry_map, const LLVOCacheEntry::vocache_entry_map_t& cache_entry_map)
+// <FS> false: the file was broken and the region's cache has been removed with it
+bool LLVOCache::readGenericExtrasFromCache(U64 handle, const LLUUID& id, LLVOCacheEntry::vocache_gltf_overrides_map_t& cache_extras_entry_map, const LLVOCacheEntry::vocache_entry_map_t& cache_entry_map)
 {
 	LL_PROFILE_ZONE_SCOPED_CATEGORY_NETWORK;
     int loaded= 0;
     int discarded = 0;
-    // get ViewerRegion pointer from handle
-    LLViewerRegion* pRegion = LLWorld::getInstance()->getRegionFromHandle(handle);
     if(!mEnabled)
     {
         LL_WARNS() << "Not reading cache for handle " << handle << "): Cache is currently disabled." << LL_ENDL;
-        return ;
+        return true;
     }
     llassert_always(mInitialized);
 
@@ -1658,7 +1687,7 @@ void LLVOCache::readGenericExtrasFromCache(U64 handle, const LLUUID& id, LLVOCac
     if(iter == mHandleEntryMap.end()) //no cache
     {
         LL_WARNS() << "No handle map entry for " << handle << LL_ENDL;
-        return;
+        return true;
     }
 
     std::string filename(getObjectCacheExtrasFilename(handle));
@@ -1678,7 +1707,7 @@ void LLVOCache::readGenericExtrasFromCache(U64 handle, const LLUUID& id, LLVOCac
         LL_WARNS() << "Failed reading extras cache for handle " << handle << LL_ENDL;
         in.close();
         removeGenericExtrasForHandle(handle);
-        return;
+        return false;
     }
     // file formats need versions, let's add one. legacy cache files will be considered version 0
     // This will make it easier to upgrade/revise later.
@@ -1695,7 +1724,7 @@ void LLVOCache::readGenericExtrasFromCache(U64 handle, const LLUUID& id, LLVOCac
         LL_WARNS() << "Unexpected version number " << versionNumber << " for extras cache for handle " << handle << LL_ENDL;
         in.close();
         removeGenericExtrasForHandle(handle);
-        return;
+        return false;
     }
 
     LL_DEBUGS("VOCache") << "Reading extras cache for handle " << handle << ", version " << versionNumber << LL_ENDL;
@@ -1705,7 +1734,7 @@ void LLVOCache::readGenericExtrasFromCache(U64 handle, const LLUUID& id, LLVOCac
         LL_WARNS() << "Failed reading extras cache for handle" << handle << ". invalid uuid line: '" << line << "'" << LL_ENDL;
         in.close();
         removeGenericExtrasForHandle(handle);
-        return;
+        return false;
     }
 
     LLUUID cache_id(line);
@@ -1715,7 +1744,7 @@ void LLVOCache::readGenericExtrasFromCache(U64 handle, const LLUUID& id, LLVOCac
         LL_WARNS() << "Cache ID doesn't match for this region, deleting it" << LL_ENDL;
         in.close();
         removeGenericExtrasForHandle(handle);
-        return;
+        return false;
     }
 
     U32 num_entries;  // if removal was enabled during write num_entries might be wrong
@@ -1725,7 +1754,7 @@ void LLVOCache::readGenericExtrasFromCache(U64 handle, const LLUUID& id, LLVOCac
         LL_WARNS() << "Failed reading extras cache for handle " << handle << LL_ENDL;
         in.close();
         removeGenericExtrasForHandle(handle);
-        return;
+        return false;
     }
     try
     {
@@ -1736,7 +1765,7 @@ void LLVOCache::readGenericExtrasFromCache(U64 handle, const LLUUID& id, LLVOCac
         LL_WARNS() << "Failed reading extras cache for handle " << handle << ". unreadable num_entries" << LL_ENDL;
         in.close();
         removeGenericExtrasForHandle(handle);
-        return;
+        return false;
     }
 
     LL_DEBUGS("GLTF") << "Beginning reading extras cache for handle " << handle << " from " << getObjectCacheExtrasFilename(handle) << LL_ENDL;
@@ -1754,7 +1783,7 @@ void LLVOCache::readGenericExtrasFromCache(U64 handle, const LLUUID& id, LLVOCac
             LL_WARNS() << "Failed reading extras cache for handle " << handle << ", entry number " << i << " cache patrtial load only." << LL_ENDL;
             in.close();
             removeGenericExtrasForHandle(handle);
-            break;
+            return false;
         }
 
         LLGLTFOverrideCacheEntry entry;
@@ -1764,11 +1793,6 @@ void LLVOCache::readGenericExtrasFromCache(U64 handle, const LLUUID& id, LLVOCac
         // this is a self-healing test that avoids us polluting the cache with entries that are no longer valid based on the main cache.
         if(cache_entry_map.find(local_id)!= cache_entry_map.end())
         {
-            // attempt to backfill a null objectId, though these shouldn't be in the persisted cache really
-            if(entry.mObjectId.isNull() && pRegion)
-            {
-                gObjectList.getUUIDFromLocal( entry.mObjectId, local_id, pRegion->getHost().getAddress(), pRegion->getHost().getPort() );
-            }
             cache_extras_entry_map[local_id] = entry;
             loaded++;
         }
@@ -1778,6 +1802,7 @@ void LLVOCache::readGenericExtrasFromCache(U64 handle, const LLUUID& id, LLVOCac
         }
     }
     LL_DEBUGS("GLTF") << "Completed reading extras cache for handle " << handle << ", " << loaded << " loaded, " << discarded << " discarded" << LL_ENDL;
+    return true;
 }
 
 void LLVOCache::purgeEntries(U32 size)
@@ -1796,9 +1821,65 @@ void LLVOCache::purgeEntries(U32 size)
     mNumEntries = static_cast<U32>(mHandleEntryMap.size());
 }
 
-void LLVOCache::writeToCache(U64 handle, const LLUUID& id, const LLVOCacheEntry::vocache_entry_map_t& cache_entry_map, bool dirty_cache, bool removal_enabled)
+void LLVOCache::loadRegion(U64 handle, const LLUUID& id, std::function<void(const std::shared_ptr<LoadResult>&)> done)
 {
-	LL_PROFILE_ZONE_SCOPED_CATEGORY_NETWORK;
+    LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop");
+    onFileThread([this, handle, id, done, main_queue]()
+    {
+        std::shared_ptr<LoadResult> result = std::make_shared<LoadResult>();
+        if (mInitialized)
+        {
+            result->mComplete = readFromCache(handle, id, result->mEntries);
+            if (!readGenericExtrasFromCache(handle, id, result->mExtras, result->mEntries))
+            {
+                // the objects go with the overrides, so the simulator sends them whole again
+                result->mEntries.clear();
+                result->mExtras.clear();
+                result->mComplete = false;
+            }
+        }
+        if (main_queue)
+        {
+            main_queue->post([done, result]() { done(result); });
+        }
+    });
+}
+
+// static
+bool LLVOCache::packEntries(const LLUUID& id, const LLVOCacheEntry::vocache_entry_map_t& cache_entry_map, bool removal_enabled, std::string& bytes)
+{
+    bytes.assign((const char*)id.mData, UUID_BYTES);
+    const S32 num_entries = static_cast<S32>(cache_entry_map.size()); // if removal is enabled num_entries might be wrong
+    bytes.append((const char*)&num_entries, sizeof(S32));
+    U8 entry_buffer[MAX_ENTRY_BODY_SIZE + ENTRY_HEADER_SIZE];
+    for (const auto& [local_id, entry] : cache_entry_map)
+    {
+        if (!removal_enabled || entry->isValid())
+        {
+            const S32 size = entry->writeToBuffer(entry_buffer);
+            if (size <= ENTRY_HEADER_SIZE) // body is minimum of 1
+            {
+                LL_WARNS() << "Failed to write cache entry, entry number " << local_id << LL_ENDL;
+                return false;
+            }
+            bytes.append((const char*)entry_buffer, size);
+        }
+    }
+    return true;
+}
+
+void LLVOCache::saveRegion(U64 handle, std::shared_ptr<std::string> entries, bool entries_failed, std::string extras)
+{
+    onFileThread([this, handle, entries, entries_failed, extras = std::move(extras)]()
+    {
+        writeToCache(handle, entries.get(), entries_failed);
+        writeGenericExtrasToCache(handle, extras);
+    });
+}
+
+void LLVOCache::writeToCache(U64 handle, const std::string* entries, bool entries_failed)
+{
+    LL_PROFILE_ZONE_SCOPED_CATEGORY_NETWORK;
     std::string filename;
     getObjectCacheFilename(handle, filename);
     if(!mEnabled)
@@ -1806,7 +1887,10 @@ void LLVOCache::writeToCache(U64 handle, const LLUUID& id, const LLVOCacheEntry:
         LL_WARNS() << "Not writing cache for " << filename << " (handle:" << handle << "): Cache is currently disabled." << LL_ENDL;
         return ;
     }
-    llassert_always(mInitialized);
+    if (!mInitialized)
+    {
+        return;
+    }
 
     if(mReadOnly)
     {
@@ -1849,80 +1933,26 @@ void LLVOCache::writeToCache(U64 handle, const LLUUID& id, const LLVOCacheEntry:
         return ; //update failed.
     }
 
-    if(!dirty_cache)
+    if(entries_failed)
     {
-        LL_WARNS() << "Skipping write to cache for " << filename << " (handle:" << handle << "): cache not dirty" << LL_ENDL;
+        removeEntry(entry);
+        return;
+    }
+    if(!entries)
+    {
         return ; //nothing changed, no need to update.
     }
 
     //write to cache file
     bool success = true ;
     {
-        std::string filename;
-        getObjectCacheFilename(handle, filename);
         LLAPRFile apr_file(filename, APR_CREATE|APR_WRITE|APR_BINARY|APR_TRUNCATE, mLocalAPRFilePoolp);
-
-        success = check_write(&apr_file, (void*)id.mData, UUID_BYTES);
-
-        if(success)
-        {
-            S32 num_entries = static_cast<S32>(cache_entry_map.size()); // if removal is enabled num_entries might be wrong
-            success = check_write(&apr_file, &num_entries, sizeof(S32));
-            if (success)
-            {
-                const S32 buffer_size = 32768; //should be large enough for couple MAX_ENTRY_BODY_SIZE
-                U8 data_buffer[buffer_size]; // generaly entries are fairly small, so collect them and drop onto disk in one go
-                S32 size_in_buffer = 0;
-
-                // This can have a lot of entries, so might be better to dump them into buffer first and write in one go.
-                for (LLVOCacheEntry::vocache_entry_map_t::const_iterator iter = cache_entry_map.begin(); success && iter != cache_entry_map.end(); ++iter)
-                {
-                    if (!removal_enabled || iter->second->isValid())
-                    {
-                        S32 size = iter->second->writeToBuffer(data_buffer + size_in_buffer);
-
-                        if (size > ENTRY_HEADER_SIZE) // body is minimum of 1
-                        {
-                            size_in_buffer += size;
-                        }
-                        else
-                        {
-                            LL_WARNS() << "Failed to write cache entry to buffer for " << filename << ", entry number " << iter->second->getLocalID() << LL_ENDL;
-                            success = false;
-                            break;
-                        }
-
-                        // Make sure we have space in buffer for next element
-                        if (buffer_size - size_in_buffer < MAX_ENTRY_BODY_SIZE + ENTRY_HEADER_SIZE)
-                        {
-                            success = check_write(&apr_file, (void*)data_buffer, size_in_buffer);
-                            size_in_buffer = 0;
-                            if (!success)
-                            {
-                                LL_WARNS() << "Failed to write cache to disk " << filename << LL_ENDL;
-                                break;
-                            }
-                        }
-                    }
-                }
-
-                if (success && size_in_buffer > 0)
-                {
-                    // final write
-                    success = check_write(&apr_file, (void*)data_buffer, size_in_buffer);
-                    if(!success)
-                    {
-                        LL_WARNS() << "Failed to write cache entry to disk " << filename << LL_ENDL;
-                    }
-                    size_in_buffer = 0;
-                }
-                LL_DEBUGS("VOCache") << "Wrote " << num_entries << " entries to the primary VOCache file " << filename << ". success = " << (success ? "True":"False") << LL_ENDL;
-            }
-        }
+        success = check_write(&apr_file, (void*)entries->data(), (S32)entries->size());
     }
 
     if(!success)
     {
+        LL_WARNS() << "Failed to write cache to disk " << filename << LL_ENDL;
         removeEntry(entry) ;
     }
 
@@ -1951,57 +1981,16 @@ void LLVOCache::removeGenericExtrasForHandle(U64 handle)
     }
 }
 
-void LLVOCache::writeGenericExtrasToCache(U64 handle, const LLUUID& id, const LLVOCacheEntry::vocache_gltf_overrides_map_t& cache_extras_entry_map, bool dirty_cache, bool removal_enabled)
+// static
+std::string LLVOCache::packExtras(U64 handle, const LLUUID& id, const LLVOCacheEntry::vocache_gltf_overrides_map_t& cache_extras_entry_map)
 {
-	LL_PROFILE_ZONE_SCOPED_CATEGORY_NETWORK;
-    if(!mEnabled)
-    {
-        LL_WARNS() << "Not writing extras cache for handle " << handle << "): Cache is currently disabled." << LL_ENDL;
-        return;
-    }
-    llassert_always(mInitialized);
-
-    if(mReadOnly)
-    {
-        LL_WARNS() << "Not writing extras cache for handle " << handle << "): Cache is currently in read-only mode." << LL_ENDL;
-        return;
-    }
-
-    std::string filename = getObjectCacheExtrasFilename(handle);
-    llofstream out(filename, std::ios::out | std::ios::binary);
-    if(!out.good())
-    {
-        LL_WARNS() << "Failed writing extras cache for handle " << handle << LL_ENDL;
-        removeGenericExtrasForHandle(handle);
-        return;
-    }
-    // It is good practice to version file formats so let's add one.
-    // legacy versions will be treated as version 0.
-    out << LLGLTFOverrideCacheEntry::VERSION_LABEL << ":" << LLGLTFOverrideCacheEntry::VERSION << '\n';
-
-    out << id << '\n';
-    if(!out.good())
-    {
-        LL_WARNS() << "Failed writing extras cache for handle " << handle << LL_ENDL;
-        removeGenericExtrasForHandle(handle);
-        return;
-    }
-    // Because we don't write out all the entries we need to record a placeholder and rewrite this later
-    auto num_entries_placeholder = out.tellp();
-    out << std::setw(10) << std::setfill('0') << 0 << '\n';
-    if(!out.good())
-    {
-        LL_WARNS() << "Failed writing extras cache for handle " << handle << LL_ENDL;
-        removeGenericExtrasForHandle(handle);
-        return;
-    }
-
+    LL_PROFILE_ZONE_SCOPED_CATEGORY_NETWORK;
     // get ViewerRegion pointer from handle
     LLViewerRegion* pRegion = LLWorld::getInstance()->getRegionFromHandle(handle);
 
+    std::ostringstream entries;
     U32 num_entries = 0;
     U32 skipped = 0;
-    size_t inmem_entries = cache_extras_entry_map.size();
     for (auto [local_id, entry] : cache_extras_entry_map)
     {
         // Only write out GLTFOverrides that we can actually apply again on import.
@@ -2020,15 +2009,8 @@ void LLVOCache::writeGenericExtrasToCache(U64 handle, const LLUUID& id, const LL
         {
             LLSD entry_llsd = entry.toLLSD();
             entry_llsd["local_id"] = (S32)local_id;
-            LLSDSerialize::serialize(entry_llsd, out, LLSDSerialize::LLSD_XML);
-            out << '\n';
-            if(!out.good())
-            {
-                // We're not in a good place when this happens so we might as well nuke the file.
-                LL_WARNS() << "Failed writing extras cache for handle " << handle << ". Corrupted cache file " << filename << " removed." << LL_ENDL;
-                removeGenericExtrasForHandle(handle);
-                return;
-            }
+            LLSDSerialize::serialize(entry_llsd, entries, LLSDSerialize::LLSD_XML);
+            entries << '\n';
             num_entries++;
         }
         else
@@ -2036,14 +2018,45 @@ void LLVOCache::writeGenericExtrasToCache(U64 handle, const LLUUID& id, const LL
             skipped++;
         }
     }
-    // Rewrite the placeholder
-    out.seekp(num_entries_placeholder);
+
+    // It is good practice to version file formats so let's add one.
+    // legacy versions will be treated as version 0.
+    std::ostringstream out;
+    out << LLGLTFOverrideCacheEntry::VERSION_LABEL << ":" << LLGLTFOverrideCacheEntry::VERSION << '\n';
+    out << id << '\n';
     out << std::setw(10) << std::setfill('0') << num_entries << '\n';
-    if(!out.good())
+    out << entries.str();
+    LL_DEBUGS("GLTF") << "Extras cache for handle " << handle << ": " << num_entries << " entries. Total in RAM: " << cache_extras_entry_map.size() << " skipped (no persist): " << skipped << LL_ENDL;
+    return out.str();
+}
+
+void LLVOCache::writeGenericExtrasToCache(U64 handle, const std::string& extras)
+{
+    LL_PROFILE_ZONE_SCOPED_CATEGORY_NETWORK;
+    if(!mEnabled)
     {
-        LL_WARNS() << "Failed writing extras cache for handle " << handle << LL_ENDL;
-        removeGenericExtrasForHandle(handle);
+        LL_WARNS() << "Not writing extras cache for handle " << handle << "): Cache is currently disabled." << LL_ENDL;
         return;
     }
-    LL_DEBUGS("GLTF") << "Completed writing extras cache for handle " << handle << ", " << num_entries << " entries. Total in RAM: " << inmem_entries << " skipped (no persist): " << skipped << LL_ENDL;
+    if (!mInitialized)
+    {
+        return;
+    }
+
+    if(mReadOnly)
+    {
+        LL_WARNS() << "Not writing extras cache for handle " << handle << "): Cache is currently in read-only mode." << LL_ENDL;
+        return;
+    }
+
+    const std::string filename = getObjectCacheExtrasFilename(handle);
+    llofstream out(filename, std::ios::out | std::ios::binary);
+    out << extras;
+    if(!out.good())
+    {
+        // We're not in a good place when this happens so we might as well nuke the file.
+        LL_WARNS() << "Failed writing extras cache for handle " << handle << ". Corrupted cache file " << filename << " removed." << LL_ENDL;
+        out.close();
+        removeGenericExtrasForHandle(handle);
+    }
 }

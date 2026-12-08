@@ -27,6 +27,7 @@
 #ifndef LL_LOCALGLTFMATERIALS_H
 #define LL_LOCALGLTFMATERIALS_H
 
+#include "rkfilestamp.h"
 #include "lleventtimer.h"
 #include "llpointer.h"
 #include "llgltfmateriallist.h"
@@ -50,6 +51,8 @@ public: /* accessors */
     S32         getIndexInFile() const;
 
 public:
+    // <FS> for the periodic update: the file has been written since it was loaded, or is gone (looked up on a background thread; updateSelf then does the work)
+    bool changedOnDisk();
     bool updateSelf();
 
 private:
@@ -74,6 +77,7 @@ private: /* members */
     LLUUID      mTrackingID;
     LLUUID      mWorldID;
     LLSD        mLastModified;
+    RKFileStamp mStamp;
     EExtension  mExtension;
     ELinkStatus mLinkStatus;
     S32         mUpdateRetries;

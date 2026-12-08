@@ -27,6 +27,8 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "llimview.h"
+#include "rkdiskqueue.h"
+#include "workqueue.h"
 
 #include "llavatarnamecache.h"  // IDEVO
 #include "llavataractions.h"
@@ -1285,6 +1287,11 @@ void LLIMModel::LLIMSession::addMessagesFromServerHistory(const LLSD& history,  
 
     if (!history.isArray())
     {
+    if (mHistoryLoading)
+    {
+        mPendingServerHistory.push_back({ history, target_from, target_message, timestamp });      // <FS> merged when the log's history is in
+        return;
+    }
         LL_WARNS("ChatHistory") << mSessionID << ": Unexpected history data not array, type " << (S32)history.type() << LL_ENDL;
         return;
     }
@@ -1522,18 +1529,68 @@ void LLIMModel::LLIMSession::chatFromLogFile(LLLogChat::ELogLineType type, const
     }
 }
 
+void LLIMModel::LLIMSession::historyArrived(U32 serial, chat_message_list_t& history)
+{
+    if (!mHistoryLoading || serial != mHistorySerial)
+    {
+        return;
+    }
+    mHistoryLoading = false;
+
+    // what arrived while the log was read goes after it (the newest message is at the front)
+    chat_message_list_t newer;
+    newer.swap(mMsgs);
+    addMessagesFromHistoryCache(history);
+    for (auto it = newer.rbegin(); it != newer.rend(); ++it)
+    {
+        (*it)["index"] = (LLSD::Integer)mMsgs.size();
+        mMsgs.push_front(*it);
+    }
+
+    std::vector<PendingServerHistory> pending;
+    pending.swap(mPendingServerHistory);
+    for (const PendingServerHistory& server : pending)
+    {
+        addMessagesFromServerHistory(server.mHistory, server.mFrom, server.mMessage, server.mTimestamp);
+    }
+
+    if (FSFloaterIM* floater = FSFloaterIM::findInstance(mSessionID))
+    {
+        floater->reloadMessages(false);     // the window lays the conversation out again
+    }
+}
+
 void LLIMModel::LLIMSession::loadHistory()
 {
     mMsgs.clear();
     mLastHistoryCacheMsgs.clear();
     mLastHistoryCacheDateTime.clear();
+    mHistoryLoading = false;
 
     if ( gSavedPerAccountSettings.getBOOL("LogShowHistory") )
     {
         // read and parse chat history from local file
-        chat_message_list_t chat_history;
-        LLLogChat::loadChatHistory(mHistoryFileName, chat_history, LLSD(), isGroupChat());
-        addMessagesFromHistoryCache(chat_history);
+        // <FS> in order with the writes of the log: what is said from now on is not in what is read
+        static U32 serial = 0;
+        mHistorySerial = ++serial;
+        mHistoryLoading = true;
+        LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop");
+        RKDiskQueue::post([file = mHistoryFileName, group = isGroupChat(), session_id = mSessionID, asked = mHistorySerial, main_queue]()
+        {
+            std::shared_ptr<chat_message_list_t> history = std::make_shared<chat_message_list_t>();
+            LLLogChat::loadChatHistory(file, *history, LLSD().with("queued", true), group);
+            if (main_queue)
+            {
+                main_queue->post([session_id, asked, history]()
+                {
+                    if (LLIMModel::LLIMSession* session = LLIMModel::instance().findIMSession(session_id))
+                    {
+                        session->historyArrived(asked, *history);
+                    }
+                    history->clear();       // (its values are counted without locks: let go of them on this thread)
+                });
+            }
+        });
     }
 }
 

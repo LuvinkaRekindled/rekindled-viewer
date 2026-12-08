@@ -31,6 +31,7 @@
 // Header files
 //-----------------------------------------------------------------------------
 
+#include <memory>
 #include <string>
 
 #include "llassetstorage.h"
@@ -154,11 +155,21 @@ public:
                                void* user_data, S32 status, LLExtStat ext_status);
 
 public:
+    // <FS> times this thread's part of loading an animation (the viewer sets it when its CPU zones are on): called with open == nullptr at the start, its result is handed back at the end
+    static void* (*sLoadHook)(bool from_callback, void* open);
+
     U32     getFileSize();
     bool    serialize(LLDataPacker& dp) const;
     bool    deserialize(LLDataPacker& dp, const LLUUID& asset_id, bool allow_invalid_joints = true);
     bool    isLoaded() { return mJointMotionList != NULL; }
     bool    dumpToFile(const std::string& name);
+
+    // <FS> what a file holds before it is matched to a skeleton: parse() makes it on any thread, resolve() turns it into the shared data on the main thread
+    struct ParsedAsset;
+    // reads the file on this thread if it is there: only for a caller that has to answer at once (the scripting interface)
+    void    loadNow();
+    // a motion that waited only for its file to be read, not for a download, starts from the time it was asked for
+    bool    keepsStartTimeWhenLoaded() const override { return mReadInBackground; }
 
 
     // setters for modifying a keyframe animation
@@ -273,8 +284,13 @@ protected:
 
     bool    setupPose();
 
+    static std::shared_ptr<ParsedAsset> parse(LLDataPacker& dp, const LLUUID& asset_id);
+    static std::shared_ptr<ParsedAsset> readFile(const LLUUID& asset_id, bool& missing);
+    static void requestRead(const LLUUID& asset_id, bool after_download);      // main thread; the read runs on the General pool
+    bool    resolve(ParsedAsset& parsed, const LLUUID& asset_id, bool allow_invalid_joints);
+
 public:
-    enum AssetStatus { ASSET_LOADED, ASSET_FETCHED, ASSET_NEEDS_FETCH, ASSET_FETCH_FAILED, ASSET_UNDEFINED };
+    enum AssetStatus { ASSET_LOADED, ASSET_FETCHED, ASSET_NEEDS_FETCH, ASSET_FETCH_FAILED, ASSET_UNDEFINED, ASSET_READING };
 
     enum InterpolationType { IT_STEP, IT_LINEAR, IT_SPLINE };
 
@@ -456,6 +472,7 @@ protected:
     F32                             mLastUpdateTime;
     F32                             mLastLoopedTime;
     AssetStatus                     mAssetStatus;
+    bool                            mReadInBackground = false;
 
 public:
     void setCharacter(LLCharacter* character) { mCharacter = character; }

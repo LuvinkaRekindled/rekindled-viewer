@@ -27,6 +27,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "llpreviewscript.h"
+#include "rkdiskqueue.h"
 
 #include "llassetstorage.h"
 #include "llbutton.h"
@@ -1119,8 +1120,15 @@ bool LLScriptEdCore::loadScriptText(const std::string& filename)
     return true;
 }
 
-bool LLScriptEdCore::writeToFile(const std::string& filename, bool unprocessed)
+bool LLScriptEdCore::writeToFile(const std::string& filename, bool unprocessed, bool queued)
 {
+    // <FS> queued (the minute's backup): the disk queue writes it. Else the file is wanted at once (an external editor opens it)
+    if (queued)
+    {
+        std::string text = unprocessed ? mEditor->getText() : getScriptText();
+        RKDiskQueue::replace(filename, text.empty() ? std::string(" ") : std::move(text));
+        return true;
+    }
     LLFILE* fp = LLFile::fopen(filename, "wb");
     if (!fp)
     {
@@ -2078,7 +2086,7 @@ LLScriptEdContainer::~LLScriptEdContainer()
 {
     // Clean up the backup file (unless we've gotten disconnected)
     if ( (!mBackupFilename.empty()) && (gAgent.getRegion()) )
-        LLFile::remove(mBackupFilename);
+        RKDiskQueue::post([backup = mBackupFilename]() { LLFile::remove(backup); });
     delete mBackupTimer;
 }
 
@@ -2091,7 +2099,7 @@ void LLScriptEdContainer::refreshFromItem()
         const std::string strFilename = getBackupFileName();
         if (strFilename != mBackupFilename)
         {
-            LLFile::rename(mBackupFilename, strFilename);
+            RKDiskQueue::post([from = mBackupFilename, to = strFilename]() { LLFile::rename(from, to); });
             mBackupFilename = strFilename;
         }
     }
@@ -2103,7 +2111,7 @@ bool LLScriptEdContainer::onBackupTimer()
     {
         if (mBackupFilename.empty())
             mBackupFilename = getBackupFileName();
-        mScriptEd->writeToFile(mBackupFilename, true);
+        mScriptEd->writeToFile(mBackupFilename, true, true);
 
         LL_INFOS() << "Backing up script to " << mBackupFilename << LL_ENDL;
     }
@@ -2328,7 +2336,7 @@ void LLPreviewLSL::callbackLSLCompileSucceeded()
     // Script was successfully saved so delete our backup copy if we have one and the editor is still pristine
     if ( (!mBackupFilename.empty()) && (!mScriptEd->hasChanged()) )
     {
-        LLFile::remove(mBackupFilename);
+        RKDiskQueue::post([backup = mBackupFilename]() { LLFile::remove(backup); });
         mBackupFilename.clear();
     }
 // [/SL:KB]
@@ -2360,7 +2368,7 @@ void LLPreviewLSL::callbackLSLCompileFailed(const LLSD& compile_errors)
     // Script was successfully saved so delete our backup copy if we have one and the editor is still pristine
     if ( (!mBackupFilename.empty()) && (!mScriptEd->hasChanged()) )
     {
-        LLFile::remove(mBackupFilename);
+        RKDiskQueue::post([backup = mBackupFilename]() { LLFile::remove(backup); });
         mBackupFilename.clear();
     }
 // [/SL:KB]
@@ -2779,7 +2787,7 @@ void LLLiveLSLEditor::callbackLSLCompileSucceeded(const LLUUID& task_id,
     // Script was successfully saved so delete our backup copy if we have one and the editor is still pristine
     if ( (!mBackupFilename.empty()) && (!mScriptEd->hasChanged()) )
     {
-        LLFile::remove(mBackupFilename);
+        RKDiskQueue::post([backup = mBackupFilename]() { LLFile::remove(backup); });
         mBackupFilename.clear();
     }
 // [/SL:KB]
@@ -2813,7 +2821,7 @@ void LLLiveLSLEditor::callbackLSLCompileFailed(const LLSD& compile_errors)
     // Script was successfully saved so delete our backup copy if we have one and the editor is still pristine
     if ( (!mBackupFilename.empty()) && (!mScriptEd->hasChanged()) )
     {
-        LLFile::remove(mBackupFilename);
+        RKDiskQueue::post([backup = mBackupFilename]() { LLFile::remove(backup); });
         mBackupFilename.clear();
     }
 // [/SL:KB]

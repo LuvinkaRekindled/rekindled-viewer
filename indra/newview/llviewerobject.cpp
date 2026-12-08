@@ -142,6 +142,40 @@ F64Seconds  LLViewerObject::sMaxUpdateInterpolationTime(3.0);       // For motio
 F64Seconds  LLViewerObject::sPhaseOutUpdateInterpolationTime(2.0);  // For motion interpolation: after Y seconds with no updates, taper off motion prediction
 F64Seconds  LLViewerObject::sMaxRegionCrossingInterpolationTime(1.0);// For motion interpolation: don't interpolate over this time on region crossing
 
+// <FS> ownership map step B: the phase out of the motion interpolation asks whether a simulator circuit is dead, blocked or silent. The circuits belong to the main thread's message system, and an avatar's moves are
+// made in its pool job, so the interpolation reads this copy instead, made once a frame on the main thread before any object is updated (takeCircuitSnapshot, called from LLViewerObjectList::update). The circuit of a
+// region that is not in the active region list has no entry: the phase out is skipped for its objects, as it is for a region with no circuit.
+namespace
+{
+    struct CircuitSnap
+    {
+        LLHost mHost;
+        bool mDeadOrBlocked = false;
+        F64Seconds mLastPacketIn{ 0.0 };
+    };
+    std::vector<CircuitSnap> sCircuitSnap;
+    F64Seconds sCircuitSnapNow{ 0.0 };      // (the message system's time when the snapshot was taken)
+}
+
+//static
+void LLViewerObject::takeCircuitSnapshot()
+{
+    sCircuitSnap.clear();
+    sCircuitSnapNow = LLMessageSystem::getMessageTimeSeconds();
+    for (LLViewerRegion* region : LLWorld::getInstance()->getRegionList())
+    {
+        const LLCircuitData* cdp = gMessageSystem->mCircuitInfo.findCircuit(region->getHost());
+        if (cdp)
+        {
+            CircuitSnap snap;
+            snap.mHost = region->getHost();
+            snap.mDeadOrBlocked = !cdp->isAlive() || cdp->isBlocked();
+            snap.mLastPacketIn = cdp->getLastPacketInTime();
+            sCircuitSnap.push_back(snap);
+        }
+    }
+}
+
 std::map<std::string, U32> LLViewerObject::sObjectDataMap;
 std::unordered_map<LLUUID, std::vector<LLViewerObject*>> LLViewerObject::sPendingUpdatesByOwner;
 
@@ -2694,15 +2728,23 @@ void LLViewerObject::interpolateLinearMotion(const F64SecondsImplicit& frame_tim
             {   // The simulator will NOT send updates if the object continues normally on the path
                 // predicted by the velocity and the acceleration (often gravity) sent to the viewer
                 // So check to see if the circuit is blocked, which means the sim is likely in a long lag
-                LLCircuitData *cdp = gMessageSystem->mCircuitInfo.findCircuit( mRegionp->getHost() );
+                // <FS> the circuit's state is the frame's snapshot (takeCircuitSnapshot), not the live table: an avatar's moves run in its pool job
+                const CircuitSnap* cdp = nullptr;
+                for (const CircuitSnap& snap : sCircuitSnap)
+                {
+                    if (snap.mHost == mRegionp->getHost())
+                    {
+                        cdp = &snap;
+                        break;
+                    }
+                }
                 if (cdp)
                 {
                     // Find out how many seconds since last packet arrived on the circuit
-                    F64Seconds time_since_last_packet = LLMessageSystem::getMessageTimeSeconds() - cdp->getLastPacketInTime();
+                    F64Seconds time_since_last_packet = sCircuitSnapNow - cdp->mLastPacketIn;
 
-                    if (!cdp->isAlive() ||      // Circuit is dead or blocked
-                         cdp->isBlocked() ||    // or doesn't seem to be getting any packets
-                         (time_since_last_packet > sPhaseOutUpdateInterpolationTime))
+                    if (cdp->mDeadOrBlocked ||  // Circuit is dead or blocked
+                         (time_since_last_packet > sPhaseOutUpdateInterpolationTime))   // or doesn't seem to be getting any packets
                     {
                         // Start to reduce motion interpolation since we haven't seen a server update in a while
                         F64Seconds time_since_last_interpolation = frame_time - mLastInterpUpdateSecs;

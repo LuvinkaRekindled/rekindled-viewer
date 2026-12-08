@@ -153,6 +153,7 @@ public:
     void doPreloadImages();
     // Network images. Needs caps and cache to work
     void doPrefetchImages();
+    void readAheadPrefetchList();      // <FS> the files that step reads
 
     void clearFetchingRequests();
 
@@ -167,7 +168,15 @@ private:
     void logSummary();      // <FS> the state of the texture system, one line in the log (every 1800 frames, see updateImages)
     F32  updateImagesFetchTextures(F32 max_time);
     void updateImagesUpdateStats();
-    F32  updateImagesLoadingFastCache(F32 max_time);
+    // <FS> the fast cache is read on a background thread, one batch at a time
+    struct FastCacheRead
+    {
+        LLPointer<LLImageRaw> mRaw;
+        S32 mDiscardLevel = -1;
+        F32 mSeconds = 0.f;
+    };
+    void updateImagesLoadingFastCache();
+    void applyFastCacheBatch(U32 generation, const std::vector<FastCacheRead>& reads);
 
     void addImage(LLViewerFetchedTexture *image, ETexListType tex_type);
     void deleteImage(LLViewerFetchedTexture *image);
@@ -245,6 +254,8 @@ public:
 
     image_list_t mCallbackList;
     image_list_t mFastCacheList;
+    std::vector<LLPointer<LLViewerFetchedTexture>> mFastCacheReading;      // the batch that is being read
+    U32 mFastCacheGeneration = 0;                                          // a batch read before a shutdown is not applied
 
     bool mForceResetTextureStats;
 

@@ -36,10 +36,13 @@
 #include "sound_ids.h"  // temporary hack for min/max distances
 
 #include "llfilesystem.h"
+#include "llfile.h"
 #include "lldir.h"
+#include <iterator>
 #include "llaudiodecodemgr.h"
 #include "rkaudiostall.h"
 #include "llassetstorage.h"
+#include "workqueue.h"
 
 
 // necessary for grabbing sounds from sim (implemented in viewer)
@@ -338,6 +341,14 @@ void LLAudioEngine::idle()
             continue;
         }
 
+        // <FS> the next sound is switched to once it is loaded (or cannot be): it is read in the background
+        LLAudioData* queued = sourcep->mQueuedDatap;
+        if (!queued->getBuffer() && !queued->hasDecodeFailed() && !queued->hasWAVLoadFailed())
+        {
+            updateBufferForData(queued, queued->getID());
+            continue;
+        }
+
         LLAudioChannel *channelp = sourcep->getChannel();
         if (!channelp)
         {
@@ -524,6 +535,14 @@ bool LLAudioEngine::updateBufferForData(LLAudioData *adp, const LLUUID &audio_uu
     // on priority.
     if (!adp->getBuffer())
     {
+        if (adp->isChecking())
+        {
+            if (audio_uuid.notNull())
+            {
+                adp->wantDecode();
+            }
+            return false;
+        }
         if (adp->hasDecodedData())
         {
             adp->load();
@@ -1090,7 +1109,7 @@ void LLAudioEngine::startNextTransfer()
             continue;
         }
 
-        if (!adp->hasLocalData() && !adp->hasDecodeFailed())
+        if (adp->needsTransfer())
         {
             asset_id = adp->getID();
             max_pri = asp->getPriority();
@@ -1126,7 +1145,7 @@ void LLAudioEngine::startNextTransfer()
                 continue;
             }
 
-            if (!adp->hasLocalData() && !adp->hasDecodeFailed())
+            if (adp->needsTransfer())
             {
                 asset_id = adp->getID();
                 max_pri = asp->getPriority();
@@ -1166,7 +1185,7 @@ void LLAudioEngine::startNextTransfer()
                     continue;
                 }
 
-                if (!adp->hasLocalData() && !adp->hasDecodeFailed())
+                if (adp->needsTransfer())
                 {
                     asset_id = adp->getID();
                     max_pri = asp->getPriority();
@@ -1194,7 +1213,7 @@ void LLAudioEngine::startNextTransfer()
             }
 
             adp = asp->getCurrentData();
-            if (adp && !adp->hasLocalData() && !adp->hasDecodeFailed())
+            if (adp && adp->needsTransfer())
             {
                 asset_id = adp->getID();
                 max_pri = asp->getPriority();
@@ -1202,7 +1221,7 @@ void LLAudioEngine::startNextTransfer()
             }
 
             adp = asp->getQueuedData();
-            if (adp && !adp->hasLocalData() && !adp->hasDecodeFailed())
+            if (adp && adp->needsTransfer())
             {
                 asset_id = adp->getID();
                 max_pri = asp->getPriority();
@@ -1217,7 +1236,7 @@ void LLAudioEngine::startNextTransfer()
                     continue;
                 }
 
-                if (!adp->hasLocalData() && !adp->hasDecodeFailed())
+                if (adp->needsTransfer())
                 {
                     asset_id = adp->getID();
                     max_pri = asp->getPriority();
@@ -1427,6 +1446,15 @@ void LLAudioSource::setChannel(LLAudioChannel *channelp)
     mChannelp = channelp;
 }
 
+
+// <FS> the sound to play is not loaded yet: without a channel the source waits, and the engine's update gives it one when the buffer is there
+void LLAudioSource::waitForBuffer()
+{
+    mChannelp->setSource(NULL);
+    setChannel(NULL);
+    mPlayedOnce = false;       // (else the source counts as done)
+    mAgeTimer.reset();
+}
 
 void LLAudioSource::update()
 {
@@ -1700,8 +1728,15 @@ void LLAudioSource::addAudioData(LLAudioData *adp, const bool set_current)
             mCurrentDatap = adp;
             if (mChannelp)
             {
-                mChannelp->updateBuffer();
-                mChannelp->play();
+                if (adp->getBuffer())
+                {
+                    mChannelp->updateBuffer();
+                    mChannelp->play();
+                }
+                else
+                {
+                    waitForBuffer();
+                }
             }
 
             // Make sure the audio engine knows that we want to request this sound.
@@ -1740,8 +1775,15 @@ void LLAudioSource::addAudioData(LLAudioData *adp, const bool set_current)
                 mCurrentDatap = adp;
                 if (mChannelp)
                 {
-                    mChannelp->updateBuffer();
-                    mChannelp->play();
+                    if (adp->getBuffer())
+                    {
+                        mChannelp->updateBuffer();
+                        mChannelp->play();
+                    }
+                    else
+                    {
+                        waitForBuffer();
+                    }
                 }
                 // Make sure the audio engine knows that we want to request this sound.
                 gAudiop->startNextTransfer();
@@ -1940,17 +1982,194 @@ LLAudioData::LLAudioData(const LLUUID &uuid) :
         return;
     }
 
-    if (gAudiop->hasDecodedFile(uuid))
+    startCheck();
+}
+
+namespace
+{
+    std::string rk_decoded_sound_path(const LLUUID& uuid)
+    {
+        // <FS:Ansariel> Sound cache
+        return gDirUtilp->getExpandedFilename(LL_PATH_FS_SOUND_CACHE, uuid.asString()) + ".dsf";
+    }
+}
+
+// <FS> whether the decoded file or the asset is there, looked up on a background thread; until the answer the sound is neither (isChecking)
+void LLAudioData::startCheck()
+{
+    mChecking = true;
+    const LLUUID uuid = mID;
+    const std::string path = rk_decoded_sound_path(uuid);
+    auto work = [uuid, path]()
+    {
+        const bool decoded = gDirUtilp->fileExists(path);
+        return std::make_pair(decoded, !decoded && LLFileSystem::getExists(uuid, LLAssetType::AT_SOUND));
+    };
+    auto done = [uuid](std::pair<bool, bool> found)
+    {
+        if (gAudiop)
+        {
+            gAudiop->soundChecked(uuid, found.first, found.second);
+        }
+    };
+    LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop");
+    LL::WorkQueue::ptr_t general_queue = LL::WorkQueue::getInstance("General");
+    if (!main_queue || !general_queue || !main_queue->postTo(general_queue, decltype(work)(work), decltype(done)(done)))
+    {
+        const std::pair<bool, bool> found = work();     // no pool (shutting down); this may run in the constructor, before the engine lists the sound
+        applyCheck(found.first, found.second);
+    }
+}
+
+void LLAudioData::applyCheck(bool decoded, bool local)
+{
+    if (!mChecking)
+    {
+        return;
+    }
+    mChecking = false;
+    const bool wanted = mDecodeWanted;
+    mDecodeWanted = false;
+    if (decoded)
     {
         // Already have a decoded version, don't need to decode it.
         setHasLocalData(true);
         setHasDecodedData(true);
         setHasCompletedDecode(true);
     }
-    else if (gAssetStorage && gAssetStorage->hasLocalAsset(uuid, LLAssetType::AT_SOUND))
+    else if (local)
     {
         setHasLocalData(true);
+        if (wanted)
+        {
+            LLAudioDecodeMgr::getInstance()->addDecodeRequest(mID);
+        }
     }
+}
+
+void LLAudioEngine::soundChecked(const LLUUID& audio_uuid, bool decoded, bool local)
+{
+    LLFileSystem::Timed timed(LLFileSystem::TIMED_SOUND);
+    data_map::iterator iter = mAllData.find(audio_uuid);
+    if (iter != mAllData.end())
+    {
+        iter->second->applyCheck(decoded, local);
+    }
+}
+
+void LLAudioEngine::soundLoaded(const LLUUID& audio_uuid, const std::shared_ptr<LLAudioPCM>& pcm, bool missing)
+{
+    LLFileSystem::Timed timed(LLFileSystem::TIMED_SOUND);
+    data_map::iterator iter = mAllData.find(audio_uuid);
+    if (iter == mAllData.end())
+    {
+        return;
+    }
+    LLAudioData* adp = iter->second;
+    adp->mLoading = false;
+    if (adp->mBufferp)
+    {
+        return;
+    }
+    if (!pcm)
+    {
+        if (missing)
+        {
+            // the decoded file is gone (another viewer, a cache clear): start over
+            adp->mHasLocalData = false;
+            adp->mHasDecodedData = false;
+            adp->mHasCompletedDecode = false;
+            adp->mHasDecodeFailed = false;
+            adp->mHasWAVLoadFailed = false;
+            adp->startCheck();
+            adp->wantDecode();
+        }
+        else
+        {
+            adp->mHasWAVLoadFailed = true;
+        }
+        return;
+    }
+    LLAudioBuffer* buffer = getFreeBuffer();
+    if (!buffer)
+    {
+        // No free buffers, abort.
+        LL_INFOS() << "Not able to allocate a new audio buffer, aborting." << LL_ENDL;
+        // *TODO: Mark this failure differently so the audio engine could retry loading this buffer in the future
+        adp->mHasWAVLoadFailed = true;
+        return;
+    }
+    if (!buffer->setPCM(*pcm))
+    {
+        cleanupBuffer(buffer);
+        adp->mHasWAVLoadFailed = true;
+        return;
+    }
+    buffer->mAudioDatap = adp;
+    adp->mBufferp = buffer;
+    adp->mHasWAVLoadFailed = false;
+}
+
+// static
+bool LLAudioBuffer::readWAV(const std::string& filename, LLAudioPCM& pcm)
+{
+    // The decoder writes a plain PCM wav (RIFF header, "fmt " and "data" chunks)
+    llifstream file(filename.c_str(), std::ios::binary);
+    if (!file.is_open())
+    {
+        // It's common for the file to not actually exist.
+        LL_DEBUGS() << "readWAV: " << filename << ": no such file" << LL_ENDL;
+        return false;
+    }
+
+    std::vector<char>& bytes = pcm.mFile;
+    bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+    auto fail = [&](const char* why)
+    {
+        LL_WARNS() << "readWAV: " << filename << ": " << why << LL_ENDL;
+        return false;
+    };
+
+    auto u16 = [&](size_t at) { return (U32)(U8)bytes[at] | ((U32)(U8)bytes[at + 1] << 8); };
+    auto u32 = [&](size_t at) { return u16(at) | (u16(at + 2) << 16); };
+
+    if (bytes.size() < 12 || memcmp(bytes.data(), "RIFF", 4) != 0 || memcmp(bytes.data() + 8, "WAVE", 4) != 0)
+    {
+        return fail("not a wav file");
+    }
+
+    U32 tag = 0;
+    size_t at = 12;
+    while (at + 8 <= bytes.size())
+    {
+        const size_t chunk_size = u32(at + 4);
+        const size_t body = at + 8;
+        if (memcmp(bytes.data() + at, "fmt ", 4) == 0 && chunk_size >= 16 && body + 16 <= bytes.size())
+        {
+            tag = u16(body);
+            pcm.mChannels = u16(body + 2);
+            pcm.mRate = u32(body + 4);
+            pcm.mBits = u16(body + 14);
+        }
+        else if (memcmp(bytes.data() + at, "data", 4) == 0)
+        {
+            pcm.mDataAt = body;
+            // a size of 0 or past the end (a file still being written) means the rest of the file
+            pcm.mDataSize = (chunk_size == 0 || body + chunk_size > bytes.size()) ? bytes.size() - body : chunk_size;
+            break;
+        }
+        at = body + chunk_size + (chunk_size & 1);
+    }
+
+    if (pcm.mDataAt == 0 || pcm.mRate == 0)
+    {
+        return fail("no fmt or data chunk");
+    }
+    if (tag != 1 /*PCM*/ && tag != 0xFFFE /*extensible, 16 bit PCM from the decoder*/)
+    {
+        return fail("not PCM");
+    }
+    return true;
 }
 
 //return false when the audio file is corrupted.
@@ -1972,58 +2191,38 @@ bool LLAudioData::load()
         return false;
     }
 
-    RKAudioStallTimer stall_load("LLAudioData::load (buffer + file)");
-    stall_load.setId(mID);
-    mBufferp = gAudiop->getFreeBuffer();
-    if (!mBufferp)
+    // <FS> the decoded file is read and taken apart on a background thread; soundLoaded makes the buffer from it
+    if (mLoading)
     {
-        // No free buffers, abort.
-        LL_INFOS() << "Not able to allocate a new audio buffer, aborting." << LL_ENDL;
-        // *TODO: Mark this failure differently so the audio engine could retry loading this buffer in the future
-        mHasWAVLoadFailed = true;
         return true;
     }
-
-    std::string uuid_str;
-    std::string wav_path;
-    mID.toString(uuid_str);
-    // <FS:Ansariel> Sound cache
-    //wav_path= gDirUtilp->getExpandedFilename(LL_PATH_CACHE,uuid_str) + ".dsf";
-    wav_path= gDirUtilp->getExpandedFilename(LL_PATH_FS_SOUND_CACHE,uuid_str) + ".dsf";
-    // </FS:Ansariel>
-
-    mHasWAVLoadFailed = !mBufferp->loadWAV(wav_path);
-    if (mHasWAVLoadFailed)
+    mLoading = true;
+    const LLUUID uuid = mID;
+    const std::string path = rk_decoded_sound_path(uuid);
+    auto work = [path]()
     {
-        // Hrm.  Right now, let's unset the buffer, since it's empty.
-        gAudiop->cleanupBuffer(mBufferp);
-        mBufferp = nullptr;
-
-        if (!gDirUtilp->fileExists(wav_path))
+        std::shared_ptr<LLAudioPCM> pcm = std::make_shared<LLAudioPCM>();
+        bool missing = false;
+        if (!LLAudioBuffer::readWAV(path, *pcm))
         {
-            mHasLocalData = false;
-            mHasDecodedData = false;
-            mHasCompletedDecode = false;
-            mHasDecodeFailed = false;
-            mHasWAVLoadFailed = false;
-            gAudiop->preloadSound(mID);
+            missing = !gDirUtilp->fileExists(path);
+            pcm.reset();
         }
-
-        // <FS:Ansariel> FIRE-480: Opening multiple instances causes sound failures
-        if (!gDirUtilp->fileExists(wav_path))
+        return std::make_pair(pcm, missing);
+    };
+    auto done = [uuid](std::pair<std::shared_ptr<LLAudioPCM>, bool> read)
+    {
+        if (gAudiop)
         {
-            mHasLocalData = false;
-            mHasDecodedData = false;
-            mHasCompletedDecode = false;
-            mHasDecodeFailed = false;
-            mHasWAVLoadFailed = false;
-            gAudiop->preloadSound(mID);
+            gAudiop->soundLoaded(uuid, read.first, read.second);
         }
-        // </FS:Ansariel>
-
-        return false;
+    };
+    LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop");
+    LL::WorkQueue::ptr_t general_queue = LL::WorkQueue::getInstance("General");
+    if (!main_queue || !general_queue || !main_queue->postTo(general_queue, decltype(work)(work), decltype(done)(done)))
+    {
+        done(work());       // no pool (shutting down)
     }
-    mBufferp->mAudioDatap = this;
     return true;
 }
 

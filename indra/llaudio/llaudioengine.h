@@ -31,6 +31,8 @@
 #include <list>
 #include <map>
 #include <array>
+#include <memory>
+#include <vector>
 
 #include "v3math.h"
 #include "v3dmath.h"
@@ -160,6 +162,10 @@ public:
 
     LLAudioSource *findAudioSource(const LLUUID &source_id);
     LLAudioData *getAudioData(const LLUUID &audio_uuid);
+
+    // <FS> the answers of the background work on a sound (LLAudioData): whether its files are there, and its decoded samples (null: they could not be read)
+    void soundChecked(const LLUUID& audio_uuid, bool decoded, bool local);
+    void soundLoaded(const LLUUID& audio_uuid, const std::shared_ptr<struct LLAudioPCM>& pcm, bool missing);
 
     // Internet stream implementation manipulation
     LLStreamingAudioInterface *getStreamingAudioImpl();
@@ -358,6 +364,7 @@ public:
     LLAudioBuffer *getCurrentBuffer();
 
     bool setupChannel();
+    void waitForBuffer();       // <FS> gives up the channel while the current sound is not loaded
 
     // Stop the audio source, reset audio id even if muted
     void stop();
@@ -423,6 +430,17 @@ protected:
 //
 
 
+// <FS> a decoded sound read into memory
+struct LLAudioPCM
+{
+    std::vector<char> mFile;
+    size_t mDataAt = 0;
+    size_t mDataSize = 0;
+    U32 mChannels = 0;
+    U32 mRate = 0;
+    U32 mBits = 0;
+};
+
 class LLAudioData
 {
   public:
@@ -437,6 +455,13 @@ class LLAudioData
     bool hasCompletedDecode() const { return mHasCompletedDecode; }
     bool hasDecodeFailed() const { return mHasDecodeFailed; }
     bool hasWAVLoadFailed() const { return mHasWAVLoadFailed; }
+
+    // <FS> whether the files are there is looked up on a background thread, and a decoded sound is read there too
+    bool isChecking() const { return mChecking; }
+    bool needsTransfer() const { return !mChecking && !mHasLocalData && !mHasDecodeFailed; }
+    void wantDecode() { mDecodeWanted = true; }      // asked for while the look is under way
+    void startCheck();
+    void applyCheck(bool decoded, bool local);
 
     void setHasLocalData(const bool hld) { mHasLocalData = hld; }
     void setHasDecodedData(const bool hdd) { mHasDecodedData = hdd; }
@@ -455,6 +480,9 @@ class LLAudioData
     bool           mHasDecodeFailed;     // Set true if decoding failed, meaning the sound asset is bad
     bool mHasWAVLoadFailed;  // Set true if loading the decoded WAV file failed, meaning the sound asset should be decoded instead if
                              // possible
+    bool mChecking = false;
+    bool mDecodeWanted = false;
+    bool mLoading = false;
 };
 
 
@@ -510,7 +538,10 @@ class LLAudioBuffer
 {
 public:
     virtual ~LLAudioBuffer() {};
-    virtual bool loadWAV(const std::string& filename) = 0;
+    // reads and takes apart a decoded sound; any thread
+    static bool readWAV(const std::string& filename, LLAudioPCM& pcm);
+    // hands the samples to the audio system; main thread
+    virtual bool setPCM(const LLAudioPCM& pcm) = 0;
     virtual U32 getLength() = 0;
 
     friend class LLAudioEngine;

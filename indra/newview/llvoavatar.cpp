@@ -154,7 +154,6 @@
 #include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
 #include "llviewermenufile.h"
 #include "rkvkbridge.h"
-#include "rkvkpalettegpu.h"     // <FS> PLAN-avatars-100.md D3 stage 3a
 #include <unordered_set>
 #include "llviewernetwork.h"    // [FS:CR] isInSecondlife()
 
@@ -3172,79 +3171,8 @@ void LLVOAvatar::dumpAnimationState()
     }
 }
 
-// <FS> Where the main thread's avatar update time goes, per avatar and path (logged from LLViewerObjectList::update every 300 frames; reset there).
-U64 gRKAvStatNs[32];
-U32 gRKAvStatCount[32];
-bool gRKAvTimersOn = getenv("RK_AVATAR_TIMERS") != nullptr; // the timers cost a clock read pair per scope: opt-in (log tag AvatarUpdate)
 namespace
 {
-enum
-{
-    AV_IDLE_TOTAL,      // idleUpdate, the serial part (a deferred avatar's completion is counted apart)
-    AV_IDLE_PRE,        // idleUpdate before updateCharacter
-    AV_CHAR_TOTAL,      // updateCharacter
-    AV_CHAR_EARLY,      // updateMotions(HIDDEN) of an avatar that needs no update
-    AV_CHAR_ROOT,       // updateRootPositionAndRotation
-    AV_CHAR_HIDDEN,     // updateMotions(HIDDEN) of an invisible avatar
-    AV_CHAR_BEGIN,      // beginNormalMotionUpdate (deferred)
-    AV_CHAR_INLINE,     // updateMotions(NORMAL) inline: not deferred (self, animesh, ...)
-    AV_CHAR_POST,       // updateCharacterPostMotion inline
-    AV_IDLE_POSTCHAR,   // idleUpdatePostCharacter inline
-    AV_DEFERRED_DONE,   // completeDeferredMotionUpdate
-    AV_INL_SELF,        // counts only: why an avatar's normal update ran inline
-    AV_INL_CONTROL,
-    AV_INL_OTHER,
-    AV_PC_VOICEVIS,     // idleUpdatePostCharacter pieces
-    AV_PC_NAMEPOS,
-    AV_PC_MISC,
-    AV_PC_APPEARANCE,
-    AV_PC_DETAILED,     // lipsync, loading effect, below water, wind
-    AV_PC_NAMETAG,
-    AV_PC_COMPLEXITY,
-    AV_PC_DEBUGINFO,
-    AV_PM_HEADOFFSET,   // updateCharacterPostMotion pieces
-    AV_PM_FOOTSTEP,
-    AV_PM_MATRIX,
-    AV_ROOT_ORIENT,     // updateOrientation inside updateRootPositionAndRotation
-    AV_ROOT_HEIGHT,     // resolveHeightGlobal (the ground under the pelvis) inside updateRootPositionAndRotation
-    AV_ORIENT_MATRIX,   // the root's world matrix and its euler angles inside updateOrientation
-    AV_COUNT
-};
-
-struct AvScope
-{
-    int mSlot;
-    std::chrono::steady_clock::time_point mStart;
-    explicit AvScope(int slot) : mSlot(slot)
-    {
-        if (gRKAvTimersOn)
-        {
-            mStart = std::chrono::steady_clock::now();
-        }
-    }
-    ~AvScope()
-    {
-        if (gRKAvTimersOn)
-        {
-            gRKAvStatNs[mSlot] += (U64)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - mStart).count();
-            gRKAvStatCount[mSlot]++;
-        }
-    }
-};
-
-// What the attachment loop of idleUpdateMisc does per attachment kind (RK_AVATAR_TIMERS=1; logged as AttLoop every 600 frames): doc/vulkan/PLAN-texture-handles.md section 17.13
-struct AttStats
-{
-    U64 avatars = 0, skipFrames = 0, attachments = 0, rigged = 0, rigid = 0, noBridge = 0, skipped = 0, ovApplied = 0, ovSkipped = 0, riggedSelected = 0;
-    U64 clearRigid = 0, clearRigged = 0, clearFaces = 0, noFaces = 0;      // census: attachments (root and children) whose faces all have a colour alpha of 0, and how many faces that is; attachments with no face at all
-    U64 riggedByDist[5] = {}, riggedRanByDist[5] = {}, riggedNsByDist[5] = {}, riggedRanNsByDist[5] = {};      // census: rigged attachments by the avatar's distance (under 8, 8-16, 16-32, 32-64, over 64 m): visited, run in full (not skipped), their time, the time of the ones run in full
-    U64 rigidSkipped = 0;      // rigid attachments whose drawable and bridge move were left out (RKSkipStaticRigidAttachmentUpdates)
-    U64 rigidFirst = 0, rigidSame = 0, rigidMovedTiny = 0, rigidMoved1mm = 0;      // rigid attachments: the attachment point's world matrix against the one when the loop last saw it (unchanged / more than 0.1 mm / more than 1 mm)
-    U64 nsPre = 0, nsLoop = 0, nsRigged = 0, nsRigid = 0, nsExtents = 0, nsOverride = 0, nsMove = 0, nsBridge = 0, nsText = 0;
-    U64 nsRows = 0, nsWalk = 0, rowEntries = 0;        // <FS> the rows loop and the walk after it, timed apart (2026-11-15: rows 0.24 ms for 311 rows, the walk 0.02 ms for 318 entries)
-    U32 firstFrame = 0;
-};
-AttStats gAttStats;
 // an attachment that only follows its joint: nothing selected, flexible, animated, lighted, sounding or emitting particles in it or its children, not a HUD
 inline bool att_plain(const LLViewerObject* root)
 {
@@ -3339,54 +3267,6 @@ static int rk_att_class(const LLViewerObject* root)
     }
     return 7;
 }
-// census: 1 = the attachment has faces and every one has a texture entry colour alpha of 0 (nothing of it is drawn), 0 = something is visible, -1 = no face at all
-inline int att_all_clear(const LLViewerObject* root, U64& faces)
-{
-    int seen = 0;
-    auto scan = [&](const LLViewerObject* o) -> bool
-    {
-        const LLDrawable* d = o->mDrawable;
-        if (!d)
-        {
-            return true;
-        }
-        for (S32 i = 0; i < d->getNumFaces(); ++i)
-        {
-            const LLFace* f = d->getFace(i);
-            if (f)
-            {
-                ++seen;
-                const LLTextureEntry* te = f->getTextureEntry();
-                // visible: any alpha, a glow (it shows through an alpha of 0), or a glTF material (its own base colour alpha decides)
-                if (!te || te->getColor().mV[3] > 0.f || te->getGlow() > 0.f || te->getGLTFRenderMaterial())
-                {
-                    return false;
-                }
-            }
-        }
-        return true;
-    };
-    bool clear = scan(root);
-    if (clear && root->numChildren() > 0)
-    {
-        for (const LLPointer<LLViewerObject>& child : root->getChildren())
-        {
-            if (child.notNull() && !scan(child.get()))
-            {
-                clear = false;
-                break;
-            }
-        }
-    }
-    if (!seen)
-    {
-        return -1;
-    }
-    faces += clear ? (U64)seen : 0;
-    return clear ? 1 : 0;
-}
-inline std::chrono::steady_clock::time_point att_now() { return gRKAvTimersOn ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point(); }
-inline U64 att_ns(std::chrono::steady_clock::time_point since) { return gRKAvTimersOn ? (U64)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - since).count() : 0; }
 }
 
 // <FS> PLAN-avatars.md stage 0 (RK_VK_AVIMP=1): the time of three regions of the avatar update by importance class and kind (defined with the class below): 0 idleUpdate (the serial part), 1 the batched pose
@@ -3448,7 +3328,8 @@ S32 LLVOAvatar::sExtentUpdFreq = 1;
 namespace
 {
 const bool kEventsVerify = getenv("RK_VK_AVEVENTS_VERIFY") != nullptr;
-std::atomic<U64> sEvChecked[7], sEvMissed[7];
+std::atomic<U64> sEvChecked[8], sEvMissed[8];
+std::atomic<U64> sSexChanges{ 0 };      // (sex changes taken over, on the RootJob line)
 void ev_note(int which, bool missed, const char* name, LLVOAvatar* av)
 {
     ++sEvChecked[which];
@@ -3457,11 +3338,11 @@ void ev_note(int which, bool missed, const char* name, LLVOAvatar* av)
         LL_WARNS("AvEvents") << "the event bit of " << name << " was clear and its handler changed the avatar's state: " << av->getFullname() << LL_ENDL;
     }
     U64 total = 0;
-    for (int k = 0; k < 7; ++k) { total += sEvChecked[k].load(std::memory_order_relaxed); }
+    for (int k = 0; k < 8; ++k) { total += sEvChecked[k].load(std::memory_order_relaxed); }
     if (total % 400000 == 0)
     {
         RK_DIAG("AvEvents") << "handlers run beside a clear bit (checked / changed state): sit " << sEvChecked[0].load() << "/" << sEvMissed[0].load() << ", appearance " << sEvChecked[1].load() << "/" << sEvMissed[1].load()
-            << ", texture loading " << sEvChecked[2].load() << "/" << sEvMissed[2].load() << ", loading effect " << sEvChecked[3].load() << "/" << sEvMissed[3].load() << ", debug text " << sEvChecked[4].load() << "/" << sEvMissed[4].load() << ", speed and sit fact made in the job " << sEvChecked[5].load() << "/" << sEvMissed[5].load() << ", skeleton " << sEvChecked[6].load() << "/" << sEvMissed[6].load() << LL_ENDL;
+            << ", texture loading " << sEvChecked[2].load() << "/" << sEvMissed[2].load() << ", loading effect " << sEvChecked[3].load() << "/" << sEvMissed[3].load() << ", debug text " << sEvChecked[4].load() << "/" << sEvMissed[4].load() << ", speed and sit fact made in the job " << sEvChecked[5].load() << "/" << sEvMissed[5].load() << ", skeleton " << sEvChecked[6].load() << "/" << sEvMissed[6].load() << ", sex change " << sEvChecked[7].load() << "/" << sEvMissed[7].load() << LL_ENDL;
     }
 }
 }
@@ -3555,7 +3436,6 @@ void LLVOAvatar::frontMoves(LLAgent& agent, const F64& time)
 void LLVOAvatar::idleUpdate(LLAgent &agent, const F64 &time)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_AVATAR;
-    AvScope idle_total_scope(AV_IDLE_TOTAL);
     AvImpTimer imp_idle_timer(0, this);
 
     if (LLApp::isExiting())
@@ -3680,11 +3560,6 @@ void LLVOAvatar::idleUpdate(LLAgent &agent, const F64 &time)
     {
         mLastRootPos = mRoot->getWorldPosition();       // (the job takes it, after the moves, for the avatars whose moves it makes)
     }
-    if (gRKAvTimersOn)
-    {
-        gRKAvStatNs[AV_IDLE_PRE] += (U64)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - idle_total_scope.mStart).count();
-        gRKAvStatCount[AV_IDLE_PRE]++;
-    }
     bool detailed_update = false;
     {
         RK_CPU_ZONE("av idle: updateCharacter");
@@ -3694,15 +3569,13 @@ void LLVOAvatar::idleUpdate(LLAgent &agent, const F64 &time)
 
     if (mFrontPending && !mMotionUpdateDeferred)
     {
-        // <FS> step B (not expected: the row planned the pool job for this avatar and updateCharacter did not join the batch): the moves are made now, late, as the root job's recovery does
+        // (not expected: the row planned the pool job for this avatar and updateCharacter did not join the batch)
         mFrontPending = false;
         static std::atomic<U32> late{ 0 };
         if (++late <= 5)
         {
-            LL_WARNS("FrontJob") << "an avatar planned for the front job did not join the motion batch; its moves made inline, late" << LL_ENDL;
+            LL_WARNS("FrontJob") << "an avatar planned for the front job did not join the motion batch; its moves were left out this frame" << LL_ENDL;
         }
-        frontMoves(agent, time);
-        mLastRootPos = mRoot->getWorldPosition();
     }
 
     if (mMotionUpdateDeferred)
@@ -3713,21 +3586,14 @@ void LLVOAvatar::idleUpdate(LLAgent &agent, const F64 &time)
     }
 
     {
-        AvScope post_scope(AV_IDLE_POSTCHAR);
         idleUpdatePostCharacter(detailed_update);
     }
 }
 
-// <FS> PLAN-avatars.md B3d: RK_VK_WINDDRAW 1 (default) the cloth wind state is worked out when the avatar is drawn (once a frame), 0 in the update as before
-static bool rk_winddraw_on()
-{
-    static const bool on = !getenv("RK_VK_WINDDRAW") || atoi(getenv("RK_VK_WINDDRAW")) != 0;
-    return on;
-}
-
+// <FS> PLAN-avatars.md B3d: the cloth wind state is worked out when the avatar is drawn (once a frame)
 void LLVOAvatar::updateWindEffectForDraw()
 {
-    if (rk_winddraw_on() && mWindFrame != gFrameCount)
+    if (mWindFrame != gFrameCount)
     {
         mWindFrame = gFrameCount;
         idleUpdateWindEffect();
@@ -3750,7 +3616,6 @@ void LLVOAvatar::idleUpdatePostCharacter(bool detailed_update)
     }
     else
     {
-        AvScope s(AV_PC_NAMEPOS);
         AvSelfScope self_scope(3, this);
         RK_CPU_ZONE("av post: name tag position");
         hud_name_pos = idleCalcNameTagPosition(mLastRootPos);
@@ -3758,30 +3623,37 @@ void LLVOAvatar::idleUpdatePostCharacter(bool detailed_update)
 
     if (!post_facts_in_job)
     {
-        AvScope s(AV_PC_VOICEVIS);
         AvSelfScope self_scope(4, this);
         RK_CPU_ZONE("av post: voice visualizer");
         idleUpdateVoiceVisualizer(voice_enabled, hud_name_pos);
     }
     applyLipSyncReset();
     {
-        AvScope s(AV_PC_MISC);
         AvSelfScope self_scope(5, this);
         RK_CPU_ZONE("av post: idleUpdateMisc (attachment replay, matrices)");
         idleUpdateMisc( detailed_update );
     }
     {
-        AvScope s(AV_PC_APPEARANCE);
         AvSelfScope self_scope(9, this);
         RK_CPU_ZONE("av post: appearance animation");
-        idleUpdateAppearanceAnimation();
+        if (mAppearanceInJob)
+        {
+            mAppearanceInJob = false;       // (the pool job made this frame's step)
+        }
+        else
+        {
+            idleUpdateAppearanceAnimation();
+        }
     }
     if (detailed_update)
     {
-        AvScope s(AV_PC_DETAILED);
         AvSelfScope self_scope(10, this);
         RK_CPU_ZONE("av post: lipsync, loading, water, wind");
-        idleUpdateLipSync( voice_enabled );
+        if (!mLipSyncInJob)
+        {
+            idleUpdateLipSync( voice_enabled );
+        }
+        mLipSyncInJob = false;
         if (RKAvatarTable::events(this) & RKAvatarTable::EV_LOADING)
         {
             idleUpdateLoadingEffect();
@@ -3802,14 +3674,9 @@ void LLVOAvatar::idleUpdatePostCharacter(bool detailed_update)
         {
             idleUpdateBelowWater(); // wind effect uses this
         }
-        if (!rk_winddraw_on())
-        {
-            idleUpdateWindEffect();
-        }
     }
 
     {
-        AvScope s(AV_PC_NAMETAG);
         AvSelfScope self_scope(11, this);
         RK_CPU_ZONE("av post: name tag");
         if (RKAvatarTable::nameTagOpen(this))
@@ -3851,12 +3718,10 @@ void LLVOAvatar::idleUpdatePostCharacter(bool detailed_update)
         // replace with LLPipeline::profileAvatar?
         // Avatar profile takes ~ 0.5ms while idleUpdateRenderComplexity takes ~5ms
         // (both are unacceptably costly)
-        AvScope s(AV_PC_COMPLEXITY);
         AvSelfScope self_scope(12, this);
         idleUpdateRenderComplexity();
     }
     {
-        AvScope s(AV_PC_DEBUGINFO);
         AvSelfScope self_scope(13, this);
         idleUpdateDebugInfo();
     }
@@ -4009,12 +3874,10 @@ static void override_bbox(LLDrawable* drawable, LLVector4a* extents)
             && fabsf(cur[0] - new_min[0]) < tolerance && fabsf(cur[1] - new_min[1]) < tolerance && fabsf(cur[2] - new_min[2]) < tolerance
             && fabsf(cur_max[0] - new_max[0]) < tolerance && fabsf(cur_max[1] - new_max[1]) < tolerance && fabsf(cur_max[2] - new_max[2]) < tolerance)
         {
-            ++gAttStats.ovSkipped;
             return;
         }
     }
 
-    ++gAttStats.ovApplied;
     RK_CPU_ZONE("octree: avatar override_bbox applied");
     drawable->setSpatialExtents(extents[0], extents[1]);
     drawable->setPositionGroup(LLVector4a(0.f, 0.f, 0.f));
@@ -4190,8 +4053,6 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
 {
         RK_CPU_ZONE("att: attachment loop (per avatar)");
         AvLedgerScope ledger_scope(!isSelf() && !LLPipeline::sAvSink);
-        const auto att_loop_t0 = att_now();
-        ++gAttStats.avatars;
         RKAttCensus::sAvatarsLooped += RKAttCensus::sOn;
         S32 selection_on = sAttachmentSelectedForJobs;
         LLVOAvatar* selection_avatar = sAttachmentSelectedAvatar;
@@ -4216,7 +4077,7 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
         F32 rigid_tolerance = 0.001f;
         F32 att_distance = 0.f;
         bool rigid_may_skip = false;        // another avatar, far enough that the smallest step (1 mm) is within the quarter of a pixel
-        if (skip_static_rigid || gRKAvTimersOn)
+        if (skip_static_rigid)
         {
             LLViewerCamera* view_camera = LLViewerCamera::getInstance();
             const F32 height_px = (F32)llmax(gViewerWindow->getWorldViewHeightRaw(), 1);
@@ -4225,7 +4086,6 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
             rigid_tolerance = llclamp(quarter_pixel, 0.001f, 0.02f);
             rigid_may_skip = skip_static_rigid && !isSelf() && quarter_pixel >= 0.001f;
         }
-        const int att_bucket = att_distance < 8.f ? 0 : (att_distance < 16.f ? 1 : (att_distance < 32.f ? 2 : (att_distance < 64.f ? 3 : 4)));
         bool skip_rigged_this_frame = false;
         if (skip_static_rigged && !isSelf() && !attachment_selected && mDrawable.notNull())
         {
@@ -4270,8 +4130,6 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
         {
             mAttBBoxStable = 0;
         }
-        gAttStats.nsPre += att_ns(att_loop_t0);
-        gAttStats.skipFrames += skip_rigged_this_frame;
 
         // <FS> PLAN-avatars.md stage C: the plain rigid attachments from the avatar's rows, each moved as the walk below would move it (the same gate, the same skip of a
         // static joint, the avatar's box for its bridge, the fast move, the bridge move when the box changed, the text); the walk below skips what the rows moved this frame.
@@ -4280,7 +4138,6 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
         U32 rows_passed = 0;
         // (every avatar, the viewer's own included, with a selection anywhere or a diagnostic on: what is not plain is not in the rows - a selected attachment, a light, flexi, particles... - and the walk below moves it)
         const bool rows_run = mDrawable.notNull();
-        const auto rows_t0 = att_now();
         const bool rows_cons = getOverallAppearance() == AOA_NORMAL;        // (a jellydolled or otherwise reduced avatar keeps the exact boxes of its attachments' bridges)
         if (rows_run)
         {
@@ -4328,11 +4185,6 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
                             }
                         }
                     }
-                }
-                if (gRKAvTimersOn)
-                {
-                    ++gAttStats.attachments;
-                    ++gAttStats.rigid;
                 }
                 drawable->mAttRowFrame = rigid_frame;
                 if (row.mRigged)
@@ -4544,10 +4396,7 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
             }
         }
 
-        gAttStats.nsRows += att_ns(rows_t0);
-        gAttStats.rowEntries += mAttRows.size();
         const size_t rowops1 = (rowops_on && LLPipeline::sAvSink) ? LLPipeline::sAvSink->size() : 0;
-        const auto walk_t0 = att_now();
         for (const auto& [attachment_point_id, attachment] : mAttachmentPoints)
         {
             // <FS:Ansariel> Possible crash fix
@@ -4577,12 +4426,7 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
 
                 const size_t walk_ops0 = (rowops_on && LLPipeline::sAvSink) ? LLPipeline::sAvSink->size() : 0;
                 LLSpatialBridge* bridge = attached_object->mDrawable->getSpatialBridge();
-                const auto att_t0 = att_now();
-                bool att_rigged_kind = false;
-                ++gAttStats.attachments;
-                gAttStats.noBridge += !bridge;
 
-                bool att_run_full = false;
                 if (visible || !(bridge && bridge->getRadius() < 2.0f))
                 {
                     //override rigged attachments' octree spatial extents with this avatar's bounding box
@@ -4595,7 +4439,7 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
                         LLVector4a extents[2];
                         const bool skip_this_rigged = skip_rigged_this_frame && !attached_object->isAnimatedObject();       // (an animated object follows the attachment point every frame, see the rows above)
                         if (attached_object->mDrawable->isState(LLDrawable::RIGGED | LLDrawable::RIGGED_CHILD) && !skip_this_rigged)
-                        { RK_CPU_ZONE("att: transformExtents"); const auto t = att_now(); bridge->transformExtents(mDrawable->getSpatialExtents(), extents); gAttStats.nsExtents += att_ns(t); }
+                        { RK_CPU_ZONE("att: transformExtents"); bridge->transformExtents(mDrawable->getSpatialExtents(), extents); }
 
                         if (attached_object->mDrawable->isState(LLDrawable::RIGGED | LLDrawable::RIGGED_CHILD))
                         {
@@ -4603,53 +4447,15 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
                             skip_this_rigged_att = skip_this_rigged;
                             if (!skip_this_rigged)
                             {
-                                const auto t = att_now();
                                 override_bbox(attached_object->mDrawable, extents);
                                 attached_object->mDrawable->mRigR = 0.f;        // (the exact box is set: a held cube is not)
-                                gAttStats.nsOverride += att_ns(t);
                             }
                         }
                     }
                     const bool skip_update = rigged && skip_this_rigged_att;
-                    att_run_full = !skip_update;
-                    att_rigged_kind = rigged;
-                    gAttStats.skipped += skip_update;
                     if (RKAttCensus::sOn && !rigged && bridge)
                     {
                         RKAttCensus::classify(attached_object.get(), attached_object->mDrawable);
-                    }
-                    if (gRKAvTimersOn && !rigged && bridge)
-                    {
-                        // measurement: does the joint the attachment follows move from one visit to the next?
-                        static std::unordered_map<const LLViewerObject*, LLMatrix4a> sPrevWorld;
-                        const LLMatrix4a& m = attachment->getWorldMatrix4a();
-                        auto ins = sPrevWorld.try_emplace(attached_object.get(), m);
-                        if (ins.second)
-                        {
-                            ++gAttStats.rigidFirst;
-                        }
-                        else
-                        {
-                            const F32* a = ins.first->second.getF32ptr();
-                            const F32* b = m.getF32ptr();
-                            F32 diff = 0.f;
-                            for (int k = 0; k < 16; ++k)
-                            {
-                                diff = std::max(diff, fabsf(a[k] - b[k]));
-                            }
-                            if (diff > 1e-3f) { ++gAttStats.rigidMoved1mm; }
-                            if (diff > 1e-4f) { ++gAttStats.rigidMovedTiny; }
-                            else { ++gAttStats.rigidSame; }
-                            ins.first->second = m;
-                        }
-                    }
-
-                    if (gRKAvTimersOn && bridge)
-                    {
-                        // census: attachments of which nothing is drawn (every face alpha 0, no glow, no glTF material)
-                        const int clear_verdict = att_all_clear(attached_object.get(), gAttStats.clearFaces);
-                        if (clear_verdict > 0) { if (rigged) ++gAttStats.clearRigged; else ++gAttStats.clearRigid; }
-                        else if (clear_verdict < 0) { ++gAttStats.noFaces; }
                     }
                     bool skip_rigid = false;
                     if (!rigid_may_skip && attached_object->mDrawable.notNull())
@@ -4676,7 +4482,6 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
                             memcpy(att_drawable->mAttJointApplied, joint, sizeof(att_drawable->mAttJointApplied));
                             att_drawable->mAttJointValid = true;
                         }
-                        gAttStats.rigidSkipped += skip_rigid;
                     }
 
                     // <FS> PLAN-avatars.md stage C: a plain rigid attachment's bridge sits at the AVATAR's box (as a rigged attachment's drawable does), so the
@@ -4745,7 +4550,6 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
                     if (!skip_update && !skip_rigid)
                     {
                         RK_CPU_ZONE("att: drawable move");
-                        const auto t = att_now();
                         // <FS> PLAN-avatars.md stage C: a plain rigid attachment whose own transform is unchanged needs only its matrix and its faces' centres written (the
                         // joint moved, nothing else), not the whole damped move with its moved list entry, state bits and text; the full move when anything differs
                         bool moved_fast = false;
@@ -4766,7 +4570,6 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
                                 gPipeline.updateMoveDampedAsync(attached_object->mDrawable);
                             }
                         }
-                        gAttStats.nsMove += att_ns(t);
                     }
 
                     // override_bbox calls movePartition() and getSpatialPartition(),
@@ -4780,9 +4583,7 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
                             if (!skip_rigid && !cons_frozen)
                             {
                                 RK_CPU_ZONE("att: bridge move (not rigged)");
-                                const auto t = att_now();
                                 gPipeline.updateMoveNormalAsync(bridge);
-                                gAttStats.nsBridge += att_ns(t);
                             }
                         }
                         else
@@ -4791,11 +4592,9 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
                             //specialized impl of updateMoveNormalAsync just for rigged attachment SpatialBridge
                             if (!skip_update)
                             {
-                                const auto t = att_now();
                                 bridge->setState(LLDrawable::MOVE_UNDAMPED);
                                 bridge->updateMove();
                                 bridge->setState(LLDrawable::EARLY_MOVE);
-                                gAttStats.nsBridge += att_ns(t);
                             }
 
                             // <FS> the place of this attachment in the draw order of the avatar's rigged groups is numbered with the rows (rebuildAttRows, mAttOrder) and read from the owner of a group when the lists
@@ -4807,7 +4606,7 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
                         }
                     }
 
-                    { RK_CPU_ZONE("att: updateText"); const auto t = att_now(); attached_object->updateText(); gAttStats.nsText += att_ns(t); }
+                    { RK_CPU_ZONE("att: updateText"); attached_object->updateText(); }
                 }
                 if (rowops_on && LLPipeline::sAvSink)
                 {
@@ -4816,22 +4615,8 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
                     ++sWalkClassN[cls][rig];
                     sWalkClassOps[cls][rig] += LLPipeline::sAvSink->size() - walk_ops0;
                 }
-                if (gRKAvTimersOn)
-                {
-                    const U64 ns = att_ns(att_t0);
-                    if (att_rigged_kind)
-                    {
-                        ++gAttStats.rigged;
-                        gAttStats.nsRigged += ns;
-                        ++gAttStats.riggedByDist[att_bucket];
-                        gAttStats.riggedNsByDist[att_bucket] += ns;
-                        if (att_run_full) { ++gAttStats.riggedRanByDist[att_bucket]; gAttStats.riggedRanNsByDist[att_bucket] += ns; }
-                    }
-                    else { ++gAttStats.rigid; gAttStats.nsRigid += ns; }
-                }
             }
         }
-        gAttStats.nsWalk += att_ns(walk_t0);
         if (rowops_on && LLPipeline::sAvSink)
         {
             // census (RK_VK_ROWOPS=1): per kind, the ops the rows wrote (index 0) and the ops the walk wrote (index 1); the rows' share of attachments is rows_passed
@@ -4862,42 +4647,6 @@ void LLVOAvatar::idleUpdateAttachments(bool visible)
                 RK_DIAG("RowOps") << "attachment loops " << loops.load() << " (with rows " << row_loops.load() << ", plain rigid attachments moved by rows " << row_atts.load() << "); ops by kind [list, bridge, partition, bridge move, order, active, text, dirty], rows: "
                     << by_kind[0][0].load() << " " << by_kind[0][1].load() << " " << by_kind[0][2].load() << " " << by_kind[0][3].load() << " " << by_kind[0][4].load() << " " << by_kind[0][5].load() << " " << by_kind[0][6].load() << " " << by_kind[0][7].load()
                     << "; walk: " << by_kind[1][0].load() << " " << by_kind[1][1].load() << " " << by_kind[1][2].load() << " " << by_kind[1][3].load() << " " << by_kind[1][4].load() << " " << by_kind[1][5].load() << " " << by_kind[1][6].load() << " " << by_kind[1][7].load() << LL_ENDL;
-            }
-        }
-        gAttStats.nsLoop += att_ns(att_loop_t0);
-        if (gRKAvTimersOn)
-        {
-            const U32 frame = (U32)LLFrameTimer::getFrameCount();
-            if (!gAttStats.firstFrame)
-            {
-                gAttStats.firstFrame = frame;
-            }
-            if (frame - gAttStats.firstFrame >= 600)
-            {
-                const AttStats& s = gAttStats;
-                const double F = (double)(frame - s.firstFrame);
-                const double R = (double)std::max<U64>(s.rigged, 1);
-                const double G = (double)std::max<U64>(s.rigid, 1);
-                LL_INFOS("AttLoop") << llformat("per frame over %.0f frames: avatars with the loop %.1f (rigged update skipped this frame %.1f), attachments %.1f (rigged %.1f, rigid %.1f, no bridge %.1f), rigged updates skipped %.1f, "
-                    "override_bbox applied %.1f / unchanged %.1f | ms per frame: loop %.3f (stable check %.3f), rigged attachments %.3f (%.2f us each), rigid %.3f (%.2f us each); pieces: transformExtents %.3f, override_bbox %.3f, drawable move %.3f, bridge move %.3f, updateText %.3f",
-                    F, (double)s.avatars / F, (double)s.skipFrames / F, (double)s.attachments / F, (double)s.rigged / F, (double)s.rigid / F, (double)s.noBridge / F, (double)s.skipped / F, (double)s.ovApplied / F, (double)s.ovSkipped / F,
-                    (double)s.nsLoop / 1e6 / F, (double)s.nsPre / 1e6 / F, (double)s.nsRigged / 1e6 / F, (double)s.nsRigged / 1e3 / R, (double)s.nsRigid / 1e6 / F, (double)s.nsRigid / 1e3 / G,
-                    (double)s.nsExtents / 1e6 / F, (double)s.nsOverride / 1e6 / F, (double)s.nsMove / 1e6 / F, (double)s.nsBridge / 1e6 / F, (double)s.nsText / 1e6 / F) << LL_ENDL;
-                LL_INFOS("AttLoop") << llformat("the loop in two parts, per frame: the rows %.3f ms (%.1f rows), the walk after them %.3f ms", (double)s.nsRows / 1e6 / F, (double)s.rowEntries / F, (double)s.nsWalk / 1e6 / F) << LL_ENDL;
-                LL_INFOS("AttLoop") << llformat("attachments with every face fully transparent (alpha 0, no glow, no glTF), per frame: rigid %.1f, rigged %.1f (%.1f faces in them), attachments with no face at all %.1f", (double)s.clearRigid / F, (double)s.clearRigged / F, (double)s.clearFaces / F, (double)s.noFaces / F) << LL_ENDL;
-                {
-                    static const char* const names[5] = { "<8 m", "8-16 m", "16-32 m", "32-64 m", ">64 m" };
-                    std::string text;
-                    for (int b = 0; b < 5; ++b)
-                    {
-                        text += llformat(" | %s: %.1f visited, %.1f run in full, %.3f ms (%.3f ms of the ones run in full)", names[b], (double)s.riggedByDist[b] / F, (double)s.riggedRanByDist[b] / F, (double)s.riggedNsByDist[b] / 1e6 / F, (double)s.riggedRanNsByDist[b] / 1e6 / F);
-                    }
-                    LL_INFOS("AttLoop") << "rigged attachments by the distance of their avatar, per frame:" << text << LL_ENDL;
-                }
-                LL_INFOS("AttLoop") << llformat("rigid attachments whose drawable and bridge move were skipped (joint within 1 mm / 0.06 degrees of the last applied), per frame: %.1f", (double)s.rigidSkipped / F) << LL_ENDL;
-                LL_INFOS("AttLoop") << llformat("rigid attachments with a bridge, per frame: first seen %.1f, joint matrix unchanged since the last visit (within 0.1 mm) %.1f, moved more than 0.1 mm %.1f (more than 1 mm %.1f)",
-                    (double)s.rigidFirst / F, (double)s.rigidSame / F, (double)s.rigidMovedTiny / F, (double)s.rigidMoved1mm / F) << LL_ENDL;
-                gAttStats = AttStats();
             }
         }
 }
@@ -4944,11 +4693,30 @@ void LLVOAvatar::runAttachmentJob()
     mLedgerPending = true;
 }
 
+// (RK_VK_DIAG, on the RootJob line: the avatars whose front moves were made in the job, those of them that had an acceleration or an angular velocity, and those planned for it with an attachment waiting)
+namespace
+{
+    std::atomic<U64> sFrontInJob{ 0 }, sFrontInJobAccel{ 0 }, sFrontInJobPending{ 0 };
+    std::atomic<U64> sRootJobSelf{ 0 };
+    std::atomic<U64> sShapeInJob{ 0 }, sLipInJob{ 0 };
+    std::atomic<U64> sRootJobSeated{ 0 }, sRootJobGroundSit{ 0 };       // (the root worked out in the job for an avatar on a seat, and for one sitting on the ground)
+    std::atomic<U64> sRootJobAnimesh{ 0 }, sRootJobAnimeshWorn{ 0 };    // (the same for a rezzed animated object and for a worn one)
+    std::atomic<U64> sPausedInJob{ 0 };                                 // (jobs run with the animations paused: no pose blend)
+}
+
 // <FS> ownership map step B: the first thing idleUpdate did, made at the start of the avatar's pool job: the same moves (frontMoves), with the writes to shared state going to the avatar's ledger (the three sinks the
 // attachment loop's job uses) and made by replayLedger in the completion, before the attachment loop's own
 void LLVOAvatar::runFrontInJob()
 {
     mFrontPending = false;
+    if (rk_diag_on())
+    {
+        ++sFrontInJob;
+        if (!getAcceleration().isExactlyZero() || !getAngularVelocity().isExactlyZero())      // (read before the moves, which can zero them at a region edge)
+        {
+            ++sFrontInJobAccel;
+        }
+    }
     if (!mAttLedger) { mAttLedger = std::make_shared<AvJobLedger>(); }
     AvJobLedger& led = *static_cast<AvJobLedger*>(mAttLedger.get());
     led.mOps.clear();
@@ -5126,12 +4894,28 @@ void LLVOAvatar::idleUpdateMisc(bool detailed_update)
     }
 }
 
+// <FS> a frame of an appearance change short of its end: the avatar's own parameters, mesh and joints (another avatar's pool job makes it; your own reads your wearables: main thread)
+void LLVOAvatar::applyAppearanceStep()
+{
+    if (!isSelf())
+    {
+        // animate only top level params for non-self avatars
+        // <FS:Ansariel> [Legacy Bake]
+        //animateTweakableVisualParams(morph_amt);
+        animateTweakableVisualParams(calcMorphAmount(), false);
+    }
+
+    // apply all params
+    applyAllVisualParams(getSex());
+
+    mLastAppearanceBlendTime = mAppearanceMorphTimer.getElapsedTimeF32();
+}
+
 void LLVOAvatar::idleUpdateAppearanceAnimation()
 {
     // update morphing params
     if (mAppearanceAnimating)
     {
-        ESex avatar_sex = getSex();
         F32 appearance_anim_time = mAppearanceMorphTimer.getElapsedTimeF32();
         if (appearance_anim_time >= APPEARANCE_MORPH_TIME)
         {
@@ -5157,19 +4941,7 @@ void LLVOAvatar::idleUpdateAppearanceAnimation()
         }
         else
         {
-            if (!isSelf())
-            {
-                F32 morph_amt = calcMorphAmount();
-                // animate only top level params for non-self avatars
-                // <FS:Ansariel> [Legacy Bake]
-                //animateTweakableVisualParams(morph_amt);
-                animateTweakableVisualParams(morph_amt, false);
-            }
-
-            // apply all params
-            applyAllVisualParams(avatar_sex);
-
-            mLastAppearanceBlendTime = appearance_anim_time;
+            applyAppearanceStep();
         }
         dirtyMesh();
     }
@@ -5228,6 +5000,10 @@ void LLVOAvatar::idleUpdateLipSync(bool voice_enabled)
         }
 
         mLipSyncActive = true;
+        if (sBlendJobAvatar == this && rk_diag_on())
+        {
+            ++sLipInJob;
+        }
         LLCharacter::updateVisualParams();
         dirtyMesh();
     }
@@ -5516,12 +5292,6 @@ void LLVOAvatar::idleUpdateNameTag(const LLVector3& root_pos_last)
 // do not disturb / appearance animations, mute, friend, missing parts, colour, distance text, complexity, title and names) were gathered and compared with the last build of the tag every frame for every avatar whose tag
 // can be seen (about 1.7 us each); the viewer already marks the tag for rebuilding where it knows (clearNameTag: settings, display names, RLV, contact sets) and typing / chat force it here, the rest is looked at
 // at most 0.1 s apart (a label that says "away" appears a tenth of a second late; staggered by avatar so that they do not all look in the same frame).
-static int rk_nametagpoll_mode()
-{
-    static const int mode = getenv("RK_VK_NAMETAGPOLL") ? atoi(getenv("RK_VK_NAMETAGPOLL")) : 1;
-    return mode;
-}
-
 namespace
 {
 std::atomic<U32> sNameTagGen{ 1 };           // bumped by the mute list and the friend list
@@ -5542,49 +5312,39 @@ void LLVOAvatar::bumpNameTagGen()
 
 void LLVOAvatar::idleUpdateNameTagText(bool new_name)
 {
-    bool poll = true;
-    const int poll_mode = rk_nametagpoll_mode();
     const F64 poll_now = LLFrameTimer::getElapsedSeconds();
-    bool would_skip = false;
-    if (poll_mode != 0)
+    static bool observers_added = false;
+    if (!observers_added)
     {
-        static bool observers_added = false;
-        if (!observers_added)
-        {
-            observers_added = true;
-            static NameTagMuteObserver mute_observer;
-            LLMuteList::getInstance()->addObserver(&mute_observer);
-            // the tracker owns its observers (its destructor deletes every one at exit): a static object here made it free a block that was never on the heap (heap corruption, 0xc0000374, at every exit since 2026-11-07)
-            LLAvatarTracker::instance().addObserver(new NameTagFriendObserver);
-        }
-        // The tag's inputs are looked at when an event said they may have changed (the hooks of invalidateNameTagInputs, the mute and friend lists, clearNameTag), and otherwise on a slow sweep that
-        // catches what has no event (the colour from map marks and client tags, the missing parts, anything this list does not know): 2 s. Continuous inputs, the distance text and colour when their settings
-        // are on, and the viewer's own tag (the auto-response text comes from account settings), are looked at at most 0.1 s apart.
-        static LLCachedControl<bool> distance_color(gSavedSettings, "FSTagShowDistanceColors");
-        static LLCachedControl<bool> distance_text(gSavedSettings, "FSTagShowDistance");
-        const F64 period = (isSelf() || distance_color || distance_text) ? 0.1 : 2.0;
-        if (mNameTagLastPoll < 0.0)
-        {
-            mNameTagLastPoll = poll_now - 0.01 * (F64)(getID().mData[0] % 10);       // (first look: spread the avatars over the interval)
-        }
-        const U32 gen = sNameTagGen.load(std::memory_order_relaxed);
-        would_skip = mNameIsSet && !new_name && !mNameTagForce && mNameTagGen == gen && (poll_now - mNameTagLastPoll) < period;
-        poll = poll_mode == 2 || !would_skip;
-        if (poll)
-        {
-            mNameTagGen = gen;
-        }
+        observers_added = true;
+        static NameTagMuteObserver mute_observer;
+        LLMuteList::getInstance()->addObserver(&mute_observer);
+        // the tracker owns its observers (its destructor deletes every one at exit): a static object here made it free a block that was never on the heap (heap corruption, 0xc0000374, at every exit since 2026-11-07)
+        LLAvatarTracker::instance().addObserver(new NameTagFriendObserver);
     }
+    // The tag's inputs are looked at when an event said they may have changed (the hooks of invalidateNameTagInputs, the mute and friend lists, clearNameTag), and otherwise on a slow sweep that
+    // catches what has no event (the colour from map marks and client tags, the missing parts, anything this list does not know): 2 s. Continuous inputs, the distance text and colour when their settings
+    // are on, and the viewer's own tag (the auto-response text comes from account settings), are looked at at most 0.1 s apart.
+    static LLCachedControl<bool> distance_color(gSavedSettings, "FSTagShowDistanceColors");
+    static LLCachedControl<bool> distance_text(gSavedSettings, "FSTagShowDistance");
+    const F64 period = (isSelf() || distance_color || distance_text) ? 0.1 : 2.0;
+    if (mNameTagLastPoll < 0.0)
+    {
+        mNameTagLastPoll = poll_now - 0.01 * (F64)(getID().mData[0] % 10);       // (first look: spread the avatars over the interval)
+    }
+    const U32 gen = sNameTagGen.load(std::memory_order_relaxed);
+    const bool poll = !(mNameIsSet && !new_name && !mNameTagForce && mNameTagGen == gen && (poll_now - mNameTagLastPoll) < period);
     if (poll)
     {
+        mNameTagGen = gen;
         mNameTagLastPoll = poll_now;
         mNameTagForce = false;
     }
-    static std::atomic<U64> polled{ 0 }, skipped{ 0 }, found_by_sweep{ 0 };
+    static std::atomic<U64> polled{ 0 }, skipped{ 0 };
     ++(poll ? polled : skipped);
-    if (poll_mode != 0 && ((polled + skipped) % 400000) == 0)
+    if (((polled + skipped) % 400000) == 0)
     {
-        RK_DIAG("NameTagPoll") << "name tag inputs looked at " << polled.load() << " times, left for later " << skipped.load() << "; rebuilds found only by the sweep (mode 2) " << found_by_sweep.load() << LL_ENDL;
+        RK_DIAG("NameTagPoll") << "name tag inputs looked at " << polled.load() << " times, left for later " << skipped.load() << LL_ENDL;
     }
     if (poll)
     {
@@ -5757,38 +5517,6 @@ void LLVOAvatar::idleUpdateNameTagText(bool new_name)
         || complexity != mNameArc
         || complexity_color != mNameArcColor)
     {
-        if (poll_mode == 2 && would_skip)
-        {
-            // (mode 2) a change no event flagged: which input moved (an input can be counted with others; "other" is a rebuild none of the listed inputs explains)
-            ++found_by_sweep;
-            static std::atomic<U64> by_input[12];
-            const bool title_changed = (!title && !mTitle.empty()) || (title && mTitle != title->getString());
-            const bool names_changed = !LLGridManager::instance().isInSecondLife() && (firstname->getString() != mNameFirstname || lastname->getString() != mNameLastname);
-            bool any = false;
-            auto count = [&](int k, bool moved) { if (moved) { ++by_input[k]; any = true; } };
-            count(0, is_away != mNameAway || is_do_not_disturb != mNameDoNotDisturb || is_autoresponse != mNameAutoResponse);
-            count(1, is_appearance != mNameAppearance);
-            count(2, is_muted != mNameMute);
-            count(3, is_friend != mNameFriend);
-            count(4, is_cloud != mNameCloud);
-            count(5, name_tag_color != mNameColor);
-            count(6, is_typing != mNameIsTyping);
-            count(7, distance_string != mDistanceString);
-            count(8, complexity != mNameArc || complexity_color != mNameArcColor);
-            count(9, title_changed);
-            count(10, names_changed);
-            if (!any)
-            {
-                ++by_input[11];
-            }
-            if (found_by_sweep % 200 == 1)
-            {
-                RK_DIAG("NameTagPoll") << "rebuilds no event flagged, so far " << found_by_sweep.load() << " by input: away/dnd/auto " << by_input[0].load() << ", appearance " << by_input[1].load() << ", mute " << by_input[2].load()
-                    << ", friend " << by_input[3].load() << ", missing parts " << by_input[4].load() << ", colour " << by_input[5].load() << ", typing " << by_input[6].load() << ", distance text " << by_input[7].load()
-                    << ", complexity " << by_input[8].load() << ", title " << by_input[9].load() << ", names " << by_input[10].load() << ", none of these " << by_input[11].load() << LL_ENDL;
-            }
-        }
-
         //WS: If we got a uuid and if we know if it's id_based or not, ask FSDATA for the other tagdata, before we display it.
         if (mClientTagData.has("uuid") && mClientTagData.has("id_based"))
         {
@@ -7021,7 +6749,6 @@ void LLVOAvatar::updateOrientation(LLAgent& agent, F32 speed, F32 delta_time)
 
             F32 root_roll, root_pitch, root_yaw;
             {
-                AvScope matrix_scope(AV_ORIENT_MATRIX);
                 LLQuaternion root_rotation = mRoot->getWorldMatrix().quaternion();
                 root_rotation.getEulerAngles(&root_roll, &root_pitch, &root_yaw);
             }
@@ -7095,13 +6822,14 @@ void LLVOAvatar::updateOrientation(LLAgent& agent, F32 speed, F32 delta_time)
 
             if (isSelf() && mTurning)
             {
-                if ((fwdDir % pelvisDir) * upDir > 0.f)
+                const U32 turn = (fwdDir % pelvisDir) * upDir > 0.f ? AGENT_CONTROL_TURN_RIGHT : AGENT_CONTROL_TURN_LEFT;
+                if (sBlendJobAvatar == this)
                 {
-                    gAgent.setControlFlags(AGENT_CONTROL_TURN_RIGHT);
+                    mDeferredTurnFlags |= turn;     // <FS> the agent's flags are not written from your job: the completion sets them, before the next agent update is sent
                 }
                 else
                 {
-                    gAgent.setControlFlags(AGENT_CONTROL_TURN_LEFT);
+                    gAgent.setControlFlags(turn);
                 }
             }
 
@@ -7210,8 +6938,12 @@ void LLVOAvatar::updateRootPositionAndRotation(LLAgent& agent, F32 speed, bool w
 
             // Initially put the pelvis at slaved position/mRotation
             // SL-315
-            mRoot->setWorldPosition( getPositionAgent() ); // first frame
-            mRoot->setWorldRotation( getRotation() );
+            // <FS> not for an animated object the batch has placed from its wearer already (place_animesh false): this would put its root back at the object for a frame
+            if (place_animesh || !isControlAvatar())
+            {
+                mRoot->setWorldPosition( getPositionAgent() ); // first frame
+                mRoot->setWorldRotation( getRotation() );
+            }
         }
 
         //--------------------------------------------------------------------
@@ -7230,7 +6962,7 @@ void LLVOAvatar::updateRootPositionAndRotation(LLAgent& agent, F32 speed, bool w
         LLVector3d root_pos;
         LLVector3d ground_under_pelvis;
 
-        if (isSelf())
+        if (isSelf() && sBlendJobAvatar != this)      // (in your own job updateCharacter has done it)
         {
             gAgent.setPositionAgent(getRenderPosition());
         }
@@ -7240,7 +6972,6 @@ void LLVOAvatar::updateRootPositionAndRotation(LLAgent& agent, F32 speed, bool w
 
         LLVector3 normal;
         {
-            AvScope height_scope(AV_ROOT_HEIGHT);
             resolveHeightGlobal(root_pos, ground_under_pelvis, normal);
         }
         F32 foot_to_ground = (F32) (root_pos.mdV[VZ] - mPelvisToFoot - ground_under_pelvis.mdV[VZ]);
@@ -7329,7 +7060,6 @@ void LLVOAvatar::updateRootPositionAndRotation(LLAgent& agent, F32 speed, bool w
         {
             // Rotation fixups for avatars in motion.
             // Skip for animated objects.
-            AvScope orient_scope(AV_ROOT_ORIENT);
             updateOrientation(agent, speed, delta_time);
         }
     }
@@ -7661,6 +7391,10 @@ unsigned char LLVOAvatar::pendingEvents(bool visible)
     {
         ev |= RKAvatarTable::EV_SKELETON;
     }
+    if (((getVisualParamWeight("male") > 0.5f) ? SEX_MALE : SEX_FEMALE) != getSex())
+    {
+        ev |= RKAvatarTable::EV_SEX;
+    }
     static LLCachedControl<bool> debug_av_appearance_message(gSavedSettings, "DebugAvatarAppearanceMessage");
     static LLCachedControl<bool> debug_av_composite_baked(gSavedSettings, "DebugAvatarCompositeBaked");
     static LLCachedControl<bool> debug_animated_objects(gSavedSettings, "DebugAnimatedObjects");      // (LLControlAvatar::updateDebugText adds its lines only with this on)
@@ -7672,32 +7406,39 @@ unsigned char LLVOAvatar::pendingEvents(bool visible)
 }
 
 // <FS> ownership map step B: what updateCharacter decided for itself when it got to the batch (RK_VK_ROOTJOB), decided here once with the rest of the frame's plan: the same conditions, in the same terms. The root
-// position and rotation only feed the pose job's world pass and read the terrain and the avatar's own fields, so they are made at the start of the avatar's pool job; the viewer's own avatar, animesh, UI avatars, special
-// render modes and an avatar with a parent (a seat: its transitions change what the job would read) keep the inline form. RK_VK_FRONTJOB (1 default, 0 = off): the avatar's idleUpdate moves (the drawable's damped move,
-// the object's velocity interpolation) are made in the same job, writing their shared effects (moved list, partition move, sort deltas, face stamps) to the avatar's ledger; only for an avatar with nothing pending
-// that the moves would order differently: no parent, not sitting, no attachment waiting for its drawable, no acceleration or angular velocity (the interpolation would change what updateCharacter reads first), and
-// a recent message from the simulator (the phase out of the interpolation looks at the circuit, a shared table).
+// position and rotation only feed the pose job's world pass and read the terrain, the avatar's own fields and a seat's world transform, so they are made at the start of the avatar's pool job; the viewer's own avatar,
+// UI avatars and special render modes keep the inline form. A sitter's job only reads its seat, and is launched after the object loop (blend_overlap_pushed): every write of a seat is made in that loop.
+// An animated object (control avatar): a rezzed one is placed on its object by its job, launched after the object loop (which moves the object and starts and stops its animations), its writes to the shared lists
+// kept in the avatar's ledger. A worn one is placed on the main thread from its wearer's finished pose (the batch's later wave, placeFromHost), and its moves stay on the main thread with that; the rest is its job's.
+// RK_VK_FRONTJOB (1 default, 0 = off): the avatar's idleUpdate moves (the drawable's damped move, the object's velocity interpolation) are made in the same job, writing their shared effects (moved list, partition
+// move, sort deltas, face stamps) to the avatar's ledger; not for an avatar on a seat: all of its moves write the seat, which others may sit on too (the seat is moved, and marking the sitter moved marks the seat,
+// LLPipeline::markMoved), so they stay on the main thread. (The acceleration and the phase out of the interpolation are no conditions: the speed is read in the job after the moves, and the phase out reads the
+// frame's circuit snapshot, LLViewerObject::takeCircuitSnapshot. An attachment waiting for its drawable is none either: lazyAttach runs on the main thread before the job is launched, and the transform it starts
+// the object with is written over by the object's own position at its first move, LLDrawable::updateXform.)
 void LLVOAvatar::planPoolJob(bool visible, bool& root_job, bool& front_job, signed char& can_defer)
 {
     root_job = front_job = false;
     can_defer = -1;
-    static const bool root_job_on = !getenv("RK_VK_ROOTJOB") || atoi(getenv("RK_VK_ROOTJOB")) != 0;
-    if (!(root_job_on && !gRKAvTimersOn && sMotionUpdateBatch && !isSelf() && !isControlAvatar() && !isUIAvatar() && mSpecialRenderMode == 0 && mRoot && !getParent()))
+    if (!(sMotionUpdateBatch && !isUIAvatar() && mSpecialRenderMode == 0 && mRoot))
     {
         return;
     }
-    if (!visible)
+    if (!visible && !isSelf())
     {
         root_job = true;        // (the hidden form is in the batch under the same conditions)
     }
     else
     {
         can_defer = canDeferMotionUpdate() ? 1 : 0;
-        root_job = can_defer == 1 && !mMotionController.isPaused();
+        root_job = can_defer == 1;      // (paused animations too: the job places the avatar and works out its skeleton without a pose blend)
     }
-    static const bool front_job_on = !getenv("RK_VK_FRONTJOB") || atoi(getenv("RK_VK_FRONTJOB")) != 0;
-    front_job = root_job && front_job_on && mDrawable.notNull() && !isSitting() && mPendingAttachment.empty() && getAcceleration().isExactlyZero() && getAngularVelocity().isExactlyZero()
-        && !interpolationPhaseOutDue(F64Seconds(LLFrameTimer::getElapsedSeconds()));
+    const bool worn_animesh = isControlAvatar() && static_cast<LLControlAvatar*>(this)->hostJobOwned();
+    // (not your own avatar: the agent is told where you are, on the main thread, from where its moves put it)
+    front_job = root_job && !isSelf() && mDrawable.notNull() && !getParent() && !worn_animesh;      // (a ground sit has no seat: its moves are its own)
+    if (front_job && !mPendingAttachment.empty() && rk_diag_on())
+    {
+        ++sFrontInJobPending;
+    }
 }
 
 
@@ -8127,7 +7868,6 @@ void LLVOAvatar::updateSitState()
 
 bool LLVOAvatar::updateCharacter(LLAgent &agent)
 {
-    AvScope char_total_scope(AV_CHAR_TOTAL);
     const U8 events = RKAvatarTable::events(this);        // <FS> ownership map step C: which handlers have something to do this frame
     if (events & RKAvatarTable::EV_DEBUG)
     {
@@ -8206,7 +7946,6 @@ bool LLVOAvatar::updateCharacter(LLAgent &agent)
     if (!needs_update && !isSelf())
     {
         rk_av_importance_ran(0);
-        AvScope early_scope(AV_CHAR_EARLY);
         updateMotions(LLCharacter::HIDDEN_UPDATE);
         return false;
     }
@@ -8216,6 +7955,22 @@ bool LLVOAvatar::updateCharacter(LLAgent &agent)
     // Handle transitions between regular rendering, jellydoll, or invisible.
     // Can trigger skeleton reset or animation changes
     //--------------------------------------------------------------------
+    // <FS> the sex change, before anything that picks motions by it (updateVisualParams would make it too, inside the pose job: it is made here first)
+    if (events & RKAvatarTable::EV_SEX)
+    {
+        updateSexChange();
+    }
+    else if (kEventsVerify)
+    {
+        const ESex sex = getSex();
+        updateSexChange();
+        ev_note(7, sex != getSex(), "sex change", this);
+    }
+    // <FS> the last frame of another avatar's appearance change is made here, before its job: finishing it can switch sex, which starts and stops animations
+    if (!isSelf() && mAppearanceAnimating && mAppearanceMorphTimer.getElapsedTimeF32() >= APPEARANCE_MORPH_TIME)
+    {
+        idleUpdateAppearanceAnimation();
+    }
     if (events & RKAvatarTable::EV_APPEARANCE)
     {
         updateOverallAppearance();
@@ -8253,9 +8008,11 @@ bool LLVOAvatar::updateCharacter(LLAgent &agent)
     //--------------------------------------------------------------------
     // create local variables in world coords for region position values
     //--------------------------------------------------------------------
-    // <FS> ownership map step C: for an avatar the row planned for the pool job with no event pending, the speed and the ground sit fact are made at the start of its job (runDeferredMotionBlend, mFactsInJob):
-    // they only feed the root update and the motions, which run there, and nothing on this thread reads them first
-    const bool facts_in_job = RKAvatarTable::rootJob(this) && events == 0;
+    // <FS> ownership map step C: for an avatar the row planned for the pool job, the speed is made at the start of its job (runDeferredMotionBlend, mSpeedInJob), after the moves the job makes first (the
+    // interpolation changes the velocity when there is an acceleration): it only feeds the root update and the motions, which run there, and nothing on this thread reads it. The ground sit fact is made there too
+    // when no event is pending (mFactsInJob: an event handler can start or stop motions first), here otherwise.
+    const bool speed_in_job = RKAvatarTable::rootJob(this);
+    const bool facts_in_job = speed_in_job && events == 0;
     F32 speed = 0.f;
     bool was_sit_ground_constrained = false;
     if (facts_in_job && kEventsVerify)
@@ -8265,12 +8022,15 @@ bool LLVOAvatar::updateCharacter(LLAgent &agent)
         mFactsExpectSpeed = v.length();
         mFactsExpectSit = isMotionActive(ANIM_AGENT_SIT_GROUND_CONSTRAINED);
     }
-    if (!facts_in_job)
+    if (!speed_in_job)
     {
-        RK_CPU_ZONE("av char: speed, sit fact");
+        RK_CPU_ZONE("av char: speed");
         LLVector3 xyVel = getVelocity();
         xyVel.mV[VZ] = 0.0f;
         speed = xyVel.length();
+    }
+    if (!facts_in_job)
+    {
         // remembering the value here prevents a display glitch if the
         // animation gets toggled during this update.
         was_sit_ground_constrained = isMotionActive(ANIM_AGENT_SIT_GROUND_CONSTRAINED);
@@ -8284,7 +8044,7 @@ bool LLVOAvatar::updateCharacter(LLAgent &agent)
     // --------------------------------------------------------------------
     // <FS> PLAN-avatars.md stage B3d (RK_VK_ROOTJOB: 1 default, 0 inline as before): an avatar that goes into the motion batch has its root position and rotation worked out at the start of its pool job, not here on the main
     // thread: the root only feeds the pose job's world pass (nothing between here and the batch reads it: begin and the hidden motion update do not), and it reads the terrain and writes the avatar's own fields.
-    // The viewer's own avatar, animesh, UI avatars, special render modes and an avatar sitting on an object keep the inline form.
+    // The viewer's own avatar, animesh, UI avatars and special render modes keep the inline form. (A sitter's job reads its seat and is launched after the object loop.)
     // (step B: decided once a frame with the rest of the avatar's plan, RKAvatarTable / LLVOAvatar::planPoolJob; the same conditions this block had)
     int can_defer_known = RKAvatarTable::canDefer(this);
     const bool root_in_job = RKAvatarTable::rootJob(this);
@@ -8315,15 +8075,19 @@ bool LLVOAvatar::updateCharacter(LLAgent &agent)
     }
     if (!root_in_job)
     {
-        AvScope root_scope(AV_CHAR_ROOT);
         updateRootPositionAndRotation(agent, speed, was_sit_ground_constrained, !worn_in_batch);
+    }
+    else if (isSelf() && !(isSitting() && getParent()))
+    {
+        // <FS> your own root is worked out in the job; telling the agent where you are (camera, region tracking, the position callbacks) is made here, as the root update made it
+        gAgent.setPositionAgent(getRenderPosition());
     }
 
     //-------------------------------------------------------------------------
     // Update character motions
     //-------------------------------------------------------------------------
     // store data relevant to motions
-    if (!facts_in_job)
+    if (!speed_in_job)
     {
         mSpeed = speed;
     }
@@ -8331,19 +8095,20 @@ bool LLVOAvatar::updateCharacter(LLAgent &agent)
     // update animations
     if (!visible && !isSelf()) // NOTE: never do a "hidden update" for self avatar as it interrupts controller processing
     {
-        AvScope hidden_scope(AV_CHAR_HIDDEN);
         updateMotions(LLCharacter::HIDDEN_UPDATE);
         if (sMotionUpdateBatch && mSpecialRenderMode == 0 && !isUIAvatar() && mRoot)
         {
             // <FS> nothing to blend, but the skeleton's world matrices still follow the root: worked out in the parallel batch, then the rest of the update completes
             mMotionUpdateDeferred = true;
             mDeferredMatricesOnly = true;
+            mAppearanceInJob = !isSelf() && mAppearanceAnimating;
             mDeferredSitGroundConstrained = was_sit_ground_constrained;
             mHoverDone = false;
             mDeferredVisible = visible;
             mRootInJob = root_in_job;
             mPostInJob = root_in_job;
             mDeferredSpeed = speed;
+            mSpeedInJob = speed_in_job;
             mFactsInJob = facts_in_job;
             { RK_CPU_ZONE("av char: push to the batch (and the job launch)"); pushMotionBatch(this); }
             return visible;
@@ -8355,79 +8120,40 @@ bool LLVOAvatar::updateCharacter(LLAgent &agent)
     }
     else if (can_defer_known >= 0 ? can_defer_known == 1 : canDeferMotionUpdate())
     {
-        // Serial part now; the pose blend runs later, possibly on a worker
-        // thread, and then completeDeferredMotionUpdate() finishes the frame.
-        bool began;
+        // <FS> one path for every avatar in the batch (the own one, paused and loading ones included): what only this thread can make comes first, when there is something of it; the rest of the motion
+        // update (clock, pausing, blend) is the pool job's, then completeDeferredMotionUpdate() finishes the frame
         {
-            AvScope begin_scope(AV_CHAR_BEGIN);
-            // <FS> ownership map step 1a (RK_VK_BEGINJOB: 1 default, 0 = as before): an avatar whose controller has nothing to load and is under the motion cap begins its motion update (the timing) in its own pool job;
-            // the others (a motion loading, over the cap, paused, the own avatar, an animesh) begin here as before. The timer the begin reads is the frame timer: the same value in the job.
-            static const bool begin_job_on = !getenv("RK_VK_BEGINJOB") || atoi(getenv("RK_VK_BEGINJOB")) != 0;
-            static std::atomic<U64> begins_job{ 0 }, begins_main_special{ 0 }, begins_main_busy{ 0 };
-            if (begin_job_on && !isSelf() && !isControlAvatar() && canBeginNormalMotionUpdateOnJob())
-            {
-                mBeginInJob = true;
-                began = true;
-                ++begins_job;
-            }
-            else
-            {
-                began = beginNormalMotionUpdate();
-                ++((begin_job_on && !isSelf() && !isControlAvatar()) ? begins_main_busy : begins_main_special);
-            }
-            if (rk_diag_on() && (begins_job + begins_main_special + begins_main_busy) % 200000 == 0)
-            {
-                RK_DIAG("BeginJob") << "motion begin: in the avatar's job " << begins_job.load() << ", on the main thread because a motion is loading / over the cap / paused " << begins_main_busy.load()
-                                    << ", on the main thread for the own avatar, an animesh or with the switch off " << begins_main_special.load() << LL_ENDL;
-            }
+            prepareMotionUpdate();
         }
-        if (began)
-        {
-            mMotionUpdateDeferred = true;
-            mDeferredSitGroundConstrained = was_sit_ground_constrained;
-            mHoverDone = false;
-            mDeferredVisible = visible;
-            mRootInJob = root_in_job;
-            mPostInJob = root_in_job;
-            mDeferredSpeed = speed;
-            mFactsInJob = facts_in_job;
-            { RK_CPU_ZONE("av char: push to the batch (and the job launch)"); pushMotionBatch(this); }
-            return visible;
-        }
+        mMotionUpdateDeferred = true;
+        mAppearanceInJob = !isSelf() && mAppearanceAnimating;
+        mDeferredSitGroundConstrained = was_sit_ground_constrained;
+        mHoverDone = false;
+        mDeferredVisible = visible;
+        mRootInJob = root_in_job;
+        mPostInJob = root_in_job;
+        mDeferredSpeed = speed;
+        mSpeedInJob = speed_in_job;
+        mFactsInJob = facts_in_job;
+        { RK_CPU_ZONE("av char: push to the batch (and the job launch)"); pushMotionBatch(this); }
+        return visible;
     }
     else
     {
         // Might be better to do HIDDEN_UPDATE if cloud
-        if (gRKAvTimersOn)
-        {
-            gRKAvStatCount[isSelf() ? AV_INL_SELF : (isControlAvatar() ? AV_INL_CONTROL : AV_INL_OTHER)]++;
-        }
-        AvScope inline_scope(AV_CHAR_INLINE);
         updateMotions(LLCharacter::NORMAL_UPDATE);
     }
 
-    if (root_in_job)
+    if (root_in_job || worn_in_batch)
     {
-        // (not expected: the avatar was going to join the batch and did not; the root is worked out now, late)
+        // (not expected: the avatar was going to join the batch, which places it, and did not)
         static std::atomic<U32> late{ 0 };
         if (++late <= 5)
         {
-            LL_WARNS("RootJob") << "an avatar planned for the root job did not join the motion batch; root worked out inline, late" << LL_ENDL;
+            LL_WARNS("RootJob") << "an avatar planned for the motion batch did not join it; not placed this frame" << (worn_in_batch ? " (worn animated object)" : "") << LL_ENDL;
         }
-        updateRootPositionAndRotation(agent, speed, was_sit_ground_constrained);
-    }
-    else if (worn_in_batch)
-    {
-        // (not expected: the animated object was going to join the batch and did not; placed now, late)
-        static std::atomic<U32> late{ 0 };
-        if (++late <= 5)
-        {
-            LL_WARNS("AnimRoot") << "an animated object worn by an avatar did not join the motion batch; placed from its host now, late" << LL_ENDL;
-        }
-        static_cast<LLControlAvatar*>(this)->placeFromHost();
     }
     {
-        AvScope post_scope(AV_CHAR_POST);
         updateCharacterPostMotion(was_sit_ground_constrained, visible, false);
     }
 
@@ -8449,12 +8175,8 @@ bool LLVOAvatar::canDeferMotionUpdate() const
     {
         return false;
     }
-
-    // A sex change makes updateVisualParams() start/stop motions, which loads
-    // assets and must stay on the main thread.
-    LLVOAvatar* self = const_cast<LLVOAvatar*>(this);
-    const ESex avatar_sex = (self->getVisualParamWeight("male") > 0.5f) ? SEX_MALE : SEX_FEMALE;
-    return getSex() == avatar_sex;
+    // <FS> (a sex change was a condition: it is an event now, made before the pose job: EV_SEX, updateSexChange)
+    return true;
 }
 
 //-----------------------------------------------------------------------------
@@ -8545,44 +8267,120 @@ void LLVOAvatar::applyGroundSitHoverInJob(bool try_flat)
 
 void LLVOAvatar::runDeferredMotionBlend()
 {
+    // <FS> while this runs, what your own avatar would send to the agent (ended motions, turning) is kept for the completion
+    struct JobMark
+    {
+        LLVOAvatar* const mSaved;
+        explicit JobMark(LLVOAvatar* avatar) : mSaved(sBlendJobAvatar) { sBlendJobAvatar = avatar; }
+        ~JobMark() { sBlendJobAvatar = mSaved; }
+    } job_mark(this);
     AvImpTimer imp_blend_timer(1, this);
     if (mFrontPending)
     {
         runFrontInJob();        // <FS> step B: the moves idleUpdate used to make first (planned by the row), before anything of the job reads the avatar's position
     }
-    if (mFactsInJob)
+    if (mSpeedInJob)
     {
-        // <FS> step C: what updateCharacter made for the avatars with no event pending (after the front moves: the velocity is the one it read)
-        mFactsInJob = false;
+        // <FS> step C: the speed updateCharacter made for every avatar the row planned a job for, read after the front moves: the interpolation of an avatar with an acceleration changes the velocity
+        mSpeedInJob = false;
         LLVector3 xyVel = getVelocity();
         xyVel.mV[VZ] = 0.0f;
         mSpeed = xyVel.length();
         mDeferredSpeed = mSpeed;
+    }
+    if (mFactsInJob)
+    {
+        // <FS> step C: the ground sit fact, for the avatars with no event pending (an event handler may start or stop motions before it is read)
+        mFactsInJob = false;
         mDeferredSitGroundConstrained = isMotionActive(ANIM_AGENT_SIT_GROUND_CONSTRAINED);
         if (kEventsVerify)
         {
-            ev_note(5, mSpeed != mFactsExpectSpeed || mDeferredSitGroundConstrained != mFactsExpectSit, "speed and sit fact", this);
+            // (the speed the check expects was read before the moves: with an acceleration the moves change it, so that case is not compared)
+            ev_note(5, (getAcceleration().isExactlyZero() && mSpeed != mFactsExpectSpeed) || mDeferredSitGroundConstrained != mFactsExpectSit, "speed and sit fact", this);
         }
     }
     if (mRootInJob)
     {
         // <FS> stage B3d: the root position and rotation, worked out here (see updateCharacter); the job's own thread, the avatar's own fields and joints
         mRootInJob = false;
-        updateRootPositionAndRotation(gAgent, mDeferredSpeed, mDeferredSitGroundConstrained);
-        if (!mDeferredMatricesOnly)
+        const bool animesh = isControlAvatar();
+        const bool worn = animesh && RKAvatarTable::wave(this) > 0;     // (worn: placed from the wearer before this job, on the main thread)
+        if (animesh && !worn)
         {
-            idleUpdateBelowWater();     // <FS> B3d: reads the position and the region's water height, writes mBelowWater (not the own avatar: it has no root job)
+            // <FS> a rezzed animated object is placed on its object here (matchVolumeTransform), which marks its drawable moved: the shared lists' writes go to the avatar's ledger, as the front moves' do
+            if (!mAttLedger) { mAttLedger = std::make_shared<AvJobLedger>(); }
+            AvJobLedger& led = *static_cast<AvJobLedger*>(mAttLedger.get());
+            if (!mLedgerPending)
+            {
+                led.mOps.clear();
+                led.mSort.clear();
+                led.mStamps.clear();
+            }
+            std::vector<LLPipeline::AvOp>* saved_av = LLPipeline::sAvSink;
+            std::vector<LLPipeline::SortDelta>* saved_sort = LLPipeline::sSortSink;
+            std::vector<LLFace::Ref>* saved_stamps = LLFace::sStampSink;
+            LLPipeline::sAvSink = &led.mOps;
+            LLPipeline::sSortSink = &led.mSort;
+            LLFace::sStampSink = &led.mStamps;
+            updateRootPositionAndRotation(gAgent, mDeferredSpeed, mDeferredSitGroundConstrained);
+            LLFace::sStampSink = saved_stamps;
+            LLPipeline::sAvSink = saved_av;
+            LLPipeline::sSortSink = saved_sort;
+            mLedgerPending = true;
+        }
+        else
+        {
+            updateRootPositionAndRotation(gAgent, mDeferredSpeed, mDeferredSitGroundConstrained, !worn);
+        }
+        if (animesh && rk_diag_on())
+        {
+            ++(worn ? sRootJobAnimeshWorn : sRootJobAnimesh);
+        }
+        if (!mDeferredMatricesOnly && !isSelf())
+        {
+            idleUpdateBelowWater();     // <FS> B3d: reads the position and the region's water height, writes mBelowWater (not your own avatar: crossing the water switches the AO, in the completion)
             mBelowWaterDone = true;
         }
-        static std::atomic<U64> in_job{ 0 };
-        if (++in_job % 200000 == 0)
+        if (rk_diag_on())
         {
-            RK_DIAG("RootJob") << "root position and rotation worked out in the avatar's pool job: " << in_job.load() << " so far" << LL_ENDL;
+            if (isSelf())
+            {
+                ++sRootJobSelf;
+            }
+            if (getParent())
+            {
+                ++sRootJobSeated;
+            }
+            else if (isSitting())
+            {
+                ++sRootJobGroundSit;
+            }
+        }
+        static std::atomic<U64> in_job{ 0 };
+        if (++in_job % 20000 == 0)      // (often enough for a quiet place with a few avatars)
+        {
+            RK_DIAG("RootJob") << "root position and rotation worked out in the avatar's pool job: " << in_job.load() << " so far; front moves made in the job " << sFrontInJob.load()
+                              << ", of them with an acceleration or an angular velocity " << sFrontInJobAccel.load() << "; planned with an attachment waiting " << sFrontInJobPending.load()
+                              << "; your own " << sRootJobSelf.load() << "; on a seat " << sRootJobSeated.load() << ", sitting on the ground " << sRootJobGroundSit.load()
+                              << "; animated objects rezzed " << sRootJobAnimesh.load() << ", worn " << sRootJobAnimeshWorn.load()
+                              << "; paused (no pose blend) " << sPausedInJob.load() << ", sex changes " << sSexChanges.load()
+                              << "; main thread motion steps " << LLMotionController::sMainSteps.load() << ", hidden motion updates made " << LLMotionController::sMinimalRun.load()
+                              << ", left out " << LLMotionController::sMinimalSkipped.load()
+                              << "; appearance steps in jobs " << sShapeInJob.load() << ", lip sync applied in jobs " << sLipInJob.load() << LL_ENDL;
         }
     }
     if (rk_av_imp_on())
     {
         rk_av_imp_motions(this, mMotionController.getActiveMotions().size());
+    }
+    if (mAppearanceInJob)
+    {
+        applyAppearanceStep();      // before the pose and the world pass: they use the new body
+        dirtyMesh();
+        if (rk_diag_on())
+        {
+            ++sShapeInJob;
+        }
     }
     if (mDeferredMatricesOnly)
     {
@@ -8598,15 +8396,16 @@ void LLVOAvatar::runDeferredMotionBlend()
         mPoseJobFrame.store((U32)LLFrameTimer::getFrameCount(), std::memory_order_release);
         return;
     }
-    if (mBeginInJob)
     {
-        mBeginInJob = false;
-        beginNormalMotionUpdate(true);      // <FS> step 1a: the timing of the controller, its own fields (updateCharacter planned it: nothing loading, under the cap)
+        if (beginNormalMotionUpdate(true))
+        {
+            finishNormalMotionUpdate();
+        }
+        else if (rk_diag_on())
+        {
+            ++sPausedInJob;     // paused: the job places the avatar and works out its skeleton with no pose blend
+        }
     }
-    LLVOAvatar* saved_job_avatar = sBlendJobAvatar;
-    sBlendJobAvatar = this;
-    finishNormalMotionUpdate();
-    sBlendJobAvatar = saved_job_avatar;
     if (mRoot)
     {
         AvImpTimer imp_world_timer(3, this);        // (region 3: the world pass at the end of the job)
@@ -8634,11 +8433,22 @@ void LLVOAvatar::postMotionInJob()
     {
         mNeedsSkin = true;
     }
-    // step 26: the name tag position (the camera, the water height and the avatar's own joints; the smoothing of its head offset is the avatar's own), used by the completion's voice visualizer and name tag
-    mHudNamePos = idleCalcNameTagPosition(mLastRootPos);
-    // step 27: the voice visualizer (the avatar's own visualizer object, the voice facts from the row; the morph reset when it stops speaking is the completion's)
-    idleUpdateVoiceVisualizer(RKAvatarTable::voiceShown(this), mHudNamePos);
-    mPostFactsInJob = true;
+    // your own avatar's are made by the completion: its voice indicator triggers gestures and clears the away state
+    if (!isSelf())
+    {
+        // step 26: the name tag position (the camera, the water height and the avatar's own joints; the smoothing of its head offset is the avatar's own), used by the completion's voice visualizer and name tag
+        mHudNamePos = idleCalcNameTagPosition(mLastRootPos);
+        // step 27: the voice visualizer (the avatar's own visualizer object, the voice facts from the row; the morph reset when it stops speaking is the completion's)
+        idleUpdateVoiceVisualizer(RKAvatarTable::voiceShown(this), mHudNamePos);
+        mPostFactsInJob = true;
+        // lip sync, after the visualizer as the completion had it: the avatar's own mouth morphs (the completion leaves both out)
+        applyLipSyncReset();
+        if (mDeferredVisible)
+        {
+            idleUpdateLipSync(RKAvatarTable::voiceShown(this));
+            mLipSyncInJob = true;
+        }
+    }
     static std::atomic<U64> in_job{ 0 };
     if (rk_diag_on() && ++in_job % 50000 == 0)
     {
@@ -8654,7 +8464,12 @@ void LLVOAvatar::completeDeferredMotionUpdate()
     }
     mMotionUpdateDeferred = false;
     mDeferredMatricesOnly = false;
-    mBeginInJob = false;        // (the job has run: it made the begin, or this avatar did not take that path)
+    if (isDead())
+    {
+        mAppearanceInJob = false;
+        mLipSyncInJob = false;
+    }
+    mSpeedInJob = false;
     mFactsInJob = false;
     const bool post_in_job = mPostInJob;      // (step 23: the job made the head offset and the footstep decision)
     mPostInJob = false;
@@ -8670,9 +8485,13 @@ void LLVOAvatar::completeDeferredMotionUpdate()
         return;
     }
 
-    AvScope done_scope(AV_DEFERRED_DONE);
     AvImpTimer imp_done_timer(2, this);
     { AvSelfScope self_scope(0, this); flushDeferredStopRequests(); }        // <FS> stage d: the motions the own avatar's blend stopped
+    if (mDeferredTurnFlags)
+    {
+        gAgent.setControlFlags(mDeferredTurnFlags);
+        mDeferredTurnFlags = 0;
+    }
     // (the blend job cleaned the skeleton's world matrices: the walk of updateCharacterPostMotion only runs when something dirtied a joint since)
     { AvSelfScope self_scope(1, this); RK_CPU_ZONE("av post: updateCharacterPostMotion"); updateCharacterPostMotion(mDeferredSitGroundConstrained, mDeferredVisible, post_in_job, LLJoint::sTouchSerial); }
     { AvSelfScope self_scope(2, this); idleUpdatePostCharacter(mDeferredDetailedUpdate); }
@@ -8715,11 +8534,9 @@ void LLVOAvatar::updateCharacterPostMotion(bool was_sit_ground_constrained, bool
     if (!post_in_job)
     {
         {
-            AvScope s(AV_PM_HEADOFFSET);
             updateHeadOffset();
         }
         {
-            AvScope s(AV_PM_FOOTSTEP);
             updateFootstepSounds();
         }
     }
@@ -8729,7 +8546,6 @@ void LLVOAvatar::updateCharacterPostMotion(bool was_sit_ground_constrained, bool
     // Update child joints as needed.
     if (clean_serial != LLJoint::sTouchSerial)
     {
-        AvScope s(AV_PM_MATRIX);
         walkWorldAfterPass(true);
     }
 
@@ -8986,9 +8802,8 @@ void LLVOAvatar::updateVisibility()
     static LLCachedControl<F32> near_distance(gSavedSettings, "RKImpostorNearDistance", 25.f);
     // <FS> hysteresis (the user 2026-11-20: avatars at the edge of the cap flipped between a live avatar and an impostor with every camera move or zoom: a snapshot pose some tenths of a second old, and no
     // shadow, because impostors cast none). An avatar that was a full avatar in the last frame counts as 3 m nearer, or 25 percent larger on screen, so two near equal neighbours do not trade places
-    // each frame; a challenger has to be clearly better. RK_VK_IMPHYST=0 turns it off.
-    static const bool hysteresis = !getenv("RK_VK_IMPHYST") || atoi(getenv("RK_VK_IMPHYST")) != 0;
-    const bool was_full = hysteresis && sLimitNonImpostors && mVisibilityRank >= 1 && mVisibilityRank <= sMaxNonImpostors;
+    // each frame; a challenger has to be clearly better.
+    const bool was_full = sLimitNonImpostors && mVisibilityRank >= 1 && mVisibilityRank <= sMaxNonImpostors;
     F32 preference = visible ? getPixelArea() * (was_full ? 1.25f : 1.f) : 0.f;
     if (visible && !isSelf() && near_distance > 0.f && mDrawable.notNull())
     {
@@ -9231,7 +9046,8 @@ U32 LLVOAvatar::renderTransparent(bool first_pass)
             }
             first_pass = false;
         }
-        if (isTextureVisible(TEX_HAIR_BAKED) && (getOverallAppearance() != AOA_JELLYDOLL))
+        // <FS> no system hair on a jellydoll or a blocked avatar: a blocked one counts as invisible, not as a jellydoll, and its picture is drawn without the alpha cut, so even clear hair left a black shape
+        if (isTextureVisible(TEX_HAIR_BAKED) && (getOverallAppearance() == AOA_NORMAL))
         {
             LLViewerJoint* hair_mesh = getViewerJoint(MESH_ID_HAIR);
             if (hair_mesh)
@@ -11156,11 +10972,12 @@ void LLVOAvatar::initAttachmentPoints(bool ignore_hud_joints)
 //-----------------------------------------------------------------------------
 // updateVisualParams()
 //-----------------------------------------------------------------------------
-void LLVOAvatar::updateVisualParams()
+void LLVOAvatar::updateSexChange()
 {
     ESex avatar_sex = (getVisualParamWeight("male") > 0.5f) ? SEX_MALE : SEX_FEMALE;
     if (getSex() != avatar_sex)
     {
+        ++sSexChanges;
         if (mIsSitting && findMotion(avatar_sex == SEX_MALE ? ANIM_AGENT_SIT_FEMALE : ANIM_AGENT_SIT) != NULL)
         {
             // In some cases of gender change server changes sit motion with motion message,
@@ -11178,6 +10995,11 @@ void LLVOAvatar::updateVisualParams()
             setSex(avatar_sex);
         }
     }
+}
+
+void LLVOAvatar::updateVisualParams()
+{
+    updateSexChange();
 
     LLCharacter::updateVisualParams();
 
@@ -14572,18 +14394,11 @@ void LLVOAvatar::flatPalette(LLMatrix4a* mat, S32 count, const LLMeshSkinInfo* s
     rk_flat_report();
 }
 
-// <FS> PLAN-avatars.md stage B3a: RK_VK_PALJOB 1 (default) the palettes are rebuilt by a pool job per avatar after the frame's completions, 0 only on request, 2 job and compared with a rebuild at the first request
-static int rk_paljob_mode()
-{
-    static const int mode = getenv("RK_VK_PALJOB") ? atoi(getenv("RK_VK_PALJOB")) : 1;
-    return mode;
-}
-
 namespace
 {
 // RK_VK_PALTIME=1: where the palette time goes. 0 built on request, 1 built by the job; per frame: builds, build time (all threads), time waiting for the global palette lock, hits
 std::atomic<U64> sPalBuildNs[2], sPalBuilds[2], sPalWaitNs{ 0 }, sPalRequests2{ 0 }, sPalHits{ 0 }, sPalJobWallNs{ 0 }, sPalJobRuns{ 0 };
-std::atomic<U64> sPalCompared{ 0 }, sPalDiffer{ 0 }, sPalSkippedUninit{ 0 }, sPalStaleByTouch{ 0 }, sPalDifferUntouched{ 0 };
+std::atomic<U64> sPalSkippedUninit{ 0 }, sPalStaleByTouch{ 0 };
 std::atomic<U32> sPalJobTouchSerial{ 0 };       // LLJoint::sTouchSerial when the palette jobs of the last batch were done: a joint touched after that makes the job's palettes suspect for the frame
 std::atomic<U32> sPalTimeLast{ 0 };
 bool rk_paltime_on()
@@ -14604,8 +14419,7 @@ void rk_paltime_report()
         RK_DIAG("PalTime") << "palettes a frame over " << (U32)frames << " frames: requests " << sPalRequests2.exchange(0) / frames << " (hits " << sPalHits.exchange(0) / frames << "); built on request " << sPalBuilds[0].load() / frames
             << " in " << sPalBuildNs[0].exchange(0) / 1.0e6 / frames << " ms (all threads), built by the job " << sPalBuilds[1].load() / frames << " in " << sPalBuildNs[1].exchange(0) / 1.0e6 / frames
             << " ms (all threads), job wall " << sPalJobWallNs.exchange(0) / 1.0e6 / frames << " ms; waiting for the global palette lock " << sPalWaitNs.exchange(0) / 1.0e6 / frames
-            << " ms (all threads); job palettes rebuilt at the request because a joint was touched after the job " << sPalStaleByTouch.exchange(0) / frames << " a frame; job palettes compared with a rebuild " << sPalCompared.load()
-            << ", different " << sPalDiffer.load() << " (of them with no joint touched after the job: " << sPalDifferUntouched.load() << "), entries skipped (skin joint numbers not initialised) " << sPalSkippedUninit.load() << LL_ENDL;
+            << " ms (all threads); job palettes rebuilt at the request because a joint was touched after the job " << sPalStaleByTouch.exchange(0) / frames << " a frame; entries skipped (skin joint numbers not initialised) " << sPalSkippedUninit.load() << LL_ENDL;
         sPalBuilds[0] = sPalBuilds[1] = 0;
     }
 }
@@ -14666,30 +14480,6 @@ const LLVOAvatar::MatrixPaletteCache& LLVOAvatar::updateSkinInfoMatrixPalette(co
         {
             ++sPalHits;
             rk_paltime_report();
-        }
-        if (entry.mJobFor == gFrameCount && rk_paljob_mode() == 2 && !entry.mJobChecked && entry.mSkin.notNull())
-        {
-            // compare mode: the palette the job built against a rebuild now, bit for bit (matrices, as B0)
-            entry.mJobChecked = true;
-            const U32 count = LLSkinningUtil::getMeshJointCount(skin);
-            LLMeshSkinInfo::matrix_list_t scratch(count);
-            if (mFlatSkel)
-            {
-                mFlatSkel->mFrame = ~0u;
-            }
-            flatPalette(scratch.data(), (S32)count, skin);
-            ++sPalCompared;
-            if (scratch.size() != entry.mMatrixPalette.size() || memcmp(scratch.data(), entry.mMatrixPalette.data(), sizeof(LLMatrix4a) * (size_t)count) != 0)
-            {
-                ++sPalDifferUntouched;      // (the touch serial is unchanged since the job: nothing the serial sees explains it)
-                if (++sPalDiffer <= 8)
-                {
-                    U32 first = 0;
-                    for (; first < count && first < entry.mMatrixPalette.size() && memcmp(&scratch[first], &entry.mMatrixPalette[first], sizeof(LLMatrix4a)) == 0; ++first) {}
-                    LL_WARNS("PalTime") << "job palette differs from a rebuild: avatar " << getFullname() << (isSelf() ? " (own)" : "") << (isControlAvatar() ? " (animated object)" : "") << (isSitting() ? " (sitting)" : "") << ", skin " << hash << ", " << count
-                        << " joints, first different joint " << first << LL_ENDL;
-                }
-            }
         }
         // the first request of the frame has decided: the entry is frozen for the frame, every later consumer (the shadow cascades, the main view, the velocity pass) gets this very palette. (Walking shadow glitch of
         // 2026-11-07: a guard that rebuilt on a later request gave the cascades the job's palette and the main view a newer one, a frame apart)
@@ -14984,64 +14774,9 @@ const F32* LLVOAvatar::flatWorld(S32 joint_num) const
 }
 
 // the pool job of one avatar (after the completions of the frame): rebuilds the palettes it had asked for in the last rendered frame, for the frame about to be rendered
-// <FS> PLAN-avatars-100.md D3 (palettes made on the GPU), stage 3a, RK_VK_PALGPU=1 (default off until the switch of 3c): what the GPU needs to make the palettes the jobs make, collected by the palette
-// jobs (pool threads, under one mutex) and sent by the main thread after them (the record queue is not for pool threads): skin blocks (kind 44) first, then the frame's entries and world arrays (kind 45).
-// Nothing reads it yet (stage 3b). rkvkpalettegpu.h has the layouts.
-static_assert(RKVkPaletteGpu::kJoints == LL_CHARACTER_MAX_ANIMATED_JOINTS, "the palette records carry one matrix per joint number");
-namespace
-{
-bool rk_palgpu_on()
-{
-    static const bool on = getenv("RK_VK_PALGPU") && atoi(getenv("RK_VK_PALGPU")) != 0;
-    return on;
-}
-struct PalGpuPendingSkin
-{
-    RKVkPaletteGpu::BuildEntry mKey = {};       // (only mSkin, mSkinHash and mCount are used)
-    std::vector<U8> mBlob;
-};
-struct PalGpuAccum
-{
-    std::mutex mMutex;
-    std::unordered_set<U64> mSkinsKnown;                    // keys (handle << 32 | hash) already sent or pending
-    std::vector<PalGpuPendingSkin> mPendingSkins;
-    std::vector<RKVkPaletteGpu::BuildEntry> mEntries;
-    std::vector<RKVkPaletteGpu::AvatarRec> mAvatars;
-    std::vector<F32> mWorlds;
-    U64 mFlushes = 0, mSkinsSent = 0;
-} sPalGpu;
-}
-
-// a pool thread, once per entry built by a palette job: the skin's block is queued the first time (the skin is initialised: its joint numbers are known)
-static void rk_palgpu_note_skin(const LLMeshSkinInfo* skin, U32 count)
-{
-    const U32 handle = skin->getRenderHandle();
-    const U64 key = ((U64)handle << 32) | (U32)skin->mHash;
-    {
-        std::lock_guard<std::mutex> lock(sPalGpu.mMutex);
-        if (!sPalGpu.mSkinsKnown.insert(key).second)
-        {
-            return;
-        }
-    }
-    PalGpuPendingSkin pending;
-    pending.mKey.mSkin = handle;
-    pending.mKey.mSkinHash = (U32)skin->mHash;
-    pending.mKey.mCount = count;
-    pending.mBlob.resize((size_t)count * (16 * sizeof(F32) + sizeof(S32)));
-    memcpy(pending.mBlob.data(), &skin->mInvBindMatrix[0], (size_t)count * 16 * sizeof(F32));
-    memcpy(pending.mBlob.data() + (size_t)count * 16 * sizeof(F32), skin->mJointNums.data(), (size_t)count * sizeof(S32));
-    std::lock_guard<std::mutex> lock(sPalGpu.mMutex);
-    sPalGpu.mPendingSkins.push_back(std::move(pending));
-}
-
-// a pool thread, once per avatar after its entries: the avatar's record and its world arrays join the frame
-static void rk_palgpu_add_avatar(const RKFlatSkeleton* flat, std::vector<RKVkPaletteGpu::BuildEntry>& entries, bool any_relative);
-
 void LLVOAvatar::buildPalettesInJob()
 {
-    const int mode = rk_paljob_mode();
-    if (mode == 0 || isDead() || mMatrixPaletteCache.empty())
+    if (isDead() || mMatrixPaletteCache.empty())
     {
         return;
     }
@@ -15079,8 +14814,6 @@ void LLVOAvatar::buildPalettesInJob()
             mFlatSkel->mFrame = ~0u;
         }
     }
-    std::vector<RKVkPaletteGpu::BuildEntry> palgpu_entries;        // (D3 stage 3a)
-    bool palgpu_relative = false;
     for (auto& kv : mMatrixPaletteCache)
     {
         MatrixPaletteCache& entry = kv.second;
@@ -15097,7 +14830,6 @@ void LLVOAvatar::buildPalettesInJob()
         }
         const bool again = entry.mFrame == target;
         const U64 t0 = timed ? rk_pal_now() : 0;
-        const U64 palgpu_prev_slot = entry.mListSlot.load(std::memory_order_acquire);        // (D3 stage 3a: the palette of the frame before sits where this says; the build resets it)
         buildPaletteEntry(entry, skin, target, true, !again);
         {
             // <FS> P1 step 2: the palette goes straight into the coming frame's arena (the request at render time finds the slot stamped: no copy under the list's mutex)
@@ -15109,29 +14841,7 @@ void LLVOAvatar::buildPalettesInJob()
                 entry.mListSlot.store(((U64)target << 32) | at, std::memory_order_release);
             }
         }
-        if (rk_palgpu_on() && mFlatSkel)
-        {
-            const U32 count = (U32)LLSkinningUtil::getMeshJointCount(skin);
-            if (count && count <= RKVkPaletteGpu::kJoints)
-            {
-                rk_palgpu_note_skin(skin, count);
-                RKVkPaletteGpu::BuildEntry e = {};
-                e.mSkin = skin->getRenderHandle();
-                e.mSkinHash = (U32)skin->mHash;
-                e.mCount = count;
-                const U64 slot = entry.mListSlot.load(std::memory_order_acquire);
-                e.mOutFloat = (U32)(slot >> 32) == target ? (U32)slot : RKVkPaletteGpu::kNone;
-                e.mPrevFrame = entry.mHasPrev && (U32)(palgpu_prev_slot >> 32) == target - 1 ? target - 1 : RKVkPaletteGpu::kNone;
-                e.mPrevFloat = e.mPrevFrame != RKVkPaletteGpu::kNone ? (U32)palgpu_prev_slot : RKVkPaletteGpu::kNone;
-                e.mRelative = entry.mRebased ? 1 : 0;
-                e.mScale = rk_palette_moving_scale(getRenderPosition());
-                e.mFlags = entry.mHasPrev && e.mPrevFrame == RKVkPaletteGpu::kNone ? RKVkPaletteGpu::kFlagSkipPrev : 0;
-                palgpu_entries.push_back(e);
-                palgpu_relative = palgpu_relative || entry.mRebased;
-            }
-        }
         entry.mJobFor = target;
-        entry.mJobChecked = false;
         if (timed)
         {
             sPalBuildNs[1] += rk_pal_now() - t0;
@@ -15164,106 +14874,11 @@ void LLVOAvatar::buildPalettesInJob()
             RK_DIAG("PalTrim") << dropped << " palette entries not asked for in 1800 frames dropped, " << mMatrixPaletteCache.size() << " kept" << LL_ENDL;
         }
     }
-    if (!palgpu_entries.empty() && mFlatSkel)
-    {
-        rk_palgpu_add_avatar(mFlatSkel.get(), palgpu_entries, palgpu_relative);
-    }
     if (mFlatSkel)
     {
         mFlatSkel->mFrame = ~0u;            // (the render's own palette requests fill it again at their frame)
         mFlatSkel->mFromJob = false;
     }
-}
-
-// <FS> D3 stage 3a: the avatar's world matrices are copied while the pass is still in the array (the line above lets the render's own requests fill it again)
-static void rk_palgpu_add_avatar(const RKFlatSkeleton* flat, std::vector<RKVkPaletteGpu::BuildEntry>& entries, bool any_relative)
-{
-    using namespace RKVkPaletteGpu;
-    if (flat->mWorld.size() != kJoints || (any_relative && flat->mRelWorld.size() != kJoints))
-    {
-        return;
-    }
-    std::lock_guard<std::mutex> lock(sPalGpu.mMutex);
-    AvatarRec rec;
-    rec.mWorldFloat = (U32)sPalGpu.mWorlds.size();
-    const F32* world = (const F32*)flat->mWorld.data();
-    sPalGpu.mWorlds.insert(sPalGpu.mWorlds.end(), world, world + (size_t)kJoints * 16);
-    rec.mRelFloat = kNone;
-    if (any_relative)
-    {
-        rec.mRelFloat = (U32)sPalGpu.mWorlds.size();
-        const F32* rel = (const F32*)flat->mRelWorld.data();
-        sPalGpu.mWorlds.insert(sPalGpu.mWorlds.end(), rel, rel + (size_t)kJoints * 16);
-    }
-    const U32 index = (U32)sPalGpu.mAvatars.size();
-    sPalGpu.mAvatars.push_back(rec);
-    for (BuildEntry& e : entries)
-    {
-        e.mAvatar = index;
-        sPalGpu.mEntries.push_back(e);
-    }
-}
-
-// the main thread, after the palette jobs joined: the pending skin blocks, then the frame's record
-void LLVOAvatar::sPalGpuFlush(U32 frame)
-{
-    using namespace RKVkPaletteGpu;
-    if (!rk_palgpu_on() || !RKVkBridge::shadowPacketsAvailable())
-    {
-        return;
-    }
-    std::vector<PalGpuPendingSkin> skins;
-    std::vector<BuildEntry> entries;
-    std::vector<AvatarRec> avatars;
-    std::vector<F32> worlds;
-    {
-        std::lock_guard<std::mutex> lock(sPalGpu.mMutex);
-        skins.swap(sPalGpu.mPendingSkins);
-        entries.swap(sPalGpu.mEntries);
-        avatars.swap(sPalGpu.mAvatars);
-        worlds.swap(sPalGpu.mWorlds);
-    }
-    for (PalGpuPendingSkin& s : skins)
-    {
-        RKVkBridge::ShadowPacketsHeader h;
-        h.mKind = kKindSkin;
-        h.mFragment = s.mKey.mSkin;
-        h.mPass = s.mKey.mSkinHash;
-        h.mEntries = s.mKey.mCount;
-        RKVkBridge::shadowPackets(h, s.mBlob.data(), s.mBlob.size());
-        ++sPalGpu.mSkinsSent;
-    }
-    if (entries.empty())
-    {
-        return;
-    }
-    const RKRigAnchor rig = rk_rig_anchor(frame);
-    FrameHeader fh = {};
-    fh.mAnchor[0] = rig.mA[0];
-    fh.mAnchor[1] = rig.mA[1];
-    fh.mAnchor[2] = rig.mA[2];
-    fh.mAnchorActive = rig.mActive ? 1 : 0;
-    fh.mEntries = (U32)entries.size();
-    fh.mAvatars = (U32)avatars.size();
-    fh.mArena = RKVkBridge::paletteArenaIndexOf(frame);
-    fh.mPrevArena = RKVkBridge::paletteArenaIndexOf(frame - 1);
-    std::vector<U8> blob(sizeof(FrameHeader) + entries.size() * sizeof(BuildEntry) + avatars.size() * sizeof(AvatarRec) + worlds.size() * sizeof(F32));
-    U8* at = blob.data();
-    memcpy(at, &fh, sizeof(fh));
-    at += sizeof(fh);
-    memcpy(at, entries.data(), entries.size() * sizeof(BuildEntry));
-    at += entries.size() * sizeof(BuildEntry);
-    memcpy(at, avatars.data(), avatars.size() * sizeof(AvatarRec));
-    at += avatars.size() * sizeof(AvatarRec);
-    memcpy(at, worlds.data(), worlds.size() * sizeof(F32));
-    RKVkBridge::ShadowPacketsHeader h;
-    h.mKind = kKindBuild;
-    h.mPass = frame;
-    h.mEntries = fh.mEntries;
-    h.mMatrices = fh.mAvatars;
-    h.mPaletteFloats = (U32)worlds.size();
-    RKVkBridge::shadowPackets(h, blob.data(), blob.size());
-    ++sPalGpu.mFlushes;
 }
 
 // <FS> PLAN-avatars-100.md D4 step 0 (RK_VK_DIAG): the sharing of rigged meshes in a crowd. Every avatar keeps one palette entry per skin it wears (mMatrixPaletteCache: the skin names the mesh asset and
@@ -16274,7 +15889,6 @@ void LLVOAvatar::cullAvatarsByPixelArea()
     static U32 flips = 0, flips_rank = 0, ranked_sum = 0, rank_frames = 0;
     static F64 flips_since = 0.0;
     std::unordered_map<const LLCharacter*, U8> now_full_map;
-    static const bool impvis_mvisible = !getenv("RK_VK_IMPVIS") || atoi(getenv("RK_VK_IMPVIS")) != 0;
     U32 rank = 2; // Rank 1 is reserved for self.
     for (LLCharacter* character : LLCharacter::sInstances)
     {
@@ -16297,7 +15911,7 @@ void LLVOAvatar::cullAvatarsByPixelArea()
         // in a still London crowd of 90, run imp-off 2026-11-20). RK_VK_IMPVIS=0 restores the strict test.
         // an animated object (control avatar) never gets an appearance message, so its mVisible is always false: it ranks by the recently visible rule updateVisibility starts from (otherwise it took the impostor rank
         // and a translucent one blinked as its snapshot refreshed: the user 2026-11-20, home)
-        else if (inst->mDrawable.notNull() && (impvis_mvisible ? (inst->mVisible || (inst->isControlAvatar() && (inst->mDrawable->isRecentlyVisible() || inst->ownerListedRecently()))) : inst->mDrawable->isVisible()))
+        else if (inst->mDrawable.notNull() && (inst->mVisible || (inst->isControlAvatar() && (inst->mDrawable->isRecentlyVisible() || inst->ownerListedRecently()))))
         {
             inst->setVisibilityRank(rank++);
         }
@@ -16308,7 +15922,7 @@ void LLVOAvatar::cullAvatarsByPixelArea()
 
         if (!inst->isSelf() && sLimitNonImpostors)
         {
-            const bool visible_now = inst->mDrawable.notNull() && (impvis_mvisible ? (inst->mVisible || (inst->isControlAvatar() && (inst->mDrawable->isRecentlyVisible() || inst->ownerListedRecently()))) : inst->mDrawable->isVisible());
+            const bool visible_now = inst->mDrawable.notNull() && (inst->mVisible || (inst->isControlAvatar() && (inst->mDrawable->isRecentlyVisible() || inst->ownerListedRecently())));
             const U8 state = (inst->mVisibilityRank <= sMaxNonImpostors ? 1 : 0) | (visible_now ? 2 : 0);
             now_full_map[character] = state;
             const auto before = was_full_map.find(character);
@@ -16329,8 +15943,7 @@ void LLVOAvatar::cullAvatarsByPixelArea()
     {
         const F64 span = gFrameTimeSeconds - flips_since;
         LL_INFOS("AvImpostor") << "avatar full/impostor flips in the last " << (S32)span << " s: " << flips << " (" << flips_rank << " with the avatar visible in both frames, the rest by a change of the visible flag), "
-                               << flips / span << " per s; avatars ranked per frame " << (rank_frames ? (F32)ranked_sum / rank_frames : 0.f) << ", cap " << sMaxNonImpostors << ", hysteresis "
-                               << ((!getenv("RK_VK_IMPHYST") || atoi(getenv("RK_VK_IMPHYST")) != 0) ? "on" : "off") << ", rank visibility test " << (impvis_mvisible ? "mVisible" : "strict isVisible") << LL_ENDL;
+                               << flips / span << " per s; avatars ranked per frame " << (rank_frames ? (F32)ranked_sum / rank_frames : 0.f) << ", cap " << sMaxNonImpostors << LL_ENDL;
         flips = 0;
         flips_rank = 0;
         ranked_sum = 0;

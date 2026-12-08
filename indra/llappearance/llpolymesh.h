@@ -29,6 +29,7 @@
 
 #include <string>
 #include <map>
+#include <vector>
 #include "llstl.h"
 
 #include "v3math.h"
@@ -178,6 +179,10 @@ public:
     // This should only be called once you know there are no outstanding
     // references to these objects.  Generally, upon exit of the application.
     static void freeAllMeshes();
+
+    // <FS> loads the meshes on a background thread (each a name and the name of the mesh it is a level of detail of, or none) and puts them in the table on the main loop. They are
+    // dropped if a mesh has been loaded the ordinary way meanwhile
+    static void loadAhead(const std::vector<std::pair<std::string, std::string>>& meshes);
 
     //--------------------------------------------------------------------
     // Transform Data Access

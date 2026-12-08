@@ -40,6 +40,7 @@
 #include "lldir.h"
 #include "llvolume.h"
 #include "llendianswizzle.h"
+#include "workqueue.h"
 
 
 #define HEADER_ASCII "Linden Mesh 1.0"
@@ -862,6 +863,64 @@ LLPolyMesh *LLPolyMesh::getMesh(const std::string &name, LLPolyMesh* reference_m
         sGlobalSharedMeshList[name] = poly_mesh->mSharedData;
 
         return poly_mesh;
+}
+
+//-----------------------------------------------------------------------------
+// LLPolyMesh::loadAhead()
+//-----------------------------------------------------------------------------
+void LLPolyMesh::loadAhead(const std::vector<std::pair<std::string, std::string>>& meshes)
+{
+    LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop");
+    LL::WorkQueue::ptr_t general_queue = LL::WorkQueue::getInstance("General");
+    if (!sGlobalSharedMeshList.empty() || !main_queue || !general_queue)
+    {
+        return;
+    }
+    typedef std::vector<std::pair<std::string, LLPolyMeshSharedData*>> built_t;
+    auto work = [meshes]()
+    {
+        built_t built;
+        std::map<std::string, LLPolyMeshSharedData*> by_name;
+        for (const auto& [name, reference] : meshes)
+        {
+            if (by_name.count(name) || (!reference.empty() && !by_name.count(reference)))
+            {
+                continue;
+            }
+            LLPolyMeshSharedData* data = new LLPolyMeshSharedData();
+            if (!reference.empty())
+            {
+                data->setupLOD(by_name[reference]);
+            }
+            if (!data->loadMesh(gDirUtilp->getExpandedFilename(LL_PATH_CHARACTER, name)))
+            {
+                delete data;
+                continue;
+            }
+            by_name[name] = data;
+            built.emplace_back(name, data);
+        }
+        return built;
+    };
+    auto done = [](built_t built)
+    {
+        // all or nothing: a level of detail points into the mesh it was built from
+        if (sGlobalSharedMeshList.empty())
+        {
+            for (const auto& [name, data] : built)
+            {
+                sGlobalSharedMeshList[name] = data;
+            }
+        }
+        else
+        {
+            for (auto it = built.rbegin(); it != built.rend(); ++it)
+            {
+                delete it->second;
+            }
+        }
+    };
+    main_queue->postTo(general_queue, decltype(work)(work), decltype(done)(done));
 }
 
 //-----------------------------------------------------------------------------

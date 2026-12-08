@@ -30,6 +30,7 @@
 //-----------------------------------------------------------------------------
 // Header files
 //-----------------------------------------------------------------------------
+#include <atomic>
 #include <string>
 #include <map>
 #include <deque>
@@ -140,10 +141,12 @@ public:
     // beginUpdateMotions() does the timing, motion loading and purging, and
     // must run on the main thread. It returns true if finishUpdateMotions()
     // still has to be called to update and blend the active motions.
-    // <FS> 2026-11-28 (ownership map, step 1a): on_job: the begin is made inside the character's own pool job. It is only the timing and the joint signature reset then: the purge and the loading of
-    // motions (asset requests, the motion registry) are left out, which is right when canBeginOnJob() held when the job was planned (nothing loading, under the cap: both would have done nothing).
+    // <FS> on_job: the begin is made inside the character's own pool job: the clock, the joint signatures and the paused motions only. What touches shared state (finished loads, asset requests, the motion
+    // registry) or removes instances is mainThreadStep()'s, made on the main thread before the job; it does nothing when nothing is loading and the loaded motions are under the cap.
     bool beginUpdateMotions(bool force_update = false, bool on_job = false);
-    bool canBeginOnJob() const;
+    void mainThreadStep();
+    // counts for the diagnostic line: main thread steps with something to do, minimal updates made and left out
+    static std::atomic<U64> sMainSteps, sMinimalRun, sMinimalSkipped;
     void finishUpdateMotions();
 
     // true if the blend phase may be deferred (no time quantization in use)
@@ -211,6 +214,10 @@ protected:
     void updateIdleActiveMotions();
     void purgeExcessMotions();
     void deactivateStoppedMotions();
+    // <FS> false: only motions that run on unchanged (looping ones): a minimal update has nothing to load, retire or end
+    bool somethingInProgress() const;
+    // <FS> catches the clock up after minimal updates were left out, before anything stamps or reads times
+    void syncClock();
 
 protected:
     F32                 mTimeFactor;            // 1.f for normal speed
@@ -243,6 +250,7 @@ protected:
     F32                 mLastTime;
     bool                mHasRunOnce;
     bool                mPaused;
+    bool                mClockBehind = false;
     S32                 mPausedFrame;
     F32                 mTimeStep;
     S32                 mTimeStepCount;

@@ -32,7 +32,8 @@
 
 #include "llviewerprecompiledheaders.h" // Precompiled headers
 
-#include "llfloateruipreview.h"         // Own header
+#include "llfloateruipreview.h"
+#include "rkreadahead.h"         // Own header
 
 // Internal utility
 #include "lldiriterator.h"
@@ -829,6 +830,7 @@ void LLFloaterUIPreview::onClickSaveAll(S32 caller_id)
 // otherwise, we get an infinite loop as the live file keeps recreating itself.  That means this function is generally called twice.
 void LLFloaterUIPreview::displayFloater(bool click, S32 ID)
 {
+    RKReadAhead::dropKept();      // <FS> a preview shows the file as it is on disk now
     // Convince UI that we're in a different language (the one selected on the drop-down menu)
     LLLocalizationResetForcer reset_forcer(this, ID);                       // save old language in reset forcer object (to be reset upon destruction when it falls out of scope)
 

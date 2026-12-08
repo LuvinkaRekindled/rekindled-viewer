@@ -23,6 +23,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 #include "llautoreplace.h"
 #include "llsdserialize.h"
 #include "llboost.h"
@@ -165,6 +166,7 @@ void LLAutoReplace::initSingleton()
 
 void LLAutoReplace::loadFromSettings()
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::string filename=getUserSettingsFileName();
     if (filename.empty())
     {
@@ -234,8 +236,7 @@ void LLAutoReplace::loadFromSettings()
 void LLAutoReplace::saveToUserSettings()
 {
     std::string filename=getUserSettingsFileName();
-    llofstream file;
-    file.open(filename.c_str());
+    RKQueuedFile file(filename);
     LLSDSerialize::toPrettyXML(mSettings.asLLSD(), file);
     file.close();
     LL_INFOS("AutoReplace") << "settings saved to '" << filename << "'" << LL_ENDL;

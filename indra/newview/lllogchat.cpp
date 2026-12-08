@@ -30,6 +30,11 @@
 #include "llagentui.h"
 #include "llavatarnamecache.h"
 #include "lllogchat.h"
+#include "rkdiskqueue.h"
+#include "rkreadahead.h"
+#include "workqueue.h"
+#include <mutex>
+#include <set>
 #include "llregex.h"
 #include "lltrans.h"
 #include "llurlaction.h"
@@ -335,8 +340,127 @@ std::string LLLogChat::makeLogFileName(std::string filename)
 }
 
 //static
+// <FS> the chat logs there are, listed on a background thread so that a menu asking does not read files
+namespace
+{
+    std::mutex sTranscriptMutex;
+    std::set<std::string> sTranscripts;      // the files that hold a transcript
+    bool sAnyLogFile = false;
+    bool sTranscriptsKnown = false;
+    U32 sTranscriptScan = 0;
+
+    std::string rk_transcript_key(std::string fullname)
+    {
+#if LL_WINDOWS
+        LLStringUtil::toLower(fullname);
+#endif
+        return fullname;
+    }
+}
+
+// the file is there and starts as a transcript does (the nearby chat's log: it is there)
+static bool rk_is_transcript(const std::string& fullname, bool nearby)
+{
+    bool result = false;
+    LLFILE * filep = LLFile::fopen(fullname, "rb");
+    if (NULL != filep)
+    {
+        if (nearby)
+        {
+            LLFile::close(filep);
+            return true;
+        }
+        char buffer[LOG_RECALL_SIZE];
+
+        fseek(filep, 0, SEEK_END);          // seek to end of file
+        S32 bytes_to_read = ftell(filep);   // get current file pointer
+        fseek(filep, 0, SEEK_SET);          // seek back to beginning of file
+
+        // limit the number characters to read from file
+        if (bytes_to_read >= LOG_RECALL_SIZE)
+        {
+            bytes_to_read = LOG_RECALL_SIZE - 1;
+        }
+
+        if (bytes_to_read > 0 && NULL != fgets(buffer, bytes_to_read, filep))
+        {
+            //matching a timestamp
+            boost::match_results<std::string::const_iterator> matches;
+            std::string line(remove_utf8_bom(buffer));
+            // <FS:Ansariel> Seconds in timestamp
+            //if (ll_regex_match(line, matches, TIMESTAMP))
+            if (ll_regex_match(line, matches, TIMESTAMP) || ll_regex_match(line, matches, TIMESTAMP_AND_SEC))
+            // </FS:Ansariel>
+            {
+                result = true;
+            }
+        }
+        LLFile::close(filep);
+    }
+    return result;
+}
+
+// a change to the files that the list does not follow: ask the disk until it has been listed again
+static void rk_transcripts_changed()
+{
+    {
+        std::lock_guard<std::mutex> lock(sTranscriptMutex);
+        sTranscriptsKnown = false;
+        ++sTranscriptScan;
+    }
+    if (LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop"))
+    {
+        main_queue->post([]() { LLLogChat::scanTranscripts(); });       // (after the change that is being made)
+    }
+}
+
+// static
+void LLLogChat::scanTranscripts()
+{
+    LL::WorkQueue::ptr_t queue = LL::WorkQueue::getInstance("General");
+    if (!queue || gDirUtilp->getPerAccountChatLogsDir().empty())
+    {
+        return;
+    }
+    U32 scan = 0;
+    {
+        std::lock_guard<std::mutex> lock(sTranscriptMutex);
+        sTranscriptsKnown = false;
+        scan = ++sTranscriptScan;
+    }
+    const std::string folder = gDirUtilp->getPerAccountChatLogsDir() + gDirUtilp->getDirDelimiter();
+    const std::string pattern = "*." + LL_TRANSCRIPT_FILE_EXTENSION;
+    const std::string nearby = makeLogFileName("chat");
+    queue->post([folder, pattern, nearby, scan]()
+    {
+        RKDiskQueue::drain();
+        std::set<std::string> found;
+        bool any = false;
+        LLDirIterator files(folder, pattern);
+        std::string name;
+        while (files.next(name))
+        {
+            any = true;
+            const std::string fullname = gDirUtilp->getExpandedFilename(LL_PATH_PER_ACCOUNT_CHAT_LOGS, name);
+            if (rk_is_transcript(fullname, fullname == nearby))
+            {
+                found.insert(rk_transcript_key(fullname));
+            }
+        }
+        std::lock_guard<std::mutex> lock(sTranscriptMutex);
+        if (scan == sTranscriptScan)
+        {
+            sTranscripts = std::move(found);
+            sAnyLogFile = any;
+            sTranscriptsKnown = true;
+        }
+    });
+}
+
 void LLLogChat::renameLogFile(const std::string& old_filename, const std::string& new_filename)
 {
+    rk_transcripts_changed();
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::string new_name = cleanFileName(new_filename);
     std::string old_name = cleanFileName(old_filename);
     new_name = gDirUtilp->getExpandedFilename(LL_PATH_PER_ACCOUNT_CHAT_LOGS, new_name);
@@ -433,13 +557,6 @@ void LLLogChat::saveHistory(const std::string& filename,
         return;
     }
 
-    llofstream file(LLLogChat::makeLogFileName(filename).c_str(), std::ios_base::app);
-    if (!file.is_open())
-    {
-        LL_WARNS() << "Couldn't open chat history log! - " + filename << LL_ENDL;
-        return;
-    }
-
     std::string altered_line = line;
 
     // avoid costly regex calls
@@ -474,9 +591,19 @@ void LLLogChat::saveHistory(const std::string& filename,
         item["from"] = from;
     }
 
-    file << LLChatLogFormatter(item) << std::endl;
-
-    file.close();
+    std::ostringstream text;
+    text << LLChatLogFormatter(item) << "\n";
+    const std::string log_file = LLLogChat::makeLogFileName(filename);
+    RKDiskQueue::append(log_file, text.str());     // <FS> the main thread does not wait for the disk
+    {
+        // (the list of transcripts follows: a log that is written with times in front is one)
+        std::lock_guard<std::mutex> lock(sTranscriptMutex);
+        sAnyLogFile = true;
+        if (sTranscriptsKnown && (filename == "chat" || (!text.str().empty() && text.str()[0] == '[')))
+        {
+            sTranscripts.insert(rk_transcript_key(log_file));
+        }
+    }
 
     LLLogChat::getInstance()->triggerHistorySignal();
 }
@@ -484,6 +611,10 @@ void LLLogChat::saveHistory(const std::string& filename,
 // static
 void LLLogChat::loadChatHistory(const std::string& file_name, std::list<LLSD>& messages, const LLSD& load_params, bool is_group)
 {
+    if (!load_params.has("queued"))      // (on the queue itself the order is given, and what comes after must stay after)
+    {
+        RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
+    }
     if (file_name.empty())
     {
         LL_WARNS("LLLogChat::loadChatHistory") << "Local history file name is empty!" << LL_ENDL;
@@ -537,8 +668,8 @@ void LLLogChat::loadChatHistory(const std::string& file_name, std::list<LLSD>& m
 
     // If we got here, we managed to stat the file.
     // Open the file to read in binary mode to prevent interpreting other characters as EOF
-    LLFILE* fptr = LLFile::fopen(log_file_name, "rb");       /*Flawfinder: ignore*/
-    if (!fptr)
+    RKReadAheadFile file(log_file_name, std::ios_base::in | std::ios_base::binary);      // <FS> from memory when the login read it ahead
+    if (!file.is_open())
     {   // Ok, this is strange but not really tragic in the big picture of things
         LL_WARNS("ChatHistory") << "Unable to read file " << log_file_name << " after stat was successful" << LL_ENDL;
         return;
@@ -551,17 +682,24 @@ void LLLogChat::loadChatHistory(const std::string& file_name, std::list<LLSD>& m
     size_t len;
     bool firstline = true;
 
-    if (load_all_history || fseek(fptr, (LOG_RECALL_SIZE - 1) * -1  , SEEK_END))
+    if (!load_all_history)
+    {
+        file.seekg((std::streamoff)(LOG_RECALL_SIZE - 1) * -1, std::ios_base::end);
+    }
+    if (load_all_history || file.fail())
     {   //We need to load the whole historyFile or it's smaller than recall size, so get it all.
         firstline = false;
-        if (fseek(fptr, 0, SEEK_SET))
+        file.clear();
+        file.seekg(0, std::ios_base::beg);
+        if (file.fail())
         {
-            fclose(fptr);
             return;
         }
     }
-    while (fgets(buffer, LOG_RECALL_SIZE, fptr)  && !feof(fptr))
+    std::string raw_line;
+    while (std::getline(file, raw_line) && !file.eof())
     {
+        snprintf(buffer, LOG_RECALL_SIZE, "%s\n", raw_line.c_str());
         len = strlen(buffer) - 1;       /*Flawfinder: ignore*/
         // backfill any end of line characters with nulls
         for (bptr = (buffer + len); (*bptr == '\n' || *bptr == '\r') && bptr>buffer; bptr--)    *bptr='\0';
@@ -608,8 +746,6 @@ void LLLogChat::loadChatHistory(const std::string& file_name, std::list<LLSD>& m
             messages.push_back(item);
         }
     }
-    fclose(fptr);
-
     LL_DEBUGS("ChatHistory") << "Read " << (messages.size() - save_num_messages)
         << " messages of chat history from " << log_file_name
         << " file mod time " << (F64)stat_data.st_mtime << LL_ENDL;
@@ -757,6 +893,14 @@ std::string LLLogChat::oldLogFileName(std::string filename)
 
 bool LLLogChat::transcriptFilesExist()
 {
+    {
+        std::lock_guard<std::mutex> lock(sTranscriptMutex);
+        if (sTranscriptsKnown)
+        {
+            return sAnyLogFile;
+        }
+    }
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::string pattern = "*." + LL_TRANSCRIPT_FILE_EXTENSION;
     // get Users log directory
     std::string dirname = gDirUtilp->getPerAccountChatLogsDir();
@@ -779,6 +923,7 @@ bool LLLogChat::transcriptFilesExist()
 // static
 void LLLogChat::findTranscriptFiles(std::string pattern, std::vector<std::string>& list_of_transcriptions)
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     // get Users log directory
     std::string dirname = gDirUtilp->getPerAccountChatLogsDir();
 
@@ -829,6 +974,8 @@ bool LLLogChat::moveTranscripts(const std::string originDirectory,
                                 std::vector<std::string>& listOfFilesToMove,
                                 std::vector<std::string>& listOfFilesMoved)
 {
+    rk_transcripts_changed();
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::string newFullPath;
     bool movedAllTranscripts = true;
     std::string backupFileName;
@@ -901,6 +1048,8 @@ bool LLLogChat::moveTranscripts(const std::string currentDirectory,
 //static
 void LLLogChat::deleteTranscripts()
 {
+    rk_transcripts_changed();
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     std::vector<std::string> list_of_transcriptions;
     getListOfTranscriptFiles(list_of_transcriptions);
     getListOfTranscriptBackupFiles(list_of_transcriptions);
@@ -991,43 +1140,15 @@ bool LLLogChat::isAdHocTranscriptExist(std::string file_name)
 // static
 bool LLLogChat::isTranscriptFileFound(std::string fullname)
 {
-    bool result = false;
-    LLFILE * filep = LLFile::fopen(fullname, "rb");
-    if (NULL != filep)
     {
-        if (makeLogFileName("chat") == fullname)
+        std::lock_guard<std::mutex> lock(sTranscriptMutex);
+        if (sTranscriptsKnown)
         {
-            LLFile::close(filep);
-            return true;
+            return sTranscripts.count(rk_transcript_key(fullname)) > 0;
         }
-        char buffer[LOG_RECALL_SIZE];
-
-        fseek(filep, 0, SEEK_END);          // seek to end of file
-        S32 bytes_to_read = ftell(filep);   // get current file pointer
-        fseek(filep, 0, SEEK_SET);          // seek back to beginning of file
-
-        // limit the number characters to read from file
-        if (bytes_to_read >= LOG_RECALL_SIZE)
-        {
-            bytes_to_read = LOG_RECALL_SIZE - 1;
-        }
-
-        if (bytes_to_read > 0 && NULL != fgets(buffer, bytes_to_read, filep))
-        {
-            //matching a timestamp
-            boost::match_results<std::string::const_iterator> matches;
-            std::string line(remove_utf8_bom(buffer));
-            // <FS:Ansariel> Seconds in timestamp
-            //if (ll_regex_match(line, matches, TIMESTAMP))
-            if (ll_regex_match(line, matches, TIMESTAMP) || ll_regex_match(line, matches, TIMESTAMP_AND_SEC))
-            // </FS:Ansariel>
-            {
-                result = true;
-            }
-        }
-        LLFile::close(filep);
     }
-    return result;
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
+    return rk_is_transcript(fullname, makeLogFileName("chat") == fullname);
 }
 
 std::string LLLogChat::getGroupChatSuffix()
@@ -1323,6 +1444,7 @@ void LLLoadHistoryThread::run()
 
 void LLLoadHistoryThread::loadHistory(const std::string& file_name, std::list<LLSD>* messages, const LLSD& load_params)
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     if (file_name.empty())
     {
         LL_WARNS("LLLogChat::loadHistory") << "Session name is Empty!" << LL_ENDL;

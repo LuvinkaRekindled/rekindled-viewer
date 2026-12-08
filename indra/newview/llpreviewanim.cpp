@@ -154,6 +154,14 @@ void LLPreviewAnim::play(const LLSD& param)
 void LLPreviewAnim::draw()
 {
     LLPreview::draw();
+    if (mStatsPending.notNull() && isAgentAvatarValid())
+    {
+        LLMotion* loading = gAgentAvatarp->findMotion(mStatsPending);
+        if (loading && loading->getNumJointMotions() > 0)
+        {
+            fillStats(loading);
+        }
+    }
     if (!this->mItemID.isNull())
     {
         LLMotion* motion = gAgentAvatarp->findMotion(this->mItemID);
@@ -177,6 +185,25 @@ void LLPreviewAnim::draw()
     }
 }
 
+void LLPreviewAnim::fillStats(LLMotion* motion)
+{
+    if (motion)
+    {
+        LLTextBox* stats_box_left = getChild<LLTextBox>("AdvancedStatsLeft");
+        LLTextBox* stats_box_right = getChild<LLTextBox>("AdvancedStatsRight");
+        stats_box_left->setTextArg("[PRIORITY]", llformat("%d", motion->getPriority()));
+        stats_box_left->setTextArg("[DURATION]", llformat("%.2f", motion->getDuration()));
+        stats_box_left->setTextArg("[IS_LOOP]", (motion->getLoop() ? LLTrans::getString("PermYes") : LLTrans::getString("PermNo")));
+        stats_box_right->setTextArg("[EASE_IN]", llformat("%.2f", motion->getEaseInDuration()));
+        stats_box_right->setTextArg("[EASE_OUT]", llformat("%.2f", motion->getEaseOutDuration()));
+        stats_box_right->setTextArg("[NUM_JOINTS]", llformat("%d", motion->getNumJointMotions()));
+        if (motion->getNumJointMotions() > 0)
+        {
+            mStatsPending.setNull();
+        }
+    }
+}
+
 // virtual
 void LLPreviewAnim::refreshFromItem()
 {
@@ -190,17 +217,9 @@ void LLPreviewAnim::refreshFromItem()
     // <FS:Ansariel> Improved animation preview
     //gAgentAvatarp->createMotion(item->getAssetUUID());
     LLMotion *motion = gAgentAvatarp->createMotion(item->getAssetUUID());
-    if (motion)
-    {
-        LLTextBox* stats_box_left = getChild<LLTextBox>("AdvancedStatsLeft");
-        LLTextBox* stats_box_right = getChild<LLTextBox>("AdvancedStatsRight");
-        stats_box_left->setTextArg("[PRIORITY]", llformat("%d", motion->getPriority()));
-        stats_box_left->setTextArg("[DURATION]", llformat("%.2f", motion->getDuration()));
-        stats_box_left->setTextArg("[IS_LOOP]", (motion->getLoop() ? LLTrans::getString("PermYes") : LLTrans::getString("PermNo")));
-        stats_box_right->setTextArg("[EASE_IN]", llformat("%.2f", motion->getEaseInDuration()));
-        stats_box_right->setTextArg("[EASE_OUT]", llformat("%.2f", motion->getEaseOutDuration()));
-        stats_box_right->setTextArg("[NUM_JOINTS]", llformat("%d", motion->getNumJointMotions()));
-    }
+    // <FS> the animation may still be loading: draw() fills the figures in when it is there
+    mStatsPending = item->getAssetUUID();
+    fillStats(motion);
     // </FS:Ansariel>
 
     LLPreview::refreshFromItem();

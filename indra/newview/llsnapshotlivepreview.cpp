@@ -295,8 +295,8 @@ void LLSnapshotLivePreview::draw()
         gRender.color4fv(image_color.mV);
         gRender.getTexUnit(0)->bind(getCurrentImage());
         // calculate UV scale
-        F32 uv_width = isImageScaled() ? 1.f : llmin((F32)getWidth() / (F32)getCurrentImage()->getWidth(), 1.f);
-        F32 uv_height = isImageScaled() ? 1.f : llmin((F32)getHeight() / (F32)getCurrentImage()->getHeight(), 1.f);
+        const F32 uv_width = mImageU[mCurImageIndex];
+        const F32 uv_height = mImageV[mCurImageIndex];
         RKRenderMatrix::push(RKRenderMatrix::Kind::Modelview);
         {
             RKRenderMatrix::translate(RKRenderMatrix::Kind::Modelview, (F32)rect.mLeft, (F32)rect.mBottom + TOP_PANEL_HEIGHT, 0.f);
@@ -420,10 +420,8 @@ void LLSnapshotLivePreview::draw()
             gRender.color4fv(image_color.mV);
             gRender.getTexUnit(0)->bind(mViewerImage[old_image_index]);
             // calculate UV scale
-            // *FIX get this to work with old image
-            bool rescale = !mImageScaled[old_image_index] && mViewerImage[mCurImageIndex].notNull();
-            F32 uv_width = rescale ? llmin((F32)mWidth[old_image_index] / (F32)mViewerImage[mCurImageIndex]->getWidth(), 1.f) : 1.f;
-            F32 uv_height = rescale ? llmin((F32)mHeight[old_image_index] / (F32)mViewerImage[mCurImageIndex]->getHeight(), 1.f) : 1.f;
+            const F32 uv_width = mImageU[old_image_index];
+            const F32 uv_height = mImageV[old_image_index];
             RKRenderMatrix::push(RKRenderMatrix::Kind::Modelview);
             {
                 LLRect& rect = mImageRect[old_image_index];
@@ -848,23 +846,24 @@ void LLSnapshotLivePreview::prepareFreezeFrame()
 
     if (!scaled->isBufferInvalid())
     {
-        // leave original image dimensions, just scale up texture buffer
-        if (mPreviewImageEncoded->getWidth() > 1024 || mPreviewImageEncoded->getHeight() > 1024)
+        // <FS> the frozen picture on screen: as large as the window shows it and no larger (it was shrunk to at most 1024 and drawn with hard pixel edges, which looked like a low resolution).
+        // Textures here are powers of two: the picture sits in the corner of one
+        constexpr S32 MAX_FREEZE_SIZE = 4096;
+        const S32 width = llmin((S32)mPreviewImageEncoded->getWidth(), llmin(gViewerWindow->getWindowWidthRaw(), MAX_FREEZE_SIZE));
+        const S32 height = llmin((S32)mPreviewImageEncoded->getHeight(), llmin(gViewerWindow->getWindowHeightRaw(), MAX_FREEZE_SIZE));
+        if (width != scaled->getWidth() || height != scaled->getHeight())
         {
-            // go ahead and shrink image to appropriate power of 2 for display
-            scaled->biasedScaleToPowerOfTwo(1024);
-            setImageScaled(true);
+            scaled->scale(width, height);
         }
-        else
-        {
-            // expand image but keep original image data intact
-            scaled->expandToPowerOfTwo(1024, false);
-        }
+        scaled->expandToPowerOfTwo(MAX_FREEZE_SIZE, false);
+        // half a texel in from the picture's far edges: smoothing must not take in the empty rest of the texture
+        mImageU[mCurImageIndex] = ((F32)width - 0.5f) / (F32)scaled->getWidth();
+        mImageV[mCurImageIndex] = ((F32)height - 0.5f) / (F32)scaled->getHeight();
 
         mViewerImage[mCurImageIndex] = LLViewerTextureManager::getLocalTexture(scaled.get(), false);
         LLPointer<LLViewerTexture> curr_preview_image = mViewerImage[mCurImageIndex];
         gRender.getTexUnit(0)->bind(curr_preview_image);
-        curr_preview_image->setFilteringOption(getSnapshotType() == LLSnapshotModel::SNAPSHOT_TEXTURE ? LLTexUnit::TFO_ANISOTROPIC : LLTexUnit::TFO_POINT);
+        curr_preview_image->setFilteringOption(getSnapshotType() == LLSnapshotModel::SNAPSHOT_TEXTURE ? LLTexUnit::TFO_ANISOTROPIC : LLTexUnit::TFO_BILINEAR);
         curr_preview_image->setAddressMode(LLTexUnit::TAM_CLAMP);
 
 

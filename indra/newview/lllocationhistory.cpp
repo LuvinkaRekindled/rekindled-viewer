@@ -25,8 +25,10 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 
 #include "lllocationhistory.h"
+#include "rkreadahead.h"
 
 #include <iomanip> // for std::setw()
 
@@ -127,7 +129,7 @@ void LLLocationHistory::save() const
     }
 
     // open a file for writing
-    llofstream file(resolved_filename.c_str());
+    RKQueuedFile file(resolved_filename);
     if (!file.is_open())
     {
         LL_WARNS() << "can't open location history file \"" << mFilename << "\" for writing" << LL_ENDL;
@@ -144,11 +146,12 @@ void LLLocationHistory::save() const
 
 void LLLocationHistory::load()
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     LL_INFOS() << "Loading location history." << LL_ENDL;
 
     // build filename for each user
     std::string resolved_filename = gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, mFilename);
-    llifstream file(resolved_filename.c_str());
+    RKReadAheadFile file(resolved_filename);
 
     if (!file.is_open())
     {

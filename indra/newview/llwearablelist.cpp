@@ -37,6 +37,8 @@
 #include "llinventorymodel.h"
 #include "lltrans.h"
 #include "llappviewer.h"
+#include "llfilesystem.h"
+#include <sstream>
 
 // Callback struct
 struct LLWearableArrivedData
@@ -96,22 +98,41 @@ void LLWearableList::getAsset(const LLAssetID& assetID, const std::string& weara
 }
 
 // static
-void LLWearableList::processGetAssetReply( const char* filename, const LLAssetID& uuid, void* userdata, S32 status, LLExtStat ext_status )
+void LLWearableList::processGetAssetReply(const LLUUID& uuid, LLAssetType::EType type, void* userdata, S32 status, LLExtStat ext_status)
 {
+    // <FS> the bytes are taken here, while the asset system holds them in memory
+    std::string data;
+    if (status >= 0)
+    {
+        LLFileSystem file(uuid, type);
+        const S32 size = file.getSize();
+        if (size > 0)
+        {
+            data.resize(size);
+            if (!file.read((U8*)&data[0], size))
+            {
+                data.clear();
+            }
+        }
+    }
+
     if (!LLCoros::on_main_coro())
     {
         // if triggered from a coroutine, dispatch to main thread before accessing app state
-        std::string filename_in = filename;
         LLUUID uuid_in = uuid;
-
         LLAppViewer::instance()->postToMainCoro([=]()
             {
-                processGetAssetReply(filename_in.c_str(), uuid_in, userdata, status, ext_status);
+                processAssetData(uuid_in, data, userdata, status);
             });
-
         return;
     }
 
+    processAssetData(uuid, data, userdata, status);
+}
+
+// static
+void LLWearableList::processAssetData(const LLUUID& uuid, const std::string& asset, void* userdata, S32 status)
+{
     LL_PROFILE_ZONE_SCOPED_CATEGORY_AVATAR;
 
     bool isNewWearable = false;
@@ -135,27 +156,22 @@ void LLWearableList::processGetAssetReply( const char* filename, const LLAssetID
 // [/SL:KB]
     LLAvatarAppearance *avatarp = data->mAvatarp;
 
-    if( !filename )
-    {
-        LL_WARNS("Wearable") << "Bad Wearable Asset: missing file." << LL_ENDL;
-    }
-    else if(!avatarp)
+    if(!avatarp)
     {
         LL_WARNS("Wearable") << "Bad asset request: missing avatar pointer." << LL_ENDL;
     }
     else if (status >= 0)
     {
-        // read the file
-        llifstream ifs(filename, llifstream::binary);
-        if( !ifs.is_open() )
+        if (asset.empty())
         {
-            LL_WARNS("Wearable") << "Bad Wearable Asset: unable to open file: '" << filename << "'" << LL_ENDL;
+            LL_WARNS("Wearable") << "Bad Wearable Asset: unable to read " << uuid << LL_ENDL;
         }
         else
         {
+            std::istringstream stream(asset);
             wearable = new LLViewerWearable(uuid);
             LLWearable::EImportResult result = wearable->importStream(
-                                                ifs, avatarp );
+                                                stream, avatarp );
             if (LLWearable::SUCCESS != result)
             {
                 if (wearable->getType() == LLWearableType::WT_COUNT)
@@ -165,24 +181,10 @@ void LLWearableList::processGetAssetReply( const char* filename, const LLAssetID
                 delete wearable;
                 wearable = NULL;
             }
-
-            if(filename)
-            {
-                if (ifs.is_open())
-                {
-                    ifs.close();
-                }
-                LLFile::remove(std::string(filename));
-            }
         }
     }
     else
     {
-        if(filename)
-        {
-            LLFile::remove(std::string(filename));
-        }
-
         LL_WARNS("Wearable") << "Wearable download failed: " << LLAssetStorage::getErrorString( status ) << " " << uuid << LL_ENDL;
         switch( status )
         {

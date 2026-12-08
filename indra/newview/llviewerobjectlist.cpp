@@ -1250,17 +1250,6 @@ void RKAttCensus::frame()
     sTsc0 = tsc;
 }
 
-// <FS> avatar update timing (see llvoavatar.cpp), logged every 300 frames
-extern U64 gRKAvStatNs[32];
-extern U32 gRKAvStatCount[32];
-extern bool gRKAvTimersOn;
-static U64 gRKAvBatchBlendNs = 0;
-static U64 gRKAvBatchCompleteNs = 0;
-static U32 gRKAvBatchSize = 0;
-static U32 gRKAvBatchCount = 0;
-static U64 gRKAvIdleLoopNs = 0;
-static U32 gRKAvFrames = 0;
-
 namespace
 {
 // Runs the deferred pose blend of every avatar in the batch, in parallel when
@@ -1275,7 +1264,7 @@ struct AvClassCensus
 };
 AvClassCensus gAvClass;
 
-// <FS> the palette join off the main thread (RK_VK_PALJOIN, 1 default, 0 = the old launch and join in one): the palette jobs of the batch are launched at its end and joined later, before display() advances the frame
+// <FS> the palette join off the main thread: the palette jobs of the batch are launched at its end and joined later, before display() advances the frame
 // count (they read it) or before a request for a palette, whichever comes first. The avatars of the batch are held here until then (the caller clears its list). The touch serial is taken at the launch: a joint
 // touched while the jobs run makes the request rebuild that palette, it never reads one made from a half moved skeleton.
 struct PalAsync
@@ -1290,15 +1279,10 @@ struct PalAsync
 PalAsync sPalAsync;
 std::atomic<bool> sPalAsyncActive{ false };
 
-// <FS> D2b (PLAN-avatars-100.md, RK_VK_BLENDOVERLAP, default on since the user's eye 2026-11-19: "looks fine"; 0 = the batch is run after the loop as before): the pose blend of the avatars of the batch is launched in chunks of kChunk while the serial idle loop goes on (each avatar joins the batch at the
+// <FS> D2b (PLAN-avatars-100.md): the pose blend of the avatars of the batch is launched in chunks of kChunk while the serial idle loop goes on (each avatar joins the batch at the
 // end of its own serial part, LLVOAvatar::pushMotionBatch), and joined where the batch used to be run. The blend is the pose job of an avatar that nothing else reads or writes between the end of its serial part and the
 // completion (the idle loop of an avatar and of the objects after it never reads another avatar's joints: attachments return early in LLViewerObject::idleUpdate), and it does not touch the pipeline's queues
 // (the batch is launched neutral, as the palette jobs are). The control avatars worn by an avatar (hostJobOwned) are placed from their host's final pose: they stay in the second phase.
-bool rk_blend_overlap_on()
-{
-    static const bool on = !(getenv("RK_VK_BLENDOVERLAP") && atoi(getenv("RK_VK_BLENDOVERLAP")) == 0);
-    return on;
-}
 struct BlendChunk
 {
     std::vector<LLVOAvatar*> mAvatars;      // (raw pointers: the batch holds the references until the completions)
@@ -1308,6 +1292,7 @@ struct BlendOverlap
 {
     static constexpr size_t kChunk = 8;
     std::vector<LLVOAvatar*> mPending;      // joined the batch, not launched yet
+    std::vector<LLVOAvatar*> mHeld;         // sitters: not launched before the object loop is over (their jobs read the seat, which the loop moves)
     std::vector<std::pair<RKForkJoinPool::Handle, std::shared_ptr<BlendChunk> > > mFlight;
     U64 mBatches = 0, mChunks = 0, mLaunchedEarly = 0, mFinalLaunched = 0, mInline = 0;
 } sBlendOverlap;
@@ -1330,6 +1315,13 @@ static void blend_overlap_pushed(LLVOAvatar* avatar)
     {
         return;
     }
+    // <FS> an avatar on a seat: its job places it from the seat's world transform, and the object loop still moves seats (the sitters' own moves, the seat's update). It is launched with the rest after the loop.
+    // So is a rezzed animated object: its job reads its object, which the loop moves, and the loop starts and stops its animations (a worn one is a later wave, above).
+    if (avatar->getParent() || avatar->isControlAvatar())
+    {
+        sBlendOverlap.mHeld.push_back(avatar);
+        return;
+    }
     sBlendOverlap.mPending.push_back(avatar);
     if (sBlendOverlap.mPending.size() >= BlendOverlap::kChunk)
     {
@@ -1339,11 +1331,12 @@ static void blend_overlap_pushed(LLVOAvatar* avatar)
 }
 
 // before the idle loop: the pushes launch chunks; after it (blend_overlap_end) they do not
-static bool blend_overlap_begin(bool parallel_motion)
+static bool blend_overlap_begin()
 {
     sBlendOverlap.mPending.clear();
+    sBlendOverlap.mHeld.clear();
     sBlendOverlap.mFlight.clear();
-    if (!parallel_motion || !rk_blend_overlap_on() || !RKForkJoinPool::shared() || gRKAvTimersOn || RKAttCensus::sOn)
+    if (!RKForkJoinPool::shared() || RKAttCensus::sOn)
     {
         return false;
     }
@@ -1358,10 +1351,13 @@ static void blend_overlap_end()
 // where the batch's blend was run: launches the avatars not launched yet (the rest of the batch), joins every chunk; false = nothing was launched early (the caller runs the batch as it always did)
 static bool blend_overlap_finish(RKForkJoinPool* pool)
 {
-    if (sBlendOverlap.mFlight.empty() && sBlendOverlap.mPending.empty())
+    if (sBlendOverlap.mFlight.empty() && sBlendOverlap.mPending.empty() && sBlendOverlap.mHeld.empty())
     {
         return false;
     }
+    // (the sitters, held until the object loop was over)
+    sBlendOverlap.mPending.insert(sBlendOverlap.mPending.end(), sBlendOverlap.mHeld.begin(), sBlendOverlap.mHeld.end());
+    sBlendOverlap.mHeld.clear();
     if (!sBlendOverlap.mPending.empty())
     {
         if (pool && sBlendOverlap.mPending.size() >= 2)
@@ -1399,7 +1395,6 @@ void run_avatar_motion_batch(std::vector<LLPointer<LLVOAvatar> >& batch)
     LL_PROFILE_ZONE_SCOPED_CATEGORY_AVATAR;
     LLVOAvatar::sPalJobsJoin();     // (the jobs of an earlier batch whose frame never reached display(): done before a new batch starts)
     rk_skin_setup_pending();        // <FS> the skins a job could not set up (lldrawpool.cpp)
-    const auto batch_start = gRKAvTimersOn ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
 
     static const bool av_class = getenv("RK_VK_AVCLASS") != nullptr;
     static std::vector<U8> av_cls;
@@ -1470,8 +1465,8 @@ void run_avatar_motion_batch(std::vector<LLPointer<LLVOAvatar> >& batch)
         }
 
         // <FS> view rework A2: the attachment loops of the avatars of the batch run as pool jobs, each with its own record of the writes to shared state; the completion loop below replays
-        // them in avatar order where the loop would have run. Not while a census or the avatar timers are on (their counters are shared).
-        if (!gRKAvTimersOn && !RKAttCensus::sOn)
+        // them in avatar order where the loop would have run. Not while the attachment census is on (its counters are shared).
+        if (!RKAttCensus::sOn)
         {
             static std::vector<LLVOAvatar*> jobs;
             jobs.clear();
@@ -1537,7 +1532,6 @@ void run_avatar_motion_batch(std::vector<LLPointer<LLVOAvatar> >& batch)
         }
     };
 
-    const auto blend_end = gRKAvTimersOn ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
     if (av_class)
     {
         for (size_t i : phase1)
@@ -1598,9 +1592,8 @@ void run_avatar_motion_batch(std::vector<LLPointer<LLVOAvatar> >& batch)
         rk_frame_palette_prepare((U32)gFrameCount + 1);      // <FS> P1 step 2: the coming frame's palette list begins (and takes its arena) before the jobs write into it
         static const bool pal_time = getenv("RK_VK_PALTIME") != nullptr;
         const auto pal_t0 = pal_time ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
-        static const bool pal_async = !(getenv("RK_VK_PALJOIN") && atoi(getenv("RK_VK_PALJOIN")) == 0);
         bool async_launched = false;
-        if (pal_async && pool && batch.size() >= MIN_PARALLEL_BATCH)
+        if (pool && batch.size() >= MIN_PARALLEL_BATCH)
         {
             RK_CPU_ZONE("motion batch: palette jobs (launch only)");
             sPalAsync.mBatch = batch;
@@ -1617,12 +1610,6 @@ void run_avatar_motion_batch(std::vector<LLPointer<LLVOAvatar> >& batch)
             ++sPalAsync.mLaunches;
             async_launched = true;
         }
-        else if (pool && batch.size() >= MIN_PARALLEL_BATCH)
-        {
-            RK_CPU_ZONE("motion batch: palette jobs (launch to join)");
-            const std::function<void(size_t)> pal_job = [&batch](size_t index) { batch[index]->buildPalettesInJob(); };
-            pool->runLabeled("avatar palettes", batch.size(), pal_job);
-        }
         else
         {
             for (LLPointer<LLVOAvatar>& avatar : batch)
@@ -1633,7 +1620,6 @@ void run_avatar_motion_batch(std::vector<LLPointer<LLVOAvatar> >& batch)
         if (!async_launched)
         {
             LLVOAvatar::sPalJobDone();
-            LLVOAvatar::sPalGpuFlush((U32)gFrameCount + 1);      // <FS> D3 stage 3a (RK_VK_PALGPU=1): what the GPU needs to make these palettes
             if (rk_diag_on())
             {
                 static U32 census_batches = 0;
@@ -1647,14 +1633,6 @@ void run_avatar_motion_batch(std::vector<LLPointer<LLVOAvatar> >& batch)
                 LLVOAvatar::sPalJobWallNsAdd((U64)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - pal_t0).count());
             }
         }
-    }
-    if (gRKAvTimersOn)
-    {
-        const auto complete_end = std::chrono::steady_clock::now();
-        gRKAvBatchBlendNs += (U64)std::chrono::duration_cast<std::chrono::nanoseconds>(blend_end - batch_start).count();
-        gRKAvBatchCompleteNs += (U64)std::chrono::duration_cast<std::chrono::nanoseconds>(complete_end - blend_end).count();
-        gRKAvBatchSize += (U32)batch.size();
-        gRKAvBatchCount++;
     }
 }
 }
@@ -1683,7 +1661,6 @@ void LLVOAvatar::sPalJobsJoin()
     {
         a.mDead += av.notNull() && av->isDead() ? 1 : 0;       // (an avatar that died while its palette job ran or after it)
     }
-    LLVOAvatar::sPalGpuFlush(a.mTarget);
     if (rk_diag_on())
     {
         static U32 census_batches = 0;
@@ -1820,11 +1797,11 @@ void LLViewerObjectList::update(LLAgent &agent)
     std::vector<LLViewerObject*>::iterator idle_end = idle_list.begin()+idle_count;
 
     LLVOAvatar::beginFrameShared();        // <FS> ownership map step A: the facts the avatars' update reads that were statics written from the avatar loop, made once here
-    static LLCachedControl<bool> parallelAvatarMotion(gSavedSettings, "RKParallelAvatarMotion");
-    // <FS> the batch the avatars' pose blends are collected into (RKParallelAvatarMotion): set before the rows are made, which plan the avatars' pool jobs (canDeferMotionUpdate asks for it); it was set after them
+    LLViewerObject::takeCircuitSnapshot(); // <FS> ownership map step B: the simulator circuits the motion interpolation's phase out looks at, copied once here (any thread may then read them)
+    // <FS> the batch the avatars' pool jobs are collected into: set before the rows are made, which plan the jobs (canDeferMotionUpdate asks for it)
     static std::vector<LLPointer<LLVOAvatar> > motion_batch;
     motion_batch.clear();
-    LLVOAvatar::sMotionUpdateBatch = (!freezeTime && parallelAvatarMotion) ? &motion_batch : nullptr;       // (the rows plan the avatars' pool jobs only when the pose blends run as a batch this frame)
+    LLVOAvatar::sMotionUpdateBatch = &motion_batch;
     { RK_CPU_ZONE("objectlist: avatar table (beginFrame)"); RKAvatarTable::beginFrame(idle_list, idle_count); }      // <FS> PLAN-avatars.md stage A: the avatars' mode for this frame, decided in one place (and the pool jobs' plan, step B)
 
     // <FS:Ansariel> Speed up debug settings
@@ -1842,15 +1819,23 @@ void LLViewerObjectList::update(LLAgent &agent)
                 objectp->idleUpdate(agent, frame_time);
             }
         }
+        // <FS> freeze frame: the avatars' jobs and completions run as in any frame (their animations are paused)
+        LLVOAvatar::sMotionUpdateBatch = nullptr;
+        if (!motion_batch.empty())
+        {
+            { RK_CPU_ZONE("objectlist: avatar motion batch"); run_avatar_motion_batch(motion_batch); }
+            motion_batch.clear();
+        }
+        LLVOAvatar::applyFrameStamps();
+        RKAvatarTable::endFrame();
     }
     else
     {
         // <FS> Optionally update other avatars' animations in parallel: the
         // serial part of each avatar's update runs in this loop, the pose
         // blend is collected into the batch and run below.
-        blend_overlap_begin(parallelAvatarMotion);      // <FS> D2b: with RK_VK_BLENDOVERLAP the avatars' pose blends are launched as they join the batch
+        blend_overlap_begin();      // <FS> D2b: the avatars' pose blends are launched as they join the batch
 
-        const auto idle_loop_start = gRKAvTimersOn ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point();
         for (std::vector<LLViewerObject*>::iterator idle_iter = idle_list.begin();
             idle_iter != idle_end; idle_iter++)
         {
@@ -1874,10 +1859,6 @@ void LLViewerObjectList::update(LLAgent &agent)
                 else
                 { RK_CPU_ZONE(objectp->isAvatar() ? "objectlist: idleUpdate (avatars)" : "objectlist: idleUpdate (other objects)"); objectp->idleUpdate(agent, frame_time); }
         }
-        if (gRKAvTimersOn)
-        {
-            gRKAvIdleLoopNs += (U64)std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - idle_loop_start).count();
-        }
 
         LLVOAvatar::sMotionUpdateBatch = nullptr;
         blend_overlap_end();
@@ -1889,45 +1870,6 @@ void LLViewerObjectList::update(LLAgent &agent)
         LLVOAvatar::applyFrameStamps(); // <FS> the face stamps of the avatars' ledgers, checked by row and made once for the frame
         RKAvatarTable::endFrame();      // <FS> PLAN-avatars.md stage A step 4: the facts of the avatars' update are final: the render side reads them from the rows
         // </FS>
-
-        // <FS> the avatar update timers
-        if (gRKAvTimersOn && ++gRKAvFrames >= 300)
-        {
-            static const char* const names[12] = { "idleUpdate", "idleUpdate before updateCharacter", "updateCharacter", "  hidden (no update needed)",
-                "  root position+rotation", "  hidden update", "  motion begin (deferred)", "  motion update inline", "  post-motion inline",
-                "idleUpdatePostCharacter inline", "deferred completion", "" };
-            std::string line;
-            for (int i = 0; i < 11; ++i)
-            {
-                if (gRKAvStatCount[i] > 0)
-                {
-                    line += llformat(" [%s: %.3f ms/frame, %.1f avatars/frame, %.1f us each]", names[i], (double)gRKAvStatNs[i] / 1.0e6 / gRKAvFrames,
-                        (double)gRKAvStatCount[i] / gRKAvFrames, (double)gRKAvStatNs[i] / 1.0e3 / gRKAvStatCount[i]);
-                }
-            }
-            LL_INFOS("AvatarUpdate") << "per frame over " << gRKAvFrames << " frames:" << line << LL_ENDL;
-            {
-                static const char* const sub_names[] = { "voice visualizer", "name tag position", "idleUpdateMisc", "appearance animation", "lipsync+loading+water+wind",
-                    "name tag", "render complexity", "debug info", "head offset", "footsteps", "joint matrices", "updateOrientation", "ground height", "orientation matrix+euler" };
-                std::string sub;
-                for (int i = 14; i < 28; ++i)
-                {
-                    sub += llformat(" [%s: %.3f ms/frame, %.1f us each over %.1f/frame]", sub_names[i - 14], (double)gRKAvStatNs[i] / 1.0e6 / gRKAvFrames,
-                        gRKAvStatCount[i] ? (double)gRKAvStatNs[i] / 1.0e3 / gRKAvStatCount[i] : 0.0, (double)gRKAvStatCount[i] / gRKAvFrames);
-                }
-                LL_INFOS("AvatarUpdate") << "pieces:" << sub << LL_ENDL;
-            }
-            LL_INFOS("AvatarUpdate") << llformat("inline normal updates per frame: self %.1f, animesh %.1f, other %.1f",
-                (double)gRKAvStatCount[11] / gRKAvFrames, (double)gRKAvStatCount[12] / gRKAvFrames, (double)gRKAvStatCount[13] / gRKAvFrames) << LL_ENDL;
-            LL_INFOS("AvatarUpdate") << llformat("idle loop total %.3f ms/frame; parallel blend wall %.3f ms/frame, completion loop %.3f ms/frame, %.1f avatars/batch",
-                (double)gRKAvIdleLoopNs / 1.0e6 / gRKAvFrames, (double)gRKAvBatchBlendNs / 1.0e6 / gRKAvFrames,
-                (double)gRKAvBatchCompleteNs / 1.0e6 / gRKAvFrames, gRKAvBatchCount ? (double)gRKAvBatchSize / gRKAvBatchCount : 0.0) << LL_ENDL;
-            memset(gRKAvStatNs, 0, sizeof(gRKAvStatNs));
-            memset(gRKAvStatCount, 0, sizeof(gRKAvStatCount));
-            gRKAvBatchBlendNs = gRKAvBatchCompleteNs = gRKAvIdleLoopNs = 0;
-            gRKAvBatchSize = gRKAvBatchCount = 0;
-            gRKAvFrames = 0;
-        }
 
         //update flexible objects
         { RK_CPU_ZONE("objectlist: flexible objects"); LLVolumeImplFlexible::updateClass(); }

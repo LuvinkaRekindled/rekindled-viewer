@@ -27,6 +27,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "llenvironment.h"
+#include "rkreadahead.h"
 
 #include <algorithm>
 
@@ -3173,14 +3174,14 @@ bool LLEnvironment::loadFromSettings()
         return false;
     }
     std::string user_filepath(user_path + gDirUtilp->getDirDelimiter() + LOCAL_ENV_STORAGE_FILE);
-    if (!gDirUtilp->fileExists(user_filepath))
+    if (!RKReadAhead::exists(user_filepath))
     {
         // No previous environment
         return false;
     }
 
     LLSD env_data;
-    llifstream file(user_filepath.c_str(), std::ios_base::in | std::ios_base::binary);
+    RKReadAheadFile file(user_filepath, std::ios_base::in | std::ios_base::binary);
     if (file.is_open())
     {
         LLSDSerialize::fromBinary(env_data, file, LLSDSerialize::SIZE_UNLIMITED);

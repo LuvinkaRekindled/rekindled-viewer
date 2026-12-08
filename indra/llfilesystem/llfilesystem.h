@@ -30,6 +30,8 @@
 #ifndef LL_FILESYSTEM_H
 #define LL_FILESYSTEM_H
 
+#include <vector>
+
 #include "lluuid.h"
 #include "llassettype.h"
 #include "lldiskcache.h"
@@ -65,6 +67,78 @@ class LLFileSystem
         static bool renameFile(const LLUUID& old_file_id, const LLAssetType::EType old_file_type,
                                const LLUUID& new_file_id, const LLAssetType::EType new_file_type);
         static S32 getFileSize(const LLUUID& file_id, const LLAssetType::EType file_type);
+
+        // <FS> timing of the cache's file work and of the handling of asset requests (the CPU zones set the hook; without it nothing happens). The hook begins a span with open == nullptr and
+        // ends it with what that call returned
+        enum ETimed
+        {
+            TIMED_REQUEST,          // an asset request or its answer being handled, with everything it calls
+            TIMED_FILE_IN_REQUEST,  // a cache file looked for or read inside such a span
+            TIMED_FILE_ELSEWHERE,   // the same outside one
+            TIMED_SOUND             // the main thread applying a background answer about a sound
+        };
+        static void* (*sTimeHook)(ETimed what, void* open);
+
+        struct Timed
+        {
+            explicit Timed(ETimed what)
+                : mWhat(what), mOpen(nullptr)
+            {
+                if (!sTimeHook)
+                {
+                    return;
+                }
+                if (mWhat == TIMED_REQUEST)
+                {
+                    if (sRequestDepth++ == 0)       // (a request made while one is handled is part of it)
+                    {
+                        mOpen = sTimeHook(TIMED_REQUEST, nullptr);
+                    }
+                    mCounted = true;
+                }
+                else if (mWhat == TIMED_SOUND)
+                {
+                    mOpen = sTimeHook(TIMED_SOUND, nullptr);
+                }
+                else
+                {
+                    mOpen = sTimeHook(sRequestDepth > 0 ? TIMED_FILE_IN_REQUEST : TIMED_FILE_ELSEWHERE, nullptr);
+                }
+            }
+            ~Timed()
+            {
+                if (mOpen)
+                {
+                    sTimeHook(mWhat, mOpen);
+                }
+                if (mCounted)
+                {
+                    --sRequestDepth;
+                }
+            }
+            ETimed mWhat;
+            void* mOpen;
+            bool mCounted = false;
+        };
+        static thread_local S32 sRequestDepth;
+
+        // <FS> bytes of one cache file that are in memory already (an asset's answer). While one of these lives, this thread's LLFileSystem answers about that file and reads it from the bytes,
+        // with no file operation. The bytes are not owned. A write, rename or removal of the file ends it
+        struct Staged
+        {
+            Staged(const LLUUID& id, LLAssetType::EType type, const U8* data, S32 size);
+            ~Staged();
+            Staged(const Staged&) = delete;
+            Staged& operator=(const Staged&) = delete;
+            LLUUID mID;
+            LLAssetType::EType mType;
+            const U8* mData;
+            S32 mSize;
+            bool mValid;
+        };
+
+        // the whole cache file, for a background thread: marks it as used, removes an empty leftover. False: not cached
+        static bool readWhole(const LLUUID& id, LLAssetType::EType type, std::vector<U8>& data);
 
     public:
         static const S32 READ;

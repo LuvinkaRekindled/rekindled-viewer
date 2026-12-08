@@ -25,8 +25,10 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 
 #include "llurlhistory.h"
+#include "rkreadahead.h"
 
 #include "lldir.h"
 #include "llsdserialize.h"
@@ -40,13 +42,14 @@ const int MAX_URL_COUNT = 10;
 // static
 bool LLURLHistory::loadFile(const std::string& filename)
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     bool dataloaded = false;
     sHistorySD = LLSD();
     LLSD data;
 
     std::string user_filename(gDirUtilp->getLindenUserDir() + gDirUtilp->getDirDelimiter() + filename);
 
-    llifstream file(user_filename.c_str());
+    RKReadAheadFile file(user_filename);
     if (file.is_open())
     {
         LLSDSerialize::fromXML(data, file);
@@ -79,7 +82,7 @@ bool LLURLHistory::saveFile(const std::string& filename)
     }
 
     temp_str += gDirUtilp->getDirDelimiter() + filename;
-    llofstream out(temp_str.c_str());
+    RKQueuedFile out(temp_str);
     if (!out.good())
     {
         LL_WARNS() << "Unable to open " << temp_str << " for output." << LL_ENDL;

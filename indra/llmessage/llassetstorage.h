@@ -236,7 +236,7 @@ public:
     bool hasLocalAsset(const LLUUID &uuid, LLAssetType::EType type);
 
     // public interface methods
-    // note that your callback may get called BEFORE the function returns
+    // the cache is looked at and read on a background thread, so a cached asset's callback runs after the function returns. A request that needs no look (shutting down, null id) may call back before
     void getAssetData(const LLUUID uuid, LLAssetType::EType atype, LLGetAssetCallback cb, void *user_data, bool is_priority = false);
 
     /*
@@ -278,8 +278,16 @@ public:
     void        markAssetToxic( const LLUUID& uuid );
 
 protected:
-    bool findInCacheAndInvokeCallback(const LLUUID& uuid, LLAssetType::EType type,
-                                          LLGetAssetCallback callback, void *user_data);
+    // <FS> the cache read for the requests waiting in mPendingDownloads; a miss fetches for them
+    void readCachedForDownloads(const LLUUID& uuid, LLAssetType::EType type);
+    void fetchPendingDownloads(const LLUUID& uuid, LLAssetType::EType type);
+    // the transfer of an estate asset or an inventory item that is not cached
+    void startEstateTransfer(const LLHost &object_sim, const LLUUID &agent_id, const LLUUID &session_id, const LLUUID &asset_id, LLAssetType::EType atype, EstateAssetType etype,
+                             LLGetAssetCallback callback, void *user_data, bool is_priority);
+    void startInvItemTransfer(const LLHost &object_sim, const LLUUID &agent_id, const LLUUID &session_id, const LLUUID &owner_id, const LLUUID &task_id, const LLUUID &item_id,
+                              const LLUUID &asset_id, LLAssetType::EType atype, LLGetAssetCallback callback, void *user_data, bool is_priority);
+    // a transfer's file, read in the background and handed to its callback
+    static void answerTransfer(const LLUUID& uuid, LLAssetType::EType type, LLGetAssetCallback callback, void *user_data, LLExtStat ext_status);
 
     LLSD getPendingDetailsImpl(const request_list_t* requests,
                                LLAssetType::EType asset_type,
@@ -352,10 +360,6 @@ public:
     // debugging
     static const char* getErrorString( S32 status );
 
-    // deprecated file-based methods
-    // Not overriden
-    void getAssetData(const LLUUID uuid, LLAssetType::EType type, void (*callback)(const char*, const LLUUID&, void *, S32, LLExtStat), void *user_data, bool is_priority = false);
-
     /*
      * TransactionID version
      */
@@ -370,7 +374,6 @@ public:
         bool user_waiting = false,
         F64Seconds timeout  = LL_ASSET_STORAGE_TIMEOUT) = 0;
 
-    static void legacyGetDataCallback(const LLUUID &uuid, LLAssetType::EType, void *user_data, S32 status, LLExtStat ext_status);
     static void legacyStoreDataCallback(const LLUUID &uuid, void *user_data, S32 status, LLExtStat ext_status);
 
     // add extra methods to handle metadata
@@ -422,7 +425,6 @@ public:
 class LLLegacyAssetRequest
 {
 public:
-    void    (*mDownCallback)(const char *, const LLUUID&, void *, S32, LLExtStat);
     LLStoreAssetCallback mUpCallback;
 
     void    *mUserData;

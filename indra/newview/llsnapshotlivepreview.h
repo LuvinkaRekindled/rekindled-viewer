@@ -135,6 +135,8 @@ private:
     S32                         mWidth[2];
     S32                         mHeight[2];
     bool                        mImageScaled[2];
+    F32                         mImageU[2] = { 1.f, 1.f };     // <FS> the part of the frozen picture's texture the picture covers
+    F32                         mImageV[2] = { 1.f, 1.f };
     S32                         mMaxImageSize ;
 
     //thumbnail image

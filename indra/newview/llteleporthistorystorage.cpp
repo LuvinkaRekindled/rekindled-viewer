@@ -25,6 +25,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 
 #include "llteleporthistorystorage.h"
 
@@ -216,7 +217,7 @@ void LLTeleportHistoryStorage::save()
     std::string resolvedFilename = gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, mFilename);
 
     // open the history file for writing
-    llofstream file(resolvedFilename.c_str());
+    RKQueuedFile file(resolvedFilename);
     if (!file.is_open())
     {
         LL_WARNS() << "can't open teleport history file \"" << mFilename << "\" for writing" << LL_ENDL;
@@ -234,6 +235,7 @@ void LLTeleportHistoryStorage::save()
 
 void LLTeleportHistoryStorage::load()
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
         // build filename for each user
     std::string resolved_filename = gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, mFilename);
 

@@ -38,7 +38,8 @@ public:
         EV_LOADING = 8,         // not fully loaded: idleUpdateLoadingEffect (the cloud, the first visible handlers)
         EV_DEBUG = 16,          // the debug text: a debug setting, a text object, the own avatar and animesh (their overrides add text)
         EV_SKELETON = 32,       // what the flat joint arrays are made from changed (LLCharacter::skeletonChanged): ensureJointLocals
-        EV_ALL = 63
+        EV_SEX = 64,            // the shape's sex differs from the one in use: updateSexChange (it starts and stops sit motions, which can load: made before the pose job)
+        EV_ALL = 127
     };
 
     // what the presentation of the avatar has to do this frame (step 2: one bit at a time, each decided here and read by the piece)

@@ -304,6 +304,7 @@ public:
     LLImageTGA*         getImageTGA(const std::string& file_name);
     void                deleteCachedImages();
     void                dumpByteCount() const;
+    void                loadAhead();     // <FS> reads the character folder's image files on a background thread
 protected:
     bool                loadImageRaw(const std::string& file_name, LLImageRaw* image_raw);
 private:

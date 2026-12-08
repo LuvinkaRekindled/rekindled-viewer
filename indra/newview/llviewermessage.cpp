@@ -6547,7 +6547,8 @@ bool attempt_standard_notification(LLMessageSystem* msgsystem)
                                         false,
                                         false,
                                         LLSnapshotModel::SNAPSHOT_TYPE_COLOR,
-                                        LLSnapshotModel::SNAPSHOT_FORMAT_PNG);
+                                        LLSnapshotModel::SNAPSHOT_FORMAT_PNG,
+                                        true /*in the background*/);
         }
 
         if (notificationID == "RegionRestartMinutes" ||
@@ -6673,7 +6674,8 @@ static void process_special_alert_messages(const std::string & message)
                                     false,
                                     false,
                                     LLSnapshotModel::SNAPSHOT_TYPE_COLOR,
-                                    LLSnapshotModel::SNAPSHOT_FORMAT_PNG);
+                                    LLSnapshotModel::SNAPSHOT_FORMAT_PNG,
+                                    true /*in the background*/);
     }
 }
 

@@ -162,9 +162,9 @@ public:
     // NORMAL_UPDATE split in two, see LLMotionController::beginUpdateMotions().
     // beginNormalMotionUpdate() returns true if finishNormalMotionUpdate() must
     // still be called, possibly later and from another thread.
-    // <FS> on_job: made inside the character's own pool job (LLMotionController::beginUpdateMotions); only when canBeginNormalMotionUpdateOnJob() held when the job was planned
+    // <FS> on_job: made inside the character's own pool job, after prepareMotionUpdate() on the main thread (LLMotionController::beginUpdateMotions)
+    void prepareMotionUpdate();
     bool beginNormalMotionUpdate(bool on_job = false);
-    bool canBeginNormalMotionUpdateOnJob() const { return mMotionController.canBeginOnJob(); }
     void finishNormalMotionUpdate() { mMotionController.finishUpdateMotions(); }
     bool canDeferNormalMotionUpdate() const { return mMotionController.canDeferBlendPhase(); }
 

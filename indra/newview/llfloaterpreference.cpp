@@ -32,6 +32,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 
 #include "llfloaterpreference.h"
 
@@ -5533,6 +5534,7 @@ void FSPanelPreferenceBackup::onClickBackupSettings()
 
 void FSPanelPreferenceBackup::doBackupSettings(const LLSD& notification, const LLSD& response)
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     LL_INFOS("SettingsBackup") << "entered" << LL_ENDL;
 
     S32 option = LLNotificationsUtil::getSelectedOption(notification, response);
@@ -5790,6 +5792,7 @@ void FSPanelPreferenceBackup::onClickRestoreSettings()
 
 void FSPanelPreferenceBackup:: doRestoreSettings(const LLSD& notification, const LLSD& response)
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     LL_INFOS("SettingsBackup") << "entered" << LL_ENDL;
     // Check the user's answer about restore and restart
     S32 option = LLNotificationsUtil::getSelectedOption(notification, response);

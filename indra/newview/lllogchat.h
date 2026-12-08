@@ -104,6 +104,7 @@ public:
                 const LLUUID& from_id,
                 const std::string& line);
     static bool transcriptFilesExist();
+    static void scanTranscripts();     // <FS> lists the chat logs on a background thread; the two questions below are then answered from the list
     static void findTranscriptFiles(std::string pattern, std::vector<std::string>& list_of_transcriptions);
     static void getListOfTranscriptFiles(std::vector<std::string>& list);
     static void getListOfTranscriptBackupFiles(std::vector<std::string>& list_of_transcriptions);

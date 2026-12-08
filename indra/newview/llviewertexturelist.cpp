@@ -35,6 +35,8 @@
 #include "rkforkjoinpool.h"
 #include "rkgpuzonetimer.h"
 #include "llviewertexturelist.h"
+#include "rkreadahead.h"
+#include "workqueue.h"
 #include "rktexturearrivaltrace.h"     // <FS> the arrival trace
 #include "lldrawpool.h"
 
@@ -256,6 +258,12 @@ static std::string get_texture_list_name()
     }
 }
 
+void LLViewerTextureList::readAheadPrefetchList()
+{
+    RKReadAhead::request(get_texture_list_name());
+    RKReadAhead::request(gDirUtilp->getExpandedFilename(LL_PATH_APP_SETTINGS, "std_bump.ini"));      // (the standard bump maps, added by the same step)
+}
+
 void LLViewerTextureList::doPrefetchImages()
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_TEXTURE;
@@ -291,8 +299,8 @@ void LLViewerTextureList::doPrefetchImages()
     // Pre-fetch textures from last logout
     LLSD imagelist;
     std::string filename = get_texture_list_name();
-    llifstream file;
-    file.open(filename.c_str());
+    RKReadAheadFile file;
+    file.open(filename);
     if (file.is_open())
     {
         if ( ! LLSDSerialize::fromXML(imagelist, file) )
@@ -406,6 +414,8 @@ void LLViewerTextureList::shutdown()
         mCreateTextureList.pop();
     }
     mFastCacheList.clear();
+    mFastCacheReading.clear();
+    ++mFastCacheGeneration;
 
     idxClear();         // <FS> H6
     RKTexRecs::stop();
@@ -1338,7 +1348,7 @@ void LLViewerTextureList::updateImages(F32 max_time)
     F32 remaining_time = max_time;
 
     //loading from fast cache
-    { RK_CPU_ZONE("textures: fast cache"); remaining_time -= updateImagesLoadingFastCache(remaining_time); }
+    { RK_CPU_ZONE("textures: fast cache"); updateImagesLoadingFastCache(); }
     remaining_time = llmax(remaining_time, min_time);
 
     //dispatch to texture fetch threads
@@ -1877,50 +1887,68 @@ F32 LLViewerTextureList::updateImagesCreateTextures(F32 max_time)
     return create_timer.getElapsedTimeF32();
 }
 
-F32 LLViewerTextureList::updateImagesLoadingFastCache(F32 max_time)
+void LLViewerTextureList::updateImagesLoadingFastCache()
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_TEXTURE;
-    if (gDeviceCaps.mIsDisabled) return 0.0f;
-    if(mFastCacheList.empty())
+    if (gDeviceCaps.mIsDisabled || mFastCacheList.empty() || !mFastCacheReading.empty())
     {
-        return 0.f;
+        return;
     }
 
-    //
-    // loading texture raw data from the fast cache directly.
-    //
-
-    LLTimer timer;
-    image_list_t::iterator enditer = mFastCacheList.begin();
+    // <FS> one batch is read on a background thread; its textures are not fetched until it is applied (mInFastCacheList)
+    static const size_t BATCH = 128;
+    std::vector<LLUUID> ids;
+    for (image_list_t::iterator iter = mFastCacheList.begin(); iter != mFastCacheList.end() && mFastCacheReading.size() < BATCH; )
     {
-        // Prelock fast cache mutex to avoid waiting multiple times.
-        LLMutexTrylock fast_cache_lock(LLAppViewer::getTextureCache()->getFastCacheMutex());
-        if (!fast_cache_lock.isLocked())
+        mFastCacheReading.push_back(*iter);
+        ids.push_back((*iter)->getID());
+        iter = mFastCacheList.erase(iter);
+    }
+
+    auto work = [ids]()
+    {
+        std::vector<FastCacheRead> reads(ids.size());
+        for (size_t i = 0; i < ids.size(); ++i)
         {
-            // Cache is busy, skip this update cycle to avoid blocking the main thread.
-            //
-            // Generally fast cache operations are brief and rare in comparison to writing
-            // main texture body, but if disk is busy, it can get stuck for multiple
-            // seconds, waiting for that long is not practical.
-            // But some variant of a timed try lock for 0.1ms or less might be optimal.
-            return 0.0f;
+            LLTimer timer;
+            reads[i].mRaw = LLAppViewer::getTextureCache()->readFromFastCache(ids[i], reads[i].mDiscardLevel);     // (the cache locks itself)
+            reads[i].mSeconds = timer.getElapsedTimeF32();
         }
-        for (image_list_t::iterator iter = mFastCacheList.begin();
-            iter != mFastCacheList.end();)
+        return reads;
+    };
+    const U32 generation = mFastCacheGeneration;
+    auto done = [generation](std::vector<FastCacheRead> reads) { gTextureList.applyFastCacheBatch(generation, reads); };
+    LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop");
+    LL::WorkQueue::ptr_t general_queue = LL::WorkQueue::getInstance("General");
+    if (!main_queue || !general_queue || !main_queue->postTo(general_queue, decltype(work)(work), decltype(done)(done)))
+    {
+        done(work());       // no pool (shutting down)
+    }
+}
+
+void LLViewerTextureList::applyFastCacheBatch(U32 generation, const std::vector<FastCacheRead>& reads)
+{
+    if (generation != mFastCacheGeneration || reads.size() != mFastCacheReading.size())
+    {
+        return;
+    }
+    RK_CPU_ZONE("load: texture fast cache apply");
+    for (size_t i = 0; i < reads.size(); ++i)
+    {
+        LLViewerFetchedTexture* imagep = mFastCacheReading[i];
+        if (imagep->isInImageList())
         {
-            image_list_t::iterator curiter = iter++;
-            enditer = iter;
-            LLViewerFetchedTexture* imagep = *curiter;
-            imagep->loadFromFastCache();
+            imagep->applyFastCache(reads[i].mRaw, reads[i].mDiscardLevel, reads[i].mSeconds);
             // <FS:Ansariel> Fast cache stats
             sNumFastCacheReads++;
             // </FS:Ansariel>
-            if (timer.getElapsedTimeF32() > max_time)
-                break;
+        }
+        else
+        {
+            imagep->setInFastCacheList(false);
         }
     }
-    mFastCacheList.erase(mFastCacheList.begin(), enditer);
-    return timer.getElapsedTimeF32();
+    mFastCacheReading.clear();
 }
 
 void LLViewerTextureList::forceImmediateUpdate(LLViewerFetchedTexture* imagep)
@@ -2330,7 +2358,16 @@ void LLViewerTextureList::decodeAllImages(F32 max_time)
     LLTimer timer;
 
     //loading from fast cache
-    max_time -= updateImagesLoadingFastCache(max_time);
+    // (all of them, here and now: this is the "decode everything" of the start)
+    {
+        LLTimer fast_cache_timer;
+        for (LLPointer<LLViewerFetchedTexture> image : mFastCacheList)
+        {
+            image->loadFromFastCache();
+        }
+        mFastCacheList.clear();
+        max_time -= fast_cache_timer.getElapsedTimeF32();
+    }
 
     // Update texture stats and priorities
     std::vector<LLPointer<LLViewerFetchedTexture> > image_list;

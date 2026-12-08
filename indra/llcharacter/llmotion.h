@@ -165,6 +165,9 @@ public:
     // requires this
     virtual bool canDeprecate();
 
+    // <FS> true: a start asked for while this motion was loading counts from when it was asked, not from when the load finished
+    virtual bool keepsStartTimeWhenLoaded() const { return false; }
+
     // optional callback routine called when animation deactivated.
     void    setDeactivateCallback( void (*cb)(void *), void* userdata );
 
@@ -198,6 +201,7 @@ protected:
     F32 mStopTimestamp;         // time when motion was told to stop
     F32 mSendStopTimestamp;     // time when simulator should be told to stop this motion
     F32 mResidualWeight;        // blend weight at beginning of stop motion phase
+    F32 mRequestedStartTime = 0.f;  // <FS> the start asked for while the motion was loading
     F32 mFadeWeight;            // for fading in and out based on LOD
     U8  mJointSignature[3][LL_CHARACTER_MAX_ANIMATED_JOINTS];   // signature of which joints are animated at what priority
     void (*mDeactivateCallback)(void* data);

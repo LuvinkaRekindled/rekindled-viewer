@@ -32,6 +32,7 @@
 #include "linden_common.h"
 
 #include "llxmlparser.h"
+#include "rkreadahead.h"
 #include "llerror.h"
 
 
@@ -72,8 +73,20 @@ bool LLXmlParser::parseFile(const std::string &path)
 
     bool success = true;
 
-    LLFILE* file = LLFile::fopen(path, "rb");       /* Flawfinder: ignore */
-    if( !file )
+    // <FS> from memory when it was read ahead (the avatar definition files, at login)
+    std::string read_ahead;
+    bool found = false;
+    const bool in_memory = RKReadAhead::take(path, read_ahead, found) && found && !read_ahead.empty();
+    LLFILE* file = in_memory ? nullptr : LLFile::fopen(path, "rb");       /* Flawfinder: ignore */
+    if (in_memory)
+    {
+        if (!XML_Parse(mParser, read_ahead.data(), (int)read_ahead.size(), true))
+        {
+            mAuxErrorString = llformat( "Error while parsing file  %s", path.c_str() );
+            success = false;
+        }
+    }
+    else if( !file )
     {
         mAuxErrorString = llformat( "Couldn't open file %s", path.c_str());
         success = false;

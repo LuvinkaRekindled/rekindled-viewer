@@ -511,7 +511,8 @@ public:
     void        setCanUseHTTP(bool can_use_http) {mCanUseHTTP = can_use_http;}
 
     void        forceToDeleteRequest();
-    void        loadFromFastCache();
+    void        loadFromFastCache();        // reads and applies at once (the start's "decode everything")
+    void        applyFastCache(const LLPointer<LLImageRaw>& raw, S32 discard_level, F32 read_seconds);
     void        setInFastCacheList(bool in_list) { mInFastCacheList = in_list; }
     bool        isInFastCacheList() { return mInFastCacheList; }
 

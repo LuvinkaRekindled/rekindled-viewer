@@ -145,7 +145,7 @@ class LLAudioBufferOpenAL : public LLAudioBuffer{
         LLAudioBufferOpenAL();
         virtual ~LLAudioBufferOpenAL();
 
-        bool loadWAV(const std::string& filename);
+        bool setPCM(const LLAudioPCM& pcm);
         U32 getLength();
 
         friend class LLAudioChannelOpenAL;

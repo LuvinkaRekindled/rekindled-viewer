@@ -26,6 +26,7 @@
 
 #include "llviewerprecompiledheaders.h"
 #include "llexperiencelog.h"
+#include "rkreadahead.h"
 
 #include "lldispatcher.h"
 #include "llsdserialize.h"
@@ -194,7 +195,7 @@ void LLExperienceLog::loadEvents()
     LLSD settings = LLSD::emptyMap();
 
     std::string filename = getFilename();
-    llifstream stream(filename.c_str());
+    RKReadAheadFile stream(filename);
     LLSDSerialize::fromXMLDocument(settings, stream);
 
     if(settings.has("MaxDays"))

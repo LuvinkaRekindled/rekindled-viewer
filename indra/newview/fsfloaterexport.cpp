@@ -816,6 +816,7 @@ void FSFloaterObjectExport::inventoryChanged(LLViewerObject* object, LLInventory
             data->description = item->getDescription();
             data->user_data = this;
             data->uuid = item->getUUID();
+            data->floater = getHandle();
 
             if (item->getAssetUUID().isNull() || item->getType() == LLAssetType::AT_NOTECARD || item->getType() == LLAssetType::AT_LSL_TEXT)
             {
@@ -848,6 +849,11 @@ void FSFloaterObjectExport::inventoryChanged(LLViewerObject* object, LLInventory
 void FSFloaterObjectExport::onLoadComplete(const LLUUID& asset_uuid, LLAssetType::EType type, void* user_data, S32 status, LLExtStat ext_status)
 {
     FSAssetResourceData* data = (FSAssetResourceData*)user_data;
+    if (data->floater.isDead())
+    {
+        delete data;
+        return;
+    }
     FSFloaterObjectExport* self = (FSFloaterObjectExport*)data->user_data;
     LLUUID item_uuid = data->uuid;
     self->removeRequestedAsset(item_uuid);
@@ -934,6 +940,7 @@ void FSFloaterObjectExport::onLoadComplete(const LLUUID& asset_uuid, LLAssetType
                 FSAssetResourceData* anim_data = new FSAssetResourceData;
                 anim_data->name = anim_step->mAnimName;
                 anim_data->user_data = self;
+                anim_data->floater = self->getHandle();
                 anim_data->uuid = anim_step->mAnimAssetID;
 
                 LL_DEBUGS("export") << "Requesting animation asset " << anim_step->mAnimAssetID.asString() << LL_ENDL;
@@ -957,6 +964,7 @@ void FSFloaterObjectExport::onLoadComplete(const LLUUID& asset_uuid, LLAssetType
                 FSAssetResourceData* sound_data = new FSAssetResourceData;
                 sound_data->name = sound_step->mSoundName;
                 sound_data->user_data = self;
+                sound_data->floater = self->getHandle();
                 sound_data->uuid = sound_step->mSoundAssetID;
 
                 LL_DEBUGS("export") << "Requesting sound asset " << sound_step->mSoundAssetID.asString() << LL_ENDL;

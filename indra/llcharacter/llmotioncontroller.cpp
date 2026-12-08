@@ -295,6 +295,7 @@ void LLMotionController::setTimeStep(F32 step)
 //-----------------------------------------------------------------------------
 void LLMotionController::setTimeFactor(F32 time_factor)
 {
+    syncClock();
     mTimeFactor = time_factor;
 }
 
@@ -405,6 +406,8 @@ LLMotion* LLMotionController::createMotion( const LLUUID &id )
 //-----------------------------------------------------------------------------
 bool LLMotionController::startMotion(const LLUUID &id, F32 start_offset)
 {
+    syncClock();
+
     // do we have an instance of this motion for this character?
     LLMotion *motion = findMotion(id);
 
@@ -447,6 +450,7 @@ bool LLMotionController::startMotion(const LLUUID &id, F32 start_offset)
 //-----------------------------------------------------------------------------
 bool LLMotionController::stopMotionLocally(const LLUUID &id, bool stop_immediate)
 {
+    syncClock();
     // if already inactive, return false
     LLMotion *motion = findMotion(id);
     // SL-1290: always stop immediate if paused
@@ -927,7 +931,14 @@ void LLMotionController::updateLoadingMotions()
             // this motion should be playing
             if (!motionp->isStopped())
             {
-                activateMotionInstance(motionp, mAnimTime);
+                activateMotionInstance(motionp, motionp->keepsStartTimeWhenLoaded() ? motionp->mRequestedStartTime : mAnimTime);
+            }
+            else if (mDeprecatedMotions.find(motionp) != mDeprecatedMotions.end())
+            {
+                // <FS> replaced by a newer instance while it was loading: nothing will ever activate or deactivate it
+                mDeprecatedMotions.erase(motionp);
+                mLoadedMotions.erase(motionp);
+                delete motionp;
             }
         }
         else if (status == LLMotion::STATUS_FAILURE)
@@ -970,11 +981,52 @@ void LLMotionController::updateMotions(bool force_update)
 //-----------------------------------------------------------------------------
 bool (*LLMotionController::sAnimTimeHook)(LLMotionController*, F32&) = nullptr;
 
-// <FS> 2026-11-28: nothing in the begin has to be made by the main thread when no motion is loading, the loaded ones are under the cap, the controller is not paused and no time quantum is in use: the purge and the
-// loading would do nothing, what is left is the character's own timing
-bool LLMotionController::canBeginOnJob() const
+std::atomic<U64> LLMotionController::sMainSteps{ 0 };
+std::atomic<U64> LLMotionController::sMinimalRun{ 0 };
+std::atomic<U64> LLMotionController::sMinimalSkipped{ 0 };
+
+// <FS> the part of an update that only the main thread can make, before the character's pool job
+void LLMotionController::mainThreadStep()
 {
-    return !mPaused && mTimeStep == 0.f && mLoadingMotions.empty() && mLoadedMotions.size() <= MAX_MOTION_INSTANCES;
+    if (mLoadingMotions.empty() && mLoadedMotions.size() <= MAX_MOTION_INSTANCES)
+    {
+        return;
+    }
+    ++sMainSteps;
+    purgeExcessMotions();
+    updateLoadingMotions();
+}
+
+bool LLMotionController::somethingInProgress() const
+{
+    if (!mHasRunOnce || !mLoadingMotions.empty() || mLoadedMotions.size() > MAX_MOTION_INSTANCES)
+    {
+        return true;
+    }
+    for (const LLMotion* motion : mActiveMotions)
+    {
+        if (motion->isStopped() || motion->mSendStopTimestamp != F32_MAX)     // easing out, or it ends by itself
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void LLMotionController::syncClock()
+{
+    if (!mClockBehind)
+    {
+        return;
+    }
+    mClockBehind = false;
+    const F32 cur_time = mTimer.getElapsedTimeF32();
+    if (!mPaused)
+    {
+        mAnimTime += (cur_time - mPrevTimerElapsed) * mTimeFactor;
+    }
+    mPrevTimerElapsed = cur_time;
+    mLastTime = mAnimTime;
 }
 
 bool LLMotionController::beginUpdateMotions(bool force_update, bool on_job)
@@ -985,6 +1037,8 @@ bool LLMotionController::beginUpdateMotions(bool force_update, bool on_job)
     // does not work as implemented.
     // Currently setting mTimeStep to nonzero is disabled elsewhere.
     bool use_quantum = (mTimeStep != 0.f);
+
+    mClockBehind = false;       // <FS> the time taken here covers whatever was left out
 
     // Always update mPrevTimerElapsed
     F32 cur_time = mTimer.getElapsedTimeF32();
@@ -1121,6 +1175,15 @@ void LLMotionController::updateMotionsMinimal()
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_AVATAR;
     // <FS> LL bcb90c8dc (#6530): keep the animation clock moving while the pose work is skipped, otherwise the avatar resumes from its old animation state once it is updated again
+    // A character with nothing under way is left alone altogether: the clock catches up at its next update, or in syncClock() before anything stamps a time
+    if (!somethingInProgress())
+    {
+        mClockBehind = true;
+        ++sMinimalSkipped;
+        return;
+    }
+    ++sMinimalRun;
+    mClockBehind = false;
     // Always update mPrevTimerElapsed
     F32 cur_time = mTimer.getElapsedTimeF32();
     F32 delta_time = cur_time - mPrevTimerElapsed;
@@ -1167,6 +1230,10 @@ bool LLMotionController::activateMotionInstance(LLMotion *motion, F32 time)
     if (mLoadingMotions.find(motion) != mLoadingMotions.end())
     {
         // we want to start this motion, but we can't yet, so flag it as started
+        if (motion->isStopped())
+        {
+            motion->mRequestedStartTime = time;     // <FS> the first start since it was stopped
+        }
         motion->setStopped(false);
         // report pending animations as activated
         return true;
@@ -1324,6 +1391,7 @@ void LLMotionController::deactivateAllMotions()
 //-----------------------------------------------------------------------------
 void LLMotionController::flushAllMotions()
 {
+    syncClock();
     std::vector<std::pair<LLUUID,F32> > active_motions;
     active_motions.reserve(mActiveMotions.size());
     for (motion_list_t::iterator iter = mActiveMotions.begin();
@@ -1336,6 +1404,15 @@ void LLMotionController::flushAllMotions()
         motionp->deactivate(); // don't call deactivateMotionInstance() because we are going to reactivate it
     }
     mActiveMotions.clear();
+
+    // <FS> started but still loading: restarted with the others, or the start would be lost with the instance
+    for (LLMotion* motionp : mLoadingMotions)
+    {
+        if (motionp && !motionp->isStopped())
+        {
+            active_motions.push_back(std::make_pair(motionp->getID(), mAnimTime - motionp->mRequestedStartTime));
+        }
+    }
 
     // delete all motion instances
     deleteAllMotions();
@@ -1356,6 +1433,7 @@ void LLMotionController::flushAllMotions()
 //-----------------------------------------------------------------------------
 void LLMotionController::pauseAllMotions()
 {
+    syncClock();
     if (!mPaused)
     {
         //LL_INFOS() << "Pausing animations..." << LL_ENDL;
@@ -1370,6 +1448,7 @@ void LLMotionController::pauseAllMotions()
 //-----------------------------------------------------------------------------
 void LLMotionController::unpauseAllMotions()
 {
+    syncClock();
     if (mPaused)
     {
         //LL_INFOS() << "Unpausing animations..." << LL_ENDL;

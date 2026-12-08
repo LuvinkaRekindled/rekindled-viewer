@@ -408,96 +408,38 @@ void LLAudioBufferOpenAL::cleanup()
     }
 }
 
-bool LLAudioBufferOpenAL::loadWAV(const std::string& filename)
+bool LLAudioBufferOpenAL::setPCM(const LLAudioPCM& pcm)
 {
     cleanup();
 
-    // The decoder writes a plain PCM wav (RIFF header, "fmt " and "data" chunks)
-    llifstream file(filename.c_str(), std::ios::binary);
-    if (!file.is_open())
-    {
-        // It's common for the file to not actually exist.
-        LL_DEBUGS() << "LLAudioBufferOpenAL::loadWAV() Error loading " << filename << ": no such file" << LL_ENDL;
-        return false;
-    }
-
-    std::vector<char> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    auto fail = [&](const char* why)
-    {
-        LL_WARNS() << "LLAudioBufferOpenAL::loadWAV() Error loading " << filename << ": " << why << LL_ENDL;
-        return false;
-    };
-
-    auto u16 = [&](size_t at) { return (U32)(U8)bytes[at] | ((U32)(U8)bytes[at + 1] << 8); };
-    auto u32 = [&](size_t at) { return u16(at) | (u16(at + 2) << 16); };
-
-    if (bytes.size() < 12 || memcmp(bytes.data(), "RIFF", 4) != 0 || memcmp(bytes.data() + 8, "WAVE", 4) != 0)
-    {
-        return fail("not a wav file");
-    }
-
-    U32 channels = 0;
-    U32 rate = 0;
-    U32 bits = 0;
-    U32 tag = 0;
-    size_t data_at = 0;
-    size_t data_size = 0;
-    size_t at = 12;
-    while (at + 8 <= bytes.size())
-    {
-        const size_t chunk_size = u32(at + 4);
-        const size_t body = at + 8;
-        if (memcmp(bytes.data() + at, "fmt ", 4) == 0 && chunk_size >= 16 && body + 16 <= bytes.size())
-        {
-            tag = u16(body);
-            channels = u16(body + 2);
-            rate = u32(body + 4);
-            bits = u16(body + 14);
-        }
-        else if (memcmp(bytes.data() + at, "data", 4) == 0)
-        {
-            data_at = body;
-            // a size of 0 or past the end (a file still being written) means the rest of the file
-            data_size = (chunk_size == 0 || body + chunk_size > bytes.size()) ? bytes.size() - body : chunk_size;
-            break;
-        }
-        at = body + chunk_size + (chunk_size & 1);
-    }
-
-    if (data_at == 0 || rate == 0)
-    {
-        return fail("no fmt or data chunk");
-    }
-    if (tag != 1 /*PCM*/ && tag != 0xFFFE /*extensible, 16 bit PCM from the decoder*/)
-    {
-        return fail("not PCM");
-    }
-
     ALenum format = AL_NONE;
-    if (bits == 16)
+    size_t data_size = pcm.mDataSize;
+    if (pcm.mBits == 16)
     {
-        format = (channels == 1) ? AL_FORMAT_MONO16 : (channels == 2) ? AL_FORMAT_STEREO16 : AL_NONE;
-        data_size &= ~(size_t)(2 * channels - 1);
+        format = (pcm.mChannels == 1) ? AL_FORMAT_MONO16 : (pcm.mChannels == 2) ? AL_FORMAT_STEREO16 : AL_NONE;
+        data_size &= ~(size_t)(2 * pcm.mChannels - 1);
     }
-    else if (bits == 8)
+    else if (pcm.mBits == 8)
     {
-        format = (channels == 1) ? AL_FORMAT_MONO8 : (channels == 2) ? AL_FORMAT_STEREO8 : AL_NONE;
-        data_size &= ~(size_t)(channels - 1);
+        format = (pcm.mChannels == 1) ? AL_FORMAT_MONO8 : (pcm.mChannels == 2) ? AL_FORMAT_STEREO8 : AL_NONE;
+        data_size &= ~(size_t)(pcm.mChannels - 1);
     }
     if (format == AL_NONE || data_size == 0)
     {
-        return fail("unsupported format or no samples");
+        LL_WARNS() << "unsupported sound format or no samples" << LL_ENDL;
+        return false;
     }
 
     alGetError();
     alGenBuffers(1, &mALBuffer);
-    alBufferData(mALBuffer, format, bytes.data() + data_at, (ALsizei)data_size, (ALsizei)rate);
+    alBufferData(mALBuffer, format, pcm.mFile.data() + pcm.mDataAt, (ALsizei)data_size, (ALsizei)pcm.mRate);
     const ALenum error = alGetError();
     if (error != AL_NO_ERROR)
     {
         cleanup();
         mALBuffer = AL_NONE;
-        return fail("OpenAL refused the buffer");
+        LL_WARNS() << "OpenAL refused the buffer" << LL_ENDL;
+        return false;
     }
 
     return true;

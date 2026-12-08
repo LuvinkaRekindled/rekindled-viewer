@@ -26,6 +26,7 @@
  */
 
 #include "llviewerprecompiledheaders.h"
+#include "rkdiskqueue.h"
 
 #include "lltoolbarview.h"
 
@@ -226,6 +227,7 @@ bool LLToolBarView::addCommandInternal(const LLCommandId& command, LLToolBar* to
 
 bool LLToolBarView::loadToolbars(bool force_default)
 {
+    RKDiskQueue::drain();     // <FS> what was written through the disk queue is on disk before this looks
     LLToolBarView::ToolbarSet toolbar_set;
     bool err = false;
 
@@ -486,13 +488,9 @@ void LLToolBarView::saveToolbars() const
     if(!output_node->isNull())
     {
         const std::string& filename = gDirUtilp->getExpandedFilename(LL_PATH_PER_SL_ACCOUNT, "toolbars.xml");
-        LLFILE *fp = LLFile::fopen(filename, "w");
-        if (fp != NULL)
-        {
-            LLXMLNode::writeHeaderToFile(fp);
-            output_node->writeToFile(fp);
-            fclose(fp);
-        }
+        RKQueuedFile file(filename);
+        file << "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\" ?>\n";
+        output_node->writeToOstream(file);      // (a node made here has no default to match, which is all writeToFile checked first)
     }
 }
 

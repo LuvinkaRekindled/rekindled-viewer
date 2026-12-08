@@ -27,6 +27,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "lltexturecache.h"
+#include "workqueue.h"
 #include "rkdecodedtexturecache.h"
 
 #include "llapr.h"
@@ -852,7 +853,12 @@ size_t LLTextureCache::update(F32 max_time_ms)
     if(!res && timer.getElapsedTimeF32() > MAX_TIME_INTERVAL)
     {
         timer.reset() ;
-        writeUpdatedEntries() ;
+        // <FS> on a background thread (it takes the header lock, as the cache's own thread does)
+        LL::WorkQueue::ptr_t queue = LL::WorkQueue::getInstance("General");
+        if (!queue || !queue->post([this]() { writeUpdatedEntries(); }))
+        {
+            writeUpdatedEntries() ;
+        }
     }
 
     return res;

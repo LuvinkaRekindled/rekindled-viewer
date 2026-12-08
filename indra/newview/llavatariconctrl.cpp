@@ -27,6 +27,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "llavatariconctrl.h"
+#include "rkreadahead.h"
 
 #include <boost/signals2.hpp>
 
@@ -76,7 +77,7 @@ void LLAvatarIconIDCache::load  ()
 
     // build filename for each user
     std::string resolved_filename = gDirUtilp->getExpandedFilename(LL_PATH_CACHE, mFilename);
-    llifstream file(resolved_filename.c_str());
+    RKReadAheadFile file(resolved_filename);
 
     if (!file.is_open())
         return;
