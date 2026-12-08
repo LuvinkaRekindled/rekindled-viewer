@@ -11023,15 +11023,17 @@ void main()
             ivec2 sz = textureSize(uPyr, lod);
             ivec2 t0 = min(ivec2(floor(pmn / texel)), sz - 1);
             ivec2 t1 = min(ivec2(floor(pmx / texel)), sz - 1);
-            t1 = min(t1, t0 + 11);
+            // every texel the rectangle covers is read: with the level chosen above it covers at most 2^(fine - 1) + 1 in a direction (17 with the default). The bound only keeps the loop finite for a broken box. A fixed 12
+            // left up to a quarter of a rectangle unread, and a box whose visible part lay there was judged occluded: an avatar vanished at some distances and angles (2026-12-08)
+            t1 = min(t1, t0 + (1 << clamp(int(pc.fine) - 1, 0, 6)));
             float maxd = PYR_FAR_INIT;        // the farthest depth of the pyramid texels the box covers
             for (int y = t0.y; y <= t1.y; ++y)
                 for (int x = t0.x; x <= t1.x; ++x)
                     maxd = PYR_FAR_MERGE(maxd, texelFetch(uPyr, ivec2(x, y), lod).r);
             if (dump)
             {
-                // the bug hunt's watcher: what this test read for the watched box. 0-15: the uv rectangle, the level, the texel range read (after the 12 texel cap) and before it, the box's nearest depth, the farthest depth
-                // of the texels, the texel size in pixels, the level's size. 16-159: the 12 x 12 texels read at the level (-1: not read). 160-163 and 164-419: a 16 x 16 window of the next level around the rectangle
+                // the bug hunt's watcher: what this test read for the watched box. 0-15: the uv rectangle, the level, the texel range read (after the loop's bound) and before it, the box's nearest depth, the farthest depth
+                // of the texels, the texel size in pixels, the level's size. 16-159: the first 12 x 12 of the texels read at the level (-1: not read). 160-163 and 164-419: a 16 x 16 window of the next level around the rectangle
                 // (origin, level, texel size; -1: outside the level). 420: 1 = this dump is of a sampled test.
                 Dbg d = Dbg(uvec2(pc.dbgLo, pc.dbgHi));
                 ivec2 t1u = min(ivec2(floor(pmx / texel)), sz - 1);
@@ -11264,7 +11266,7 @@ void hiz_watch_log(const HizState::Pending& p)
     }
     char line[512];
     std::string text;
-    snprintf(line, sizeof(line), "worker, Hi-Z test of the watched box (record serial %u): %s, word %u. uv rectangle (%.3f,%.3f)-(%.3f,%.3f), level %d (texel %g px, level size %dx%d), texels read x %d..%d y %d..%d (before the 12 texel cap: to x %d y %d); the box's nearest point %.1f m (depth %.5f), the farthest depth of the texels %.1f m (depth %.5f)\n",
+    snprintf(line, sizeof(line), "worker, Hi-Z test of the watched box (record serial %u): %s, word %u. uv rectangle (%.3f,%.3f)-(%.3f,%.3f), level %d (texel %g px, level size %dx%d), texels read x %d..%d y %d..%d (before the loop's bound: to x %d y %d); the box's nearest point %.1f m (depth %.5f), the farthest depth of the texels %.1f m (depth %.5f)\n",
         p.mSerial, (word & 1u) ? "OCCLUDED" : "visible", word, d[0], d[1], d[2], d[3], (int)d[4], d[13], (int)d[14], (int)d[15], (int)d[5], (int)d[7], (int)d[6], (int)d[8], (int)d[9], (int)d[10], metres(d[11]), d[11], metres(d[12]), d[12]);
     text += line;
     text += "texels read, view depth in metres of the farthest surface in each (-- not read; a value smaller than the box's nearest point = something nearer in the whole texel):\n";
@@ -11424,7 +11426,7 @@ void on_hiz_boxes(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
     tpc.mCount = h.mEntries;
     tpc.mLevels = levels;
     tpc.mDepth[0] = (F32)w; tpc.mDepth[1] = (F32)hgt;
-    static const U32 fine = []() { const char* e = getenv("RK_VK_HIZ_FINE"); return e ? (U32)atoi(e) : 5u; }();      // how many pyramid levels finer than "the rectangle spans two texels" the test reads (5: the rectangle spans up to about 9 x 9 texels of a level 4 finer; 3 lost 23 % of the queries' savings, 5 lost 15 %)
+    static const U32 fine = []() { const char* e = getenv("RK_VK_HIZ_FINE"); return e ? (U32)atoi(e) : 5u; }();      // how many pyramid levels finer than "the rectangle spans two texels" the test reads (5: the rectangle spans 9 to 17 texels of a level 4 finer, all of them read; 3 lost 23 % of the queries' savings, 5 lost 15 %: measured while at most 12 were read)
     tpc.mFine = fine;
     // the bug hunt's watcher: the watched group's box in this record (found by its centre), and where the test writes what it read for it
     U32 watch = ~0u;
