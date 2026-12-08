@@ -89,6 +89,7 @@ private:
         void updateRenderRes();
         void doIdleUpdate();
         bool doUpdateGeometry(LLDrawable *drawable);
+        bool onlyBends() const;
         LLVector3 getPivotPosition() const;
         void onSetVolume(const LLVolumeParams &volume_params, const S32 detail);
         void onSetScale(const LLVector3 &scale, bool damped);

@@ -2439,6 +2439,12 @@ void LLPipeline::applyAvOpsRange(const AvOp* begin, const AvOp* end)
                 op.mObject->dirtySpatialGroup();
             }
             break;
+        case AvOp::DIRTY_MESH:
+            if (op.mObject && !op.mObject->isDead())
+            {
+                op.mObject->dirtySpatialMesh();
+            }
+            break;
         }
     }
     total_ops += (U64)(end - begin);
@@ -2704,7 +2710,273 @@ bool LLPipeline::coldGroup(const LLSpatialGroup* group)
 
 void LLPipeline::updateMovedList(LLDrawable::drawable_vector_t& moved_list)
 {
+    if (&moved_list == &mMovedList)
+    {
+        moveLinksetsInJobs(moved_list);
+    }
+    else if (&moved_list == &mMovedBridge)
+    {
+        moveBridgesInJobs(moved_list);
+    }
     updateMovedListSerial(moved_list);
+}
+
+// <FS> objects step 4 (ownership): the boxes of the linksets that moved, as pool jobs. The main thread balances each bridge's own octree first (balance can destroy a group), a job makes a bridge's box
+// (updateSpatialExtents: it writes the bridge and the groups of the bridge's octree only, as the avatars' jobs already do for attachments), and the entries' bookkeeping follows on the main thread. An entry the
+// avatar's job moved (EARLY_MOVE) and a dead one are left for updateMovedListSerial, which runs afterwards. With a job's worth or less, all of it is left to it.
+void LLPipeline::moveBridgesInJobs(LLDrawable::drawable_vector_t& moved_list)
+{
+    constexpr size_t kChunk = 8;
+    static std::vector<LLPointer<LLDrawable> > bridges;
+    static U64 frames = 0, job_frames = 0, in_jobs = 0, listed = 0;
+
+    RKForkJoinPool* pool = RKForkJoinPool::shared();
+    bridges.clear();
+    if (pool && !RKAttCensus::sOn)      // (the attachment census counts the moves with plain counters)
+    {
+        for (const LLPointer<LLDrawable>& entry : moved_list)
+        {
+            LLDrawable* drawablep = entry.get();
+            if (!drawablep || !drawablep->ownsInstanceRow() || drawablep->isDead() || !drawablep->isSpatialBridge() || drawablep->isState(LLDrawable::EARLY_MOVE))
+            {
+                continue;
+            }
+            bool seen = false;
+            const bool cold = movedEntryIsCold(drawablep, seen);
+            if (cold && coldMode() >= 2)
+            {
+                continue;       // (the serial pass leaves it on the list)
+            }
+            sColdMovedSeen += seen ? 1 : 0;
+            sColdMovedSkipped += cold ? 1 : 0;
+            bridges.push_back(drawablep);
+        }
+    }
+    ++frames;
+    listed += moved_list.size();
+    if (bridges.size() > kChunk)
+    {
+        RK_CPU_ZONE("pipeline: moved bridges (pool jobs + joins)");
+        for (LLPointer<LLDrawable>& bridge : bridges)
+        {
+            static_cast<LLSpatialBridge*>(bridge.get())->balanceForMove();
+        }
+        const std::function<void(size_t)> job = [](size_t c)
+        {
+            const size_t end = std::min(bridges.size(), (c + 1) * kChunk);
+            for (size_t k = c * kChunk; k < end; ++k)
+            {
+                static_cast<LLSpatialBridge*>(bridges[k].get())->updateSpatialExtents();
+            }
+        };
+        {
+            RKForkJoinPool::Label label("pipeline: moved bridges");
+            pool->join(pool->launch((bridges.size() + kChunk - 1) / kChunk, job, true));       // (the jobs read none of the pipeline's queues)
+        }
+        for (LLPointer<LLDrawable>& bridge : bridges)
+        {
+            bridge->clearState(LLDrawable::EARLY_MOVE | LLDrawable::MOVE_UNDAMPED);
+            movedEntryArrived(bridge.get());
+        }
+        // (an entry is on the list exactly while it has ON_MOVE_LIST: the ones that arrived come off in one pass)
+        moved_list.erase(std::remove_if(moved_list.begin(), moved_list.end(), [](const LLPointer<LLDrawable>& entry)
+        {
+            return entry.notNull() && entry->ownsInstanceRow() && !entry->isState(LLDrawable::ON_MOVE_LIST);
+        }), moved_list.end());
+        ++job_frames;
+        in_jobs += bridges.size();
+    }
+    bridges.clear();
+    if (rk_diag_on() && frames % 600 == 0)
+    {
+        RK_DIAG("BridgeJobs") << "moved boxes: " << frames << " frames, " << listed << " entries in all, in pool jobs on " << job_frames << " frames, " << in_jobs << " boxes made in jobs" << LL_ENDL;
+    }
+}
+
+// the Cold rule's look at an entry of the moved list (see coldGroup): seen = the rule applies to it, the result = it is inside a Cold group (it is left on the list unmoved with cold mode 2 and up)
+bool LLPipeline::movedEntryIsCold(LLDrawable* drawablep, bool& seen)
+{
+    seen = false;
+    if (!(coldMode() > 0 && !drawablep->isDead() && drawablep->isRoot() && !drawablep->isState(LLDrawable::RIGGED | LLDrawable::RIGGED_CHILD | LLDrawable::EARLY_MOVE)))
+    {
+        return false;
+    }
+    // Cold: a plain root object whose group nobody has looked at for a while, and which is still inside that group, is left on the list unmoved; it is marked undamped so that it
+    // jumps to where it is when the group is looked at again instead of sliding there. (Children of a Cold root were tried in lap cold2: 42 of the 89 children after a turn have a Cold root, skipping
+    // them saved 0.03 ms in updateMovedList; the entries left are in view or are avatars' attachments. Not kept.)
+    LLViewerObject* vobj = drawablep->getVObj();
+    LLSpatialGroup* group = drawablep->getSpatialGroup();
+    if (!vobj || !group || vobj->isAvatar() || vobj->isAttachment() || vobj->isHUDAttachment())
+    {
+        return false;
+    }
+    seen = true;
+    if (!coldGroup(group))
+    {
+        return false;
+    }
+    const LLVector4a* b = group->getBounds();
+    LLVector4a p;
+    p.load3(vobj->getPositionAgent().mV);
+    LLVector4a d;
+    d.setSub(p, b[0]);
+    d.setAbs(d);
+    LLVector4a over;
+    over.setSub(d, b[1]);
+    return over.getF32ptr()[0] <= 0.f && over.getF32ptr()[1] <= 0.f && over.getF32ptr()[2] <= 0.f;
+}
+
+// an entry of the moved list that has arrived: it is no longer on the list (the caller takes it off)
+void LLPipeline::movedEntryArrived(LLDrawable* drawablep)
+{
+    if (drawablep->isRoot() && !drawablep->isState(LLDrawable::ACTIVE))
+    {
+        drawablep->makeStatic();
+    }
+    drawablep->clearState(LLDrawable::ON_MOVE_LIST);
+    if (drawablep->isState(LLDrawable::ANIMATED_CHILD))
+    { //will likely not receive any future world matrix updates
+        // -- this keeps attachments from getting stuck in space and falling off your avatar
+        drawablep->clearState(LLDrawable::ANIMATED_CHILD);
+        markRebuild(drawablep, LLDrawable::REBUILD_VOLUME);
+        if (drawablep->getVObj())
+        {
+            drawablep->getVObj()->dirtySpatialGroup();
+        }
+    }
+}
+
+// <FS> objects step 3 (ownership): the moved list's parts of world linksets (not worn, not animated mesh, already active) are moved as pool jobs, all the roots and then all the children, whose move only reads the
+// root's. What a move writes besides its own drawable, faces and object (rebuild marks, partition moves, the bridge, group dirtying, hover text, face stamps) goes to each job's ledgers, made after the joins, and an
+// entry's bookkeeping after that. Everything else on the list is left for updateMovedListSerial, which runs afterwards: a sitter is moved after its seat. With a job's worth or less, all of it is left to it.
+void LLPipeline::moveLinksetsInJobs(LLDrawable::drawable_vector_t& moved_list)
+{
+    constexpr size_t kChunk = 8;
+    struct Ledger
+    {
+        std::vector<AvOp> mOps;
+        std::vector<SortDelta> mSort;
+        std::vector<LLFace::Ref> mStamps;
+    };
+    static std::vector<LLPointer<LLDrawable> > waves[2];        // roots, then children
+    static std::vector<U8> arrived[2];
+    static std::vector<Ledger> ledgers;
+    static U64 frames = 0, job_frames = 0, in_jobs = 0, listed = 0;
+
+    RKForkJoinPool* pool = RKForkJoinPool::shared();
+    waves[0].clear();
+    waves[1].clear();
+    if (pool && !RKAttCensus::sOn)      // (the attachment census counts the moves with plain counters)
+    {
+        for (const LLPointer<LLDrawable>& entry : moved_list)
+        {
+            LLDrawable* drawablep = entry.get();
+            if (!drawablep || !drawablep->ownsInstanceRow() || drawablep->isDead() || drawablep->isSpatialBridge() || drawablep->isState(LLDrawable::EARLY_MOVE) || !drawablep->isActive() || !drawablep->getVOVolume())
+            {
+                continue;
+            }
+            LLDrawable* root = drawablep->isRoot() ? drawablep : drawablep->getParent();
+            LLViewerObject* root_object = root->isRoot() ? root->getVObj().get() : nullptr;
+            if (!root_object || !root->getVOVolume() || root_object->isAttachment() || root_object->isAnimatedObject() || drawablep->getVObj()->isAttachment())
+            {
+                continue;
+            }
+            bool seen = false;
+            const bool cold = movedEntryIsCold(drawablep, seen);
+            if (cold && coldMode() >= 2)
+            {
+                continue;       // (the serial pass leaves it on the list)
+            }
+            sColdMovedSeen += seen ? 1 : 0;
+            sColdMovedSkipped += cold ? 1 : 0;
+            waves[root == drawablep ? 0 : 1].push_back(drawablep);
+        }
+    }
+    const size_t count = waves[0].size() + waves[1].size();
+    ++frames;
+    listed += moved_list.size();
+    if (count > kChunk)
+    {
+        RK_CPU_ZONE("pipeline: moved linksets (pool jobs + joins)");
+        LLDrawable::primeMove();
+        size_t used = 0;
+        for (int w = 0; w < 2; ++w)
+        {
+            std::vector<LLPointer<LLDrawable> >& wave = waves[w];
+            arrived[w].assign(wave.size(), 0);
+            if (wave.empty())
+            {
+                continue;
+            }
+            const size_t chunks = (wave.size() + kChunk - 1) / kChunk;
+            if (ledgers.size() < used + chunks)
+            {
+                ledgers.resize(used + chunks);
+            }
+            const size_t base = used;
+            const std::function<void(size_t)> job = [&wave, base, w](size_t c)
+            {
+                Ledger& ledger = ledgers[base + c];
+                std::vector<AvOp>* saved_av = sAvSink;
+                std::vector<SortDelta>* saved_sort = sSortSink;
+                std::vector<LLFace::Ref>* saved_stamps = LLFace::sStampSink;
+                sAvSink = &ledger.mOps;
+                sSortSink = &ledger.mSort;
+                LLFace::sStampSink = &ledger.mStamps;
+                const size_t end = std::min(wave.size(), (c + 1) * kChunk);
+                for (size_t k = c * kChunk; k < end; ++k)
+                {
+                    arrived[w][k] = wave[k]->updateMove() ? 1 : 0;
+                }
+                LLFace::sStampSink = saved_stamps;
+                sSortSink = saved_sort;
+                sAvSink = saved_av;
+            };
+            RKForkJoinPool::Label label("pipeline: moved linksets");
+            pool->join(pool->launch(chunks, job, true));       // (the jobs read none of the pipeline's queues)
+            used += chunks;
+        }
+        for (size_t c = 0; c < used; ++c)
+        {
+            Ledger& ledger = ledgers[c];
+            applyAvOps(ledger.mOps);
+            applySortDeltas(ledger.mSort);
+            ledger.mSort.clear();
+            for (const LLFace::Ref& ref : ledger.mStamps)
+            {
+                if (RKFaceRows::ownedBy(ref.mRow, ref.mFace))
+                {
+                    ref.mFace->stampTextures();
+                }
+            }
+            ledger.mStamps.clear();
+        }
+        for (int w = 0; w < 2; ++w)
+        {
+            for (size_t k = 0; k < waves[w].size(); ++k)
+            {
+                LLDrawable* drawablep = waves[w][k].get();
+                drawablep->clearState(LLDrawable::EARLY_MOVE | LLDrawable::MOVE_UNDAMPED);
+                if (arrived[w][k])
+                {
+                    movedEntryArrived(drawablep);
+                }
+            }
+        }
+        // (an entry is on the list exactly while it has ON_MOVE_LIST: the ones that arrived come off in one pass)
+        moved_list.erase(std::remove_if(moved_list.begin(), moved_list.end(), [](const LLPointer<LLDrawable>& entry)
+        {
+            return entry.notNull() && entry->ownsInstanceRow() && !entry->isState(LLDrawable::ON_MOVE_LIST);
+        }), moved_list.end());
+        ++job_frames;
+        in_jobs += count;
+    }
+    waves[0].clear();
+    waves[1].clear();
+    if (rk_diag_on() && frames % 600 == 0)
+    {
+        RK_DIAG("MoveJobs") << "moved list: " << frames << " frames, " << listed << " entries in all, in pool jobs on " << job_frames << " frames, " << in_jobs << " entries moved in jobs" << LL_ENDL;
+    }
 }
 
 void LLPipeline::updateMovedListSerial(LLDrawable::drawable_vector_t& moved_list)
@@ -2749,37 +3021,14 @@ void LLPipeline::updateMovedListSerial(LLDrawable::drawable_vector_t& moved_list
             continue;
         }
         bool done = true;
-        if (coldMode() > 0 && !drawablep->isDead() && drawablep->isRoot() && !drawablep->isState(LLDrawable::RIGGED | LLDrawable::RIGGED_CHILD | LLDrawable::EARLY_MOVE))
+        bool cold_seen = false;
+        const bool cold = movedEntryIsCold(drawablep, cold_seen);
+        sColdMovedSeen += cold_seen ? 1 : 0;
+        sColdMovedSkipped += cold ? 1 : 0;
+        if (cold && coldMode() >= 2)
         {
-            // Cold (see coldGroup): a plain root object whose group nobody has looked at for a while, and which is still inside that group, is left on the list unmoved; it is marked undamped so that it
-            // jumps to where it is when the group is looked at again instead of sliding there. (Children of a Cold root were tried in lap cold2: 42 of the 89 children after a turn have a Cold root, skipping
-            // them saved 0.03 ms in updateMovedList; the entries left are in view or are avatars' attachments. Not kept.)
-            LLViewerObject* vobj = drawablep->getVObj();
-            LLSpatialGroup* group = drawablep->getSpatialGroup();
-            if (vobj && group && !vobj->isAvatar() && !vobj->isAttachment() && !vobj->isHUDAttachment())
-            {
-                ++sColdMovedSeen;
-                if (coldGroup(group))
-                {
-                    const LLVector4a* b = group->getBounds();
-                    LLVector4a p;
-                    p.load3(vobj->getPositionAgent().mV);
-                    LLVector4a d;
-                    d.setSub(p, b[0]);
-                    d.setAbs(d);
-                    LLVector4a over;
-                    over.setSub(d, b[1]);
-                    if (over.getF32ptr()[0] <= 0.f && over.getF32ptr()[1] <= 0.f && over.getF32ptr()[2] <= 0.f)
-                    {
-                        ++sColdMovedSkipped;
-                        if (coldMode() >= 2)
-                        {
-                            drawablep->setState(LLDrawable::MOVE_UNDAMPED);
-                            continue;
-                        }
-                    }
-                }
-            }
+            drawablep->setState(LLDrawable::MOVE_UNDAMPED);
+            continue;
         }
         if (RKAttCensus::sOn)
         {
@@ -2795,21 +3044,7 @@ void LLPipeline::updateMovedListSerial(LLDrawable::drawable_vector_t& moved_list
         drawablep->clearState(LLDrawable::EARLY_MOVE | LLDrawable::MOVE_UNDAMPED);
         if (done)
         {
-            if (drawablep->isRoot() && !drawablep->isState(LLDrawable::ACTIVE))
-            {
-                drawablep->makeStatic();
-            }
-            drawablep->clearState(LLDrawable::ON_MOVE_LIST);
-            if (drawablep->isState(LLDrawable::ANIMATED_CHILD))
-            { //will likely not receive any future world matrix updates
-                // -- this keeps attachments from getting stuck in space and falling off your avatar
-                drawablep->clearState(LLDrawable::ANIMATED_CHILD);
-                markRebuild(drawablep, LLDrawable::REBUILD_VOLUME);
-                if (drawablep->getVObj())
-                {
-                    drawablep->getVObj()->dirtySpatialGroup();
-                }
-            }
+            movedEntryArrived(drawablep);
             // (the entry is where it was unless something erased entries of the list meanwhile)
             size_t at = cur;
             if (at >= moved_list.size() || moved_list[at].get() != drawablep)
@@ -4509,6 +4744,110 @@ void LLPipeline::rebuildPriorityGroups()
 
 }
 
+// <FS> objects (ownership): the entries of the rebuild queue that change no shape, as pool jobs: a prim that only moved or had its texture coordinates changed, and a flexible prim that only bends
+// (LLVOVolume::canRebuildInJob). A job writes its own object, drawable and face rows (a flexible prim's volume is its own); the marks on its group and its move in the spatial tree go to the job's ledger, made
+// after the join, and then the entries leave the queue. Everything that changes a shape stays on the main thread's loop in updateGeom, which runs afterwards. With a job's worth or less, all of it is left to it.
+void LLPipeline::rebuildQueueInJobs()
+{
+    constexpr size_t kChunk = 8;
+    struct Ledger
+    {
+        std::vector<AvOp> mOps;
+        std::vector<SortDelta> mSort;
+        std::vector<LLFace::Ref> mStamps;
+    };
+    static std::vector<LLPointer<LLDrawable> > picked;
+    static std::vector<U8> complete;
+    static std::vector<Ledger> ledgers;
+    static U64 frames = 0, job_frames = 0, in_jobs = 0, bending = 0, listed = 0;
+
+    RKForkJoinPool* pool = RKForkJoinPool::shared();
+    picked.clear();
+    size_t queued = 0, flexible = 0;
+    if (pool && !kChurnOn)      // (the churn census times each rebuild, in updateDrawableGeom)
+    {
+        for (const LLPointer<LLDrawable>& entry : mBuildQ1)
+        {
+            ++queued;
+            LLDrawable* drawablep = entry.get();
+            LLVOVolume* volume = drawablep && !drawablep->isDead() ? drawablep->getVOVolume() : nullptr;
+            if (volume && volume->canRebuildInJob(drawablep))
+            {
+                flexible += volume->isFlexibleFast() ? 1 : 0;
+                picked.push_back(drawablep);
+            }
+        }
+    }
+    ++frames;
+    listed += queued;
+    if (picked.size() > kChunk)
+    {
+        RK_CPU_ZONE("pipeline: rebuild queue (pool jobs + joins)");
+        LLVOVolume::primeRebuild();
+        const size_t chunks = (picked.size() + kChunk - 1) / kChunk;
+        if (ledgers.size() < chunks)
+        {
+            ledgers.resize(chunks);
+        }
+        complete.assign(picked.size(), 0);
+        const std::function<void(size_t)> job = [](size_t c)
+        {
+            Ledger& ledger = ledgers[c];
+            std::vector<AvOp>* saved_av = sAvSink;
+            std::vector<SortDelta>* saved_sort = sSortSink;
+            std::vector<LLFace::Ref>* saved_stamps = LLFace::sStampSink;
+            sAvSink = &ledger.mOps;
+            sSortSink = &ledger.mSort;
+            LLFace::sStampSink = &ledger.mStamps;
+            const size_t end = std::min(picked.size(), (c + 1) * kChunk);
+            for (size_t k = c * kChunk; k < end; ++k)
+            {
+                complete[k] = picked[k]->updateGeometry() ? 1 : 0;
+            }
+            LLFace::sStampSink = saved_stamps;
+            sSortSink = saved_sort;
+            sAvSink = saved_av;
+        };
+        {
+            RKForkJoinPool::Label label("pipeline: rebuild queue");
+            pool->join(pool->launch(chunks, job, true));       // (the jobs read none of the pipeline's queues)
+        }
+        for (size_t c = 0; c < chunks; ++c)
+        {
+            Ledger& ledger = ledgers[c];
+            applyAvOps(ledger.mOps);
+            applySortDeltas(ledger.mSort);
+            ledger.mSort.clear();
+            for (const LLFace::Ref& ref : ledger.mStamps)
+            {
+                if (RKFaceRows::ownedBy(ref.mRow, ref.mFace))
+                {
+                    ref.mFace->stampTextures();
+                }
+            }
+            ledger.mStamps.clear();
+        }
+        for (size_t k = 0; k < picked.size(); ++k)
+        {
+            if (complete[k])
+            {
+                picked[k]->setState(LLDrawable::BUILT);
+                picked[k]->clearState(LLDrawable::IN_REBUILD_Q);
+            }
+        }
+        // (an entry is on the queue exactly while it has IN_REBUILD_Q: the ones that are done come off in one pass)
+        mBuildQ1.remove_if([](const LLPointer<LLDrawable>& entry) { return entry.notNull() && !entry->isState(LLDrawable::IN_REBUILD_Q); });
+        ++job_frames;
+        in_jobs += picked.size();
+        bending += flexible;
+    }
+    picked.clear();
+    if (rk_diag_on() && frames % 600 == 0)
+    {
+        RK_DIAG("BuildJobs") << "rebuild queue: " << frames << " frames, " << listed << " entries in all, in pool jobs on " << job_frames << " frames, " << in_jobs << " entries rebuilt in jobs (" << bending << " bending)" << LL_ENDL;
+    }
+}
+
 void LLPipeline::updateGeom(F32 max_dtime)
 {
     RK_CPU_ZONE("pipeline: updateGeom");
@@ -4526,6 +4865,8 @@ void LLPipeline::updateGeom(F32 max_dtime)
     // notify various object types to reset internal cost metrics, etc.
     // for now, only LLVOVolume does this to throttle LOD changes
     LLVOVolume::preUpdateGeom();
+
+    rebuildQueueInJobs();
 
     // Iterate through all drawables on the priority build queue,
     for (LLDrawable::drawable_list_t::iterator iter = mBuildQ1.begin();

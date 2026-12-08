@@ -7614,6 +7614,25 @@ void LLViewerObject::dirtySpatialGroup() const
     }
 }
 
+void LLViewerObject::dirtySpatialMesh() const
+{
+    if (LLPipeline::sAvSink)
+    {
+        // <FS> as dirtySpatialGroup: two jobs can name the same group, and its flags are the main thread's
+        LLPipeline::AvOp op = { LLPipeline::AvOp::DIRTY_MESH, nullptr };
+        op.mObject = const_cast<LLViewerObject*>(this);
+        LLPipeline::sAvSink->push_back(op);
+        return;
+    }
+    if (mDrawable)
+    {
+        if (LLSpatialGroup* group = mDrawable->getSpatialGroup())
+        {
+            group->dirtyMesh();
+        }
+    }
+}
+
 void LLViewerObject::dirtyMesh()
 {
     if (mDrawable)
