@@ -751,12 +751,6 @@ void LLVolumeImplFlexible::onSetScale(const LLVector3& scale, bool damped)
     setAttributesOfAllSections((LLVector3*) &scale);
 }
 
-// <FS> doUpdateGeometry would only bend: nothing to set up first (doIdleUpdate marks and makes the drawable active), and the path keeps its length (a new length rebuilds the faces)
-bool LLVolumeImplFlexible::onlyBends() const
-{
-    return mInitialized && mSimulateRes != 0 && mAttributes && mRenderRes >= 0 && mVO->getVolume() && mVO->getVolume()->getPath().getPathLength() == (1 << mRenderRes) + 1;
-}
-
 bool LLVolumeImplFlexible::doUpdateGeometry(LLDrawable *drawable)
 {
     LL_PROFILE_ZONE_SCOPED;
@@ -820,7 +814,11 @@ bool LLVolumeImplFlexible::doUpdateGeometry(LLDrawable *drawable)
     else if (!mUpdated || rotated)
     {
         volume->mDrawable->setState(LLDrawable::REBUILD_POSITION);
-        volume->dirtySpatialMesh();
+        LLSpatialGroup* group = volume->mDrawable->getSpatialGroup();
+        if (group)
+        {
+            group->dirtyMesh();
+        }
         volume->genBBoxes(isVolumeGlobal());
     }
 

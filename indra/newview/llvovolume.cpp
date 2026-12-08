@@ -2770,25 +2770,6 @@ bool LLVOVolume::lodOrSculptChanged(LLDrawable *drawable, bool &compiled, bool &
     return regen_faces;
 }
 
-void LLVOVolume::primeRebuild()
-{
-    enableVolumeSAPProtection();
-}
-
-bool LLVOVolume::canRebuildInJob(LLDrawable* drawable)
-{
-    if (isDead() || mDrawable.get() != drawable || !drawable->getSpatialGroup() || drawable->isState(LLDrawable::REBUILD_RIGGED | LLDrawable::RIGGED | LLDrawable::FORCE_INVISIBLE | LLDrawable::FOR_UNLOAD)
-        || getRiggedVolume() || !getVolume() || mVolumeChanged || mFaceMappingChanged || mLODChanged)
-    {
-        return false;
-    }
-    if (mVolumeImpl)
-    {
-        return !drawable->isState(LLDrawable::REBUILD_MATERIAL) && mVolumeImpl->onlyBends();
-    }
-    return !mSculptChanged && !mColorChanged;
-}
-
 bool LLVOVolume::updateGeometry(LLDrawable *drawable)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_VOLUME;
@@ -2817,7 +2798,11 @@ bool LLVOVolume::updateGeometry(LLDrawable *drawable)
         return res;
     }
 
-    dirtySpatialMesh();
+    LLSpatialGroup* group = drawable->getSpatialGroup();
+    if (group)
+    {
+        group->dirtyMesh();
+    }
 
     updateRelativeXform();
 
@@ -2897,7 +2882,7 @@ bool LLVOVolume::updateGeometry(LLDrawable *drawable)
     // Update face flags
     updateFaceFlags();
 
-    if(compiled && !LLPipeline::sAvSink)     // (a plain counter nothing reads: not written from a pool job)
+    if(compiled)
     {
         LLPipeline::sCompiles++;
     }

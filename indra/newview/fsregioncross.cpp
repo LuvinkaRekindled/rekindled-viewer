@@ -113,36 +113,16 @@ static inline F32 dividesafe(F32 num, F32 denom)
         ? (num / denom) : std::numeric_limits<F32>::infinity());    // return infinity if zero divide
 }
 
-//  Debug tuning parameters. This code will try to limit the maximum position and angle error to the specified limits.
-//  The limits can be adjusted as debug symbols or in settings.xml, but that should not be necessary.
-// <FS> the motion step runs in pool jobs: the settings are looked up on the main thread first (primeSettings), any thread then reads them
-static F32 region_crossing_position_error_limit()
-{
-    static LLCachedControl<F32> limit(gSavedSettings, "FSRegionCrossingPositionErrorLimit");
-    return limit;
-}
-
-static F32 region_crossing_angle_error_limit()
-{
-    static LLCachedControl<F32> limit(gSavedSettings, "FSRegionCrossingAngleErrorLimit");
-    return limit;
-}
-
-//static
-void RegionCrossExtrapolate::primeSettings()
-{
-    region_crossing_position_error_limit();
-    region_crossing_angle_error_limit();
-}
-
 //  getextraptimelimit -- don't extrapolate further ahead than this during a region crossing.
 //
 //  Returns seconds of extrapolation that will probably stay within set limits of error.
 //
 F32 RegionCrossExtrapolateImpl::getextraptimelimit() const
 {
-    const F32 fsRegionCrossingPositionErrorLimit = region_crossing_position_error_limit();
-    const F32 fsRegionCrossingAngleErrorLimit = region_crossing_angle_error_limit();
+    //  Debug tuning parameters. This code will try to limit the maximum position and angle error to the specified limits.
+    //  The limits can be adjusted as debug symbols or in settings.xml, but that should not be necessary.
+    static LLCachedControl<F32> fsRegionCrossingPositionErrorLimit(gSavedSettings, "FSRegionCrossingPositionErrorLimit");
+    static LLCachedControl<F32> fsRegionCrossingAngleErrorLimit(gSavedSettings, "FSRegionCrossingAngleErrorLimit");
 
     //  Time limit is max allowed error / error. Returns worst case (smallest) of vel and angular vel limits.
     LLQuaternion rot = mOwner.getRotationRegion();              // transform in global coords

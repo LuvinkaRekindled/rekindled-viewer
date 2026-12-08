@@ -3380,14 +3380,33 @@ void LLVOAvatar::beginFrameShared()
 }
 
 // <FS> ownership map step B: the first thing idleUpdate did, in one place: the avatar's drawable is moved (damped, now, before the camera and the other updates read it) and the object's velocity interpolation
-// runs. From idleUpdate for the avatars that stay on the main thread (your own, a worn animated object), from the start of the pool job (runFrontInJob) for the others: there the writes to shared state go to the
-// avatar's ledger. An avatar on a seat has no drawable move of its own: its seat is moved before the avatar loop (moveSeat).
+// runs. From idleUpdate for the avatars that stay on the main thread (the own avatar, a sitting one, animesh), from the start of the pool job (runFrontInJob) for the others: there the writes to shared state go to the avatar's ledger.
 void LLVOAvatar::frontMoves(LLAgent& agent, const F64& time)
 {
     // force asynchronous drawable update
-    if (mDrawable.notNull() && !(isSitting() && getParent()))
+    if(mDrawable.notNull())
     {
-        gPipeline.updateMoveDampedAsync(mDrawable);
+        if (isSitting() && getParent())
+        {
+            LLViewerObject *root_object = (LLViewerObject*)getRoot();
+            LLDrawable* drawablep = root_object->mDrawable;
+            // if this object hasn't already been updated by another avatar...
+            if (drawablep) // && !drawablep->isState(LLDrawable::EARLY_MOVE))
+            {
+                if (root_object->isSelected())
+                {
+                    gPipeline.updateMoveNormalAsync(drawablep);
+                }
+                else
+                {
+                    gPipeline.updateMoveDampedAsync(drawablep);
+                }
+            }
+        }
+        else
+        {
+            gPipeline.updateMoveDampedAsync(mDrawable);
+        }
     }
 
     //--------------------------------------------------------------------
@@ -4683,36 +4702,6 @@ namespace
     std::atomic<U64> sRootJobSeated{ 0 }, sRootJobGroundSit{ 0 };       // (the root worked out in the job for an avatar on a seat, and for one sitting on the ground)
     std::atomic<U64> sRootJobAnimesh{ 0 }, sRootJobAnimeshWorn{ 0 };    // (the same for a rezzed animated object and for a worn one)
     std::atomic<U64> sPausedInJob{ 0 };                                 // (jobs run with the animations paused: no pose blend)
-    std::atomic<U64> sSeatsMoved{ 0 }, sFrontInJobSeated{ 0 };          // (seats moved before the avatar loop, and sitters whose front moves were made in the job)
-}
-
-// <FS> the frame order by parents: the move of the seat an avatar sits on, made on the main thread after the objects' updates and before the first avatar's (LLViewerObjectList::update), so that no avatar's update
-// writes a seat that another sitter's job reads. Each seat is moved once: the move itself returns for a drawable that has had its early move this frame.
-void LLVOAvatar::moveSeat()
-{
-    const RKAvatarTable::Row* table_row = RKAvatarTable::row(this);
-    if (!table_row || !table_row->mSeatMove || isDead() || !(isSitting() && getParent()))
-    {
-        return;
-    }
-    LLViewerObject* root_object = (LLViewerObject*)getRoot();
-    LLDrawable* drawablep = root_object->mDrawable;
-    if (!drawablep || drawablep->isState(LLDrawable::EARLY_MOVE))
-    {
-        return;
-    }
-    if (root_object->isSelected())
-    {
-        gPipeline.updateMoveNormalAsync(drawablep);
-    }
-    else
-    {
-        gPipeline.updateMoveDampedAsync(drawablep);
-    }
-    if (rk_diag_on())
-    {
-        ++sSeatsMoved;
-    }
 }
 
 // <FS> ownership map step B: the first thing idleUpdate did, made at the start of the avatar's pool job: the same moves (frontMoves), with the writes to shared state going to the avatar's ledger (the three sinks the
@@ -4723,10 +4712,6 @@ void LLVOAvatar::runFrontInJob()
     if (rk_diag_on())
     {
         ++sFrontInJob;
-        if (isSitting() && getParent())
-        {
-            ++sFrontInJobSeated;
-        }
         if (!getAcceleration().isExactlyZero() || !getAngularVelocity().isExactlyZero())      // (read before the moves, which can zero them at a region edge)
         {
             ++sFrontInJobAccel;
@@ -7335,9 +7320,8 @@ bool LLVOAvatar::reducedHiddenSkip()
 }
 
 // the gates of idleUpdate and updateCharacter, in their order (idleUpdate: dead / exiting, friends only, tooSlow, render type off, the reduced update; updateCharacter: not built, visible, computeNeedsUpdate)
-unsigned char LLVOAvatar::decideFrameMode(bool& visible, bool& needs_update, bool& root_job, bool& front_job, signed char& can_defer, unsigned char& events, bool& seat_move)
+unsigned char LLVOAvatar::decideFrameMode(bool& visible, bool& needs_update, bool& root_job, bool& front_job, signed char& can_defer, unsigned char& events)
 {
-    seat_move = false;
     visible = false;
     needs_update = false;
     root_job = front_job = false;
@@ -7362,7 +7346,6 @@ unsigned char LLVOAvatar::decideFrameMode(bool& visible, bool& needs_update, boo
     {
         return RKAvatarTable::MODE_NONE;
     }
-    seat_move = mDrawable.notNull() && isSitting() && getParent();     // (idleUpdate gets as far as its moves from here on: the seat is moved for this avatar, moveSeat)
     if (!mIsBuilt)
     {
         return RKAvatarTable::MODE_OTHER;
@@ -7424,12 +7407,12 @@ unsigned char LLVOAvatar::pendingEvents(bool visible)
 
 // <FS> ownership map step B: what updateCharacter decided for itself when it got to the batch (RK_VK_ROOTJOB), decided here once with the rest of the frame's plan: the same conditions, in the same terms. The root
 // position and rotation only feed the pose job's world pass and read the terrain, the avatar's own fields and a seat's world transform, so they are made at the start of the avatar's pool job; the viewer's own avatar,
-// UI avatars and special render modes keep the inline form. A sitter's job only reads its seat: every write of a seat is made before the first avatar (the objects' updates, then moveSeat).
+// UI avatars and special render modes keep the inline form. A sitter's job only reads its seat, and is launched after the object loop (blend_overlap_pushed): every write of a seat is made in that loop.
 // An animated object (control avatar): a rezzed one is placed on its object by its job, launched after the object loop (which moves the object and starts and stops its animations), its writes to the shared lists
 // kept in the avatar's ledger. A worn one is placed on the main thread from its wearer's finished pose (the batch's later wave, placeFromHost), and its moves stay on the main thread with that; the rest is its job's.
 // RK_VK_FRONTJOB (1 default, 0 = off): the avatar's idleUpdate moves (the drawable's damped move, the object's velocity interpolation) are made in the same job, writing their shared effects (moved list, partition
-// move, sort deltas, face stamps) to the avatar's ledger; for an avatar sitting on a seat that is the interpolation alone (the seat's move is moveSeat's). Not for the frame in which an avatar has a seat and is
-// not sitting yet: its own drawable's move would reach the seat (its parent), which others may sit on. (The acceleration and the phase out of the interpolation are no conditions: the speed is read in the job after the moves, and the phase out reads the
+// move, sort deltas, face stamps) to the avatar's ledger; not for an avatar on a seat: all of its moves write the seat, which others may sit on too (the seat is moved, and marking the sitter moved marks the seat,
+// LLPipeline::markMoved), so they stay on the main thread. (The acceleration and the phase out of the interpolation are no conditions: the speed is read in the job after the moves, and the phase out reads the
 // frame's circuit snapshot, LLViewerObject::takeCircuitSnapshot. An attachment waiting for its drawable is none either: lazyAttach runs on the main thread before the job is launched, and the transform it starts
 // the object with is written over by the object's own position at its first move, LLDrawable::updateXform.)
 void LLVOAvatar::planPoolJob(bool visible, bool& root_job, bool& front_job, signed char& can_defer)
@@ -7451,7 +7434,7 @@ void LLVOAvatar::planPoolJob(bool visible, bool& root_job, bool& front_job, sign
     }
     const bool worn_animesh = isControlAvatar() && static_cast<LLControlAvatar*>(this)->hostJobOwned();
     // (not your own avatar: the agent is told where you are, on the main thread, from where its moves put it)
-    front_job = root_job && !isSelf() && mDrawable.notNull() && (!getParent() || isSitting()) && !worn_animesh;
+    front_job = root_job && !isSelf() && mDrawable.notNull() && !getParent() && !worn_animesh;      // (a ground sit has no seat: its moves are its own)
     if (front_job && !mPendingAttachment.empty() && rk_diag_on())
     {
         ++sFrontInJobPending;
@@ -7622,7 +7605,7 @@ void RKAvatarTable::beginFrame(const std::vector<LLViewerObject*>& list, size_t 
         }
         LLVOAvatar* av = static_cast<LLVOAvatar*>(object);
         Row r;
-        r.mMode = av->decideFrameMode(r.mVisible, r.mNeedsUpdate, r.mRootJob, r.mFrontJob, r.mCanDefer, r.mEvents, r.mSeatMove);
+        r.mMode = av->decideFrameMode(r.mVisible, r.mNeedsUpdate, r.mRootJob, r.mFrontJob, r.mCanDefer, r.mEvents);
         r.mClass = av->isSelf() ? CLASS_OWN : (r.mVisible ? CLASS_SEEN : CLASS_UNSEEN);
         r.mFrame = frame;
         if (av->mDrawable.notNull() && !av->isSelf())
@@ -8061,7 +8044,7 @@ bool LLVOAvatar::updateCharacter(LLAgent &agent)
     // --------------------------------------------------------------------
     // <FS> PLAN-avatars.md stage B3d (RK_VK_ROOTJOB: 1 default, 0 inline as before): an avatar that goes into the motion batch has its root position and rotation worked out at the start of its pool job, not here on the main
     // thread: the root only feeds the pose job's world pass (nothing between here and the batch reads it: begin and the hidden motion update do not), and it reads the terrain and writes the avatar's own fields.
-    // The viewer's own avatar, animesh, UI avatars and special render modes keep the inline form. (A sitter's job reads its seat, which nothing writes once the avatar loop has begun.)
+    // The viewer's own avatar, animesh, UI avatars and special render modes keep the inline form. (A sitter's job reads its seat and is launched after the object loop.)
     // (step B: decided once a frame with the rest of the avatar's plan, RKAvatarTable / LLVOAvatar::planPoolJob; the same conditions this block had)
     int can_defer_known = RKAvatarTable::canDefer(this);
     const bool root_in_job = RKAvatarTable::rootJob(this);
@@ -8379,7 +8362,6 @@ void LLVOAvatar::runDeferredMotionBlend()
             RK_DIAG("RootJob") << "root position and rotation worked out in the avatar's pool job: " << in_job.load() << " so far; front moves made in the job " << sFrontInJob.load()
                               << ", of them with an acceleration or an angular velocity " << sFrontInJobAccel.load() << "; planned with an attachment waiting " << sFrontInJobPending.load()
                               << "; your own " << sRootJobSelf.load() << "; on a seat " << sRootJobSeated.load() << ", sitting on the ground " << sRootJobGroundSit.load()
-                              << "; seats moved before the avatars " << sSeatsMoved.load() << ", sitters with their front moves in the job " << sFrontInJobSeated.load()
                               << "; animated objects rezzed " << sRootJobAnimesh.load() << ", worn " << sRootJobAnimeshWorn.load()
                               << "; paused (no pose blend) " << sPausedInJob.load() << ", sex changes " << sSexChanges.load()
                               << "; main thread motion steps " << LLMotionController::sMainSteps.load() << ", hidden motion updates made " << LLMotionController::sMinimalRun.load()

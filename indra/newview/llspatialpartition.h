@@ -629,7 +629,6 @@ public:
     virtual void makeActive();
     virtual void move(LLDrawable *drawablep, LLSpatialGroup *curp, bool immediate = false);
     virtual bool updateMove();
-    void balanceForMove();      // <FS> the main thread's half of updateMove (it can destroy a group); the other half is updateSpatialExtents, which a pool job can make
     virtual void shiftPos(const LLVector4a& vec);
     virtual void cleanupReferences();
     virtual LLSpatialPartition* asPartition()       { return this; }

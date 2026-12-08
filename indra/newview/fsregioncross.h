@@ -104,8 +104,6 @@ protected:
     bool ifsaton(const LLViewerObject& vo);                         // true if root object and being sat on
 
 public:
-    static void primeSettings();                                    // <FS> main thread: before a pool job runs the motion step
-
     void update(const LLViewerObject& vo)                           // new object update message received
     {
         if (mImpl.get())

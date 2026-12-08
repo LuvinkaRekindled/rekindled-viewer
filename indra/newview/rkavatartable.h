@@ -73,7 +73,6 @@ public:
         U8 mWave = 0;                   // <FS> the frame order by parents: 0 = nothing it waits for; an animated object worn by an avatar is one wave after that avatar (its placement reads the host's final pose). Made once a frame in beginFrame; every reader takes it from here, not from the live question
         U8 mEvents = EV_ALL;            // step C
         S8 mCanDefer = -1;              // canDeferMotionUpdate() when it was asked for the plan (-1: not asked: the live answer is used)
-        bool mSeatMove = false;         // the avatar sits on a seat and takes part this frame: its seat is moved before the avatar loop (LLVOAvatar::moveSeat)
     };
 
     static void beginFrame(const std::vector<LLViewerObject*>& list, size_t count);  // the only writer: LLViewerObjectList::update, before the avatars' idleUpdate

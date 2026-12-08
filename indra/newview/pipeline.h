@@ -394,9 +394,9 @@ public:
     // at once, so the next step of the loop sees them. (The render order of a rigged attachment's groups was a write of this kind until 2026-11-20; it is read from the group's owner now, rk_rigged_group_owner.)
     struct AvOp
     {
-        enum Kind : U8 { MOVED_LIST = 0, MOVED_BRIDGE, MOVE_PARTITION, MAKE_ACTIVE_SHARED, UPDATE_TEXT, DIRTY_GROUP, DIRTY_MESH } mKind;
+        enum Kind : U8 { MOVED_LIST = 0, MOVED_BRIDGE, MOVE_PARTITION, MAKE_ACTIVE_SHARED, UPDATE_TEXT, DIRTY_GROUP } mKind;
         LLDrawable* mDrawable;
-        LLViewerObject* mObject = nullptr;      // UPDATE_TEXT, DIRTY_GROUP, DIRTY_MESH
+        LLViewerObject* mObject = nullptr;      // UPDATE_TEXT, DIRTY_GROUP
         // <FS> a record names its drawable by the drawable's instance row as well as by the pointer: the apply step checks RKInstances::ownedBy(mInst, mDrawable) before it uses the pointer, so a drawable destroyed
         // since the record was made (the idle loop of the main thread runs beside the avatars' jobs) is dropped without its memory being read
         U32 mInst = 0;
@@ -408,11 +408,6 @@ public:
     void applyAvOpsRange(const AvOp* begin, const AvOp* end);
     void applySortDeltasRange(const SortDelta* begin, const SortDelta* end);
     void updateMovedListSerial(LLDrawable::drawable_vector_t& moved_list);
-    void moveLinksetsInJobs(LLDrawable::drawable_vector_t& moved_list);        // <FS> objects step 3: the world linksets' moves as pool jobs
-    void moveBridgesInJobs(LLDrawable::drawable_vector_t& moved_list);         // <FS> objects step 4: the moved linksets' boxes as pool jobs
-    void rebuildQueueInJobs();                                                  // <FS> objects: the queued rebuilds that change no shape as pool jobs
-    bool movedEntryIsCold(LLDrawable* drawablep, bool& seen);
-    void movedEntryArrived(LLDrawable* drawablep);
     static bool sSortJournalOn;                                  // set: the fields the loops write are saved first (the check's first run)
     static void sortJournalVolume(LLVOVolume* volume);
     void applySortDeltas(std::vector<SortDelta>& deltas);

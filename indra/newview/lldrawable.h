@@ -160,7 +160,6 @@ public:
     bool isAnimating() const;
 
     virtual bool updateMove();
-    static void primeMove();        // <FS> main thread: before pool jobs make moves (updateMove)
     virtual void movePartition();
 
     void updateTexture();
