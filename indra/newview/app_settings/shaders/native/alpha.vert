@@ -75,13 +75,22 @@ void main()
     const vec3 rig_anchor = vec3(0.0);
 #endif
 
-    const vec4 eye = rig_transform(model.mv, vertex, rig_anchor);
+    vec4 eye = rig_transform(model.mv, vertex, rig_anchor);
+#ifndef HAS_SKIN
+    // <FS> a worn rigid draw high above the ground: the camera's part is added to the relative position as for a rigged vertex (rows.glsl slot_anchor)
+    const vec3 worn_anchor = slot_anchor(model);
+    const bool worn = worn_anchor != vec3(0.0);
+    if (worn)
+    {
+        eye = vec4(eye.xyz, 0.0) + ModelTable(rk_packet_models).m[0].mv * vec4(worn_anchor, 1.0);
+    }
+#endif
 #ifdef HAS_SKIN
     // A rigged vertex is a world coordinate (130 and more on a region): one combined matrix applied to it gives clip z and w rounding errors that do not agree (about 1e-5 each, 1e-6 of depth, half a millimetre
     // at 7 m), and a hair layer lying on the head tied with it in patches. As the stock programs and avatar.vert do: the eye space position first (its errors move z and w together), then the projection.
     gl_Position = rk_packet_proj[0][0] != 0.0 ? rk_packet_proj * eye : rig_transform(model.mvp, vertex, rig_anchor);       // (all zeros: no projection was set for this draw)
 #else
-    gl_Position = rig_transform(model.mvp, vertex, rig_anchor);
+    gl_Position = worn ? rk_packet_proj * eye : rig_transform(model.mvp, vertex, rig_anchor);
 #endif
     // the matrices of the scene table are in GL clip space (z in [-w, w], what the viewer's own shaders compute); Vulkan's is [0, w]. Every viewer vertex shader gets this line from the translator; a program
     // that takes its matrix from the table has to do it itself, or its depth is wrong (the first native alpha test drew a sign over the tree in front of it).
@@ -147,8 +156,8 @@ void main()
         }
         if (prev_model[3][3] != 0.0)
         {
-            const vec4 cur_clip = view_proj_cur * (motion_table.m[2u * row.model] * vec4(vertex, 1.0));
-            const vec4 prev_clip = view_proj_cur * (prev_model * vec4(vertex, 1.0));
+            const vec4 cur_clip = rig_transform(view_proj_cur, (motion_table.m[2u * row.model] * vec4(vertex, 1.0)).xyz, worn_anchor);
+            const vec4 prev_clip = rig_transform(view_proj_cur, (prev_model * vec4(vertex, 1.0)).xyz, worn_anchor);
             if (cur_clip.w > 0.0 && prev_clip.w > 0.0)
             {
                 cover_motion = (prev_clip.xy / prev_clip.w - cur_clip.xy / cur_clip.w) * 0.5 * render_res;

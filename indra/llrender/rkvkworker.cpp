@@ -8170,7 +8170,14 @@ static struct GeoState
     bool have(U32 slot) const { return slot < mHaveMv.size() && mHaveMv[slot]; }
     const F32* region(U32 slot) const { return mRegionMv.data() + 16 * (size_t)slot; }
     const F32* prevRegion(U32 slot) const { return mPrevMv.data() + 16 * (size_t)slot; }
-    void setMatrix(U32 slot, const F32* m, U32 viewer_frame)
+    // <FS> the point a slot's matrix is relative to (GeoSlotMatrix::mAnchor), null for a plain slot
+    std::vector<F32> mAnchor;
+    const F32* anchor(U32 slot) const
+    {
+        const F32* a = mAnchor.data() + 3 * (size_t)slot;
+        return (a[0] != 0.f || a[1] != 0.f || a[2] != 0.f) ? a : nullptr;
+    }
+    void setMatrix(U32 slot, const F32* m, const F32* anchor_now, U32 viewer_frame)
     {
         if (slot >= mHaveMv.size())
         {
@@ -8179,22 +8186,34 @@ static struct GeoState
             mRegionMv.resize(16 * n, 0.f);
             mPrevMv.resize(16 * n, 0.f);
             mMvStamp.resize(n, ~0u);
+            mAnchor.resize(3 * n, 0.f);
         }
         F32* cur = mRegionMv.data() + 16 * (size_t)slot;
         F32* prev = mPrevMv.data() + 16 * (size_t)slot;
+        F32* held = mAnchor.data() + 3 * (size_t)slot;
+        const bool relative = anchor_now[0] != 0.f || anchor_now[1] != 0.f || anchor_now[2] != 0.f;
+        const bool was_relative = held[0] != 0.f || held[1] != 0.f || held[2] != 0.f;
         if (mMvStamp[slot] == viewer_frame)
         {
             // (a second record of this viewer frame: the history stays)
         }
-        else if (mMvStamp[slot] != ~0u && mMvStamp[slot] + 1 == viewer_frame)
+        else if (mMvStamp[slot] != ~0u && mMvStamp[slot] + 1 == viewer_frame && relative == was_relative)
         {
             memcpy(prev, cur, 64);          // (cur still holds what the slot had last frame)
+            if (relative)
+            {
+                for (int k = 0; k < 3; ++k)
+                {
+                    prev[12 + k] += held[k] - anchor_now[k];       // (the last pose, told from this frame's point)
+                }
+            }
         }
         else
         {
             memcpy(prev, m, 64);            // no history: no motion
         }
         memcpy(cur, m, 64);
+        memcpy(held, anchor_now, 3 * sizeof(F32));
         mMvStamp[slot] = viewer_frame;
         mHaveMv[slot] = 1;
     }
@@ -8568,6 +8587,24 @@ void geo_matrix(const F32* view, const F32* proj, const F32* model, F32* out)
         n[8 + k] = c01[k] * inv;
     }
     n[3] = n[7] = n[11] = 0.f;
+}
+
+// <FS> a slot's matrices for a pass. A slot relative to a point (an avatar's rigid attachment high above the ground) is combined with the view without the camera's translation, and the point goes into the three
+// spare corners of the normal matrix: the vertex shader adds the camera's part as it does for a rigged vertex (rows.glsl slot_anchor)
+void geo_slot_matrix(const F32* view, const F32* proj, const F32* model, const F32* anchor, F32* out)
+{
+    if (!anchor)
+    {
+        geo_matrix(view, proj, model, out);
+        return;
+    }
+    F32 turned[16];
+    memcpy(turned, view, sizeof(turned));
+    turned[12] = turned[13] = turned[14] = 0.f;
+    geo_matrix(turned, proj, model, out);
+    out[35] = anchor[0];
+    out[39] = anchor[1];
+    out[43] = anchor[2];
 }
 
 U32 geo_pin_slot(U32 pin)
@@ -9178,7 +9215,7 @@ void geo_prepare(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
         const U32 slot = matrices[i].mSlot;
         if (slot < GeoState::kSlotLimit)
         {
-            sGeo.setMatrix(slot, matrices[i].mM, h.mPass);
+            sGeo.setMatrix(slot, matrices[i].mM, matrices[i].mAnchor, h.mPass);
             sGeo.mMaxSlot = std::max(sGeo.mMaxSlot, slot);
         }
     }
@@ -9762,7 +9799,7 @@ void geo_draw(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
         {
             if (sGeo.have(slot))
             {
-                geo_matrix(view, proj, sGeo.region(slot), out + 44 * (size_t)slot);
+                geo_slot_matrix(view, proj, sGeo.region(slot), sGeo.anchor(slot), out + 44 * (size_t)slot);
             }
         }
         shared.mFrame = frame_now;
@@ -10262,7 +10299,7 @@ void geo_alpha_draw(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
             F32* t = tex + 16 * (size_t)slot;
             if (slot && sGeo.have(slot))
             {
-                geo_matrix(view, proj, sGeo.region(slot), out + 44 * (size_t)slot);
+                geo_slot_matrix(view, proj, sGeo.region(slot), sGeo.anchor(slot), out + 44 * (size_t)slot);
                 memcpy(t, sGeo.region(slot), 64);         // (a texture matrix slot holds the raw matrix the viewer sent)
             }
             else

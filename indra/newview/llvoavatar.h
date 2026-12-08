@@ -349,6 +349,7 @@ public:
     std::shared_ptr<RKFlatSkeleton> mFlatSkel;          // <FS> stage B0
     bool            flatPaletteRel(LLMatrix4a* mat, S32 count, const LLMeshSkinInfo* skin, const F32* anchor);       // <FS> avatar relative skinning: the same palette from world matrices made relative to the anchor (false: not possible, the plain one stands)
     void            flatPalette(LLMatrix4a* mat, S32 count, const LLMeshSkinInfo* skin);       // the skin's palette from the flat array (the old per-joint build only where the array lacks a joint)
+    bool            wornRelativeMatrix(LLDrawable* drawable, LLDrawable* root, const F32* anchor, LLMatrix4& out);     // <FS> a worn rigid drawable's matrix relative to the rig anchor (root: the attachment's root drawable)
     mutable S32     mAvTableSlot = -1;                  // <FS> the avatar's row in RKAvatarTable's array this frame (valid when the row at the slot names this avatar)
     bool            computeTooSlowLive() const;         // isTooSlow() derived from the avatar's state (what the table caches at endFrame)
     bool            computeVisuallyMutedLive();         // isVisuallyMuted() derived likewise

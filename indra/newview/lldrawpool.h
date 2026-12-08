@@ -173,12 +173,13 @@ U64 rk_frame_palette_frame();       // the frame the list belongs to (a build ma
 // vertex lands on that lattice on its own (the jagged face and chin under DLSS). Above a height the palettes are made relative to an anchor (a 64 m grid point near the camera) and the shaders add the
 // anchor back after the camera matrices (rig_transform in rows.glsl), so the large numbers meet once per draw instead of once per vertex. The anchor travels in the palette itself: a palette has one more
 // joint than its mesh, a tail entry whose first row holds (anchor x, y, z, 1); all zeros when the palette is not relative. The anchor of a frame is decided once (thread safe).
+// The anchor is active at every height; RK_VK_RIGFORCE=0 limits it to high altitude again (rk_rig_anchor).
 struct RKRigAnchor
 {
     F32 mA[3] = { 0.f, 0.f, 0.f };
     bool mActive = false;
 };
-RKRigAnchor rk_rig_anchor(U32 frame);      // when the camera is high
+RKRigAnchor rk_rig_anchor(U32 frame);      // the anchor of this frame
 
 class LLRenderPass : public LLDrawPool
 {
