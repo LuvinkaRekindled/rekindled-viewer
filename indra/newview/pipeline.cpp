@@ -9719,6 +9719,40 @@ static RKGeometryPassInfo geo_pass_info(const GeoType& t)
     return info;
 }
 
+// <FS> an avatar's rigid attachment high above the ground (rk_rig_anchor active): the slot's matrix is sent relative to the anchor the rigged palettes use, worked out from the joints as theirs is, so the skin and
+// what is worn on it get the very same rounding. m: the matrix the slot holds (the attachment root's, or an animated child's). Not for flexible prims (their vertices are in world coordinates) or HUDs.
+static bool scene_worn_relative(const RKSceneFragment* f, const LLMatrix4* m, const F32* anchor, LLMatrix4& out)
+{
+    LLSpatialGroup* group = f->mGroup;
+    LLSpatialPartition* part = group ? group->getSpatialPartition() : nullptr;
+    LLSpatialBridge* bridge = part ? part->asBridge() : nullptr;
+    LLDrawable* root = bridge ? bridge->mDrawable : nullptr;
+    LLViewerObject* object = root ? root->getVObj().get() : nullptr;
+    // (not an animated object: one worn in Ibiza came out 0.7 m from where its world matrix has it, 2026-12-08: its placement is not the joint chain alone)
+    if (!object || !object->isAttachment() || object->isHUDAttachment() || object->isFlexible() || object->isAnimatedObject())
+    {
+        return false;
+    }
+    LLVOAvatar* avatar = object->getAvatar();
+    if (!avatar || avatar->isDead())
+    {
+        return false;
+    }
+    LLDrawable* drawable = (m == &root->getRenderMatrix()) ? root : nullptr;
+    if (!drawable)
+    {
+        for (const LLPointer<LLViewerObject>& child : object->getChildren())
+        {
+            if (child.notNull() && !child->isFlexible() && child->mDrawable.notNull() && m == &child->mDrawable->getWorldMatrix())
+            {
+                drawable = child->mDrawable;
+                break;
+            }
+        }
+    }
+    return drawable && avatar->wornRelativeMatrix(drawable, root, anchor, out);
+}
+
 // S4 C: the moving slot of a matrix for a fragment (0: none free); the fragment holds one reference per slot
 static U32 scene_moving_acquire(const LLMatrix4* m, RKSceneFragment& f)
 {
@@ -13640,6 +13674,9 @@ void rk_scene_geo_frame(LLCullResult* cull)
     {
         static U32 prepare_seq = 0;
         const U32 stamp = ++prepare_seq;        // (one per record, not per frame: a second render in the same frame, the snapshot at exit, sends its own matrices)
+        const RKRigAnchor rig = rk_rig_anchor(gFrameCount);     // <FS> the anchor this frame's rigged palettes are relative to (scene_worn_relative)
+        static U64 worn_sent = 0;
+        static F32 worn_worst = 0.f;
         auto send_moving = [&](const RKSceneFragment* f)
         {
             for (U32 slot : f->mGeoMoving)
@@ -13650,7 +13687,33 @@ void rk_scene_geo_frame(LLCullResult* cull)
                     sMovingStamp[k] = stamp;
                     RKVkBridge::GeoSlotMatrix m;
                     m.mSlot = slot;
-                    memcpy(m.mM, sMovingMatrix[k]->mMatrix, sizeof(m.mM));
+                    LLMatrix4 worn;
+                    if (rig.mActive && scene_worn_relative(f, sMovingMatrix[k], rig.mA, worn))
+                    {
+                        memcpy(m.mM, worn.mMatrix, sizeof(m.mM));
+                        memcpy(m.mAnchor, rig.mA, sizeof(m.mAnchor));
+                        if (rk_diag_on())
+                        {
+                            // (the check: the relative matrix and the anchor against the world matrix: apart by the world matrix's own steps, well under a millimetre; another avatar's far item may be up to 2 cm apart, its
+                            // world matrix is held while the joint moves less than that on the screen, RKSkipStaticRigidAttachmentUpdates)
+                            const F32* world = (const F32*)sMovingMatrix[k]->mMatrix;
+                            F32 off[3];
+                            for (int c = 0; c < 3; ++c)
+                            {
+                                off[c] = m.mM[12 + c] + rig.mA[c] - world[12 + c];
+                                worn_worst = llmax(worn_worst, fabsf(off[c]));
+                            }
+                            if (++worn_sent % 20000 == 0)
+                            {
+                                RK_DIAG("WornRel") << "worn rigid matrices sent relative to the rig anchor: " << worn_sent << ", farthest from the world matrix " << worn_worst * 1000.f << " mm" << LL_ENDL;
+                                worn_worst = 0.f;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        memcpy(m.mM, sMovingMatrix[k]->mMatrix, sizeof(m.mM));
+                    }
                     matrices.push_back(m);
                     ++sGeoMovingSent;
                 }

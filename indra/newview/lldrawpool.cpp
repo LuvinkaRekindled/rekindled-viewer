@@ -661,7 +661,8 @@ RKRigAnchor rk_rig_anchor(U32 frame)
     const F32 reach = std::max(fabsf(c.mV[0]), std::max(fabsf(c.mV[1]), fabsf(c.mV[2])));
     RKRigAnchor next;
     const bool was = sRigAnchorCurrent.mActive;
-    static const bool force = getenv("RK_VK_RIGFORCE") != nullptr;      // (a test switch: the anchor is always active, so a lap at ground level runs the relative palettes that are otherwise only made above 700 m)
+    // (the anchor is active at every height. RK_VK_RIGFORCE=0 goes back to the height switch: active above 700 m, off again below 500 m)
+    static const bool force = []() { const char* v = getenv("RK_VK_RIGFORCE"); return !v || strcmp(v, "0") != 0; }();
     if (force || reach > (was ? 500.f : 700.f))
     {
         next.mActive = true;

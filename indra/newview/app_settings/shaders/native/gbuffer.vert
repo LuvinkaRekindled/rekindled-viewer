@@ -72,13 +72,22 @@ void main()
     const vec3 rig_anchor = vec3(0.0);
     vary_normal = normalize(mat3(model.n0.xyz, model.n1.xyz, model.n2.xyz) * normal);
 #endif
-    const vec4 eye = rig_transform(model.mv, vertex, rig_anchor);
+    vec4 eye = rig_transform(model.mv, vertex, rig_anchor);
+#ifndef HAS_SKIN
+    // <FS> a worn rigid draw high above the ground: the camera's part is added to the relative position as for a rigged vertex (rows.glsl slot_anchor)
+    const vec3 worn_anchor = slot_anchor(model);
+    const bool worn = worn_anchor != vec3(0.0);
+    if (worn)
+    {
+        eye = vec4(eye.xyz, 0.0) + ModelTable(rk_packet_models).m[0].mv * vec4(worn_anchor, 1.0);
+    }
+#endif
     vary_position = eye.xyz;
 #ifdef HAS_SKIN
     // a rigged vertex: the eye space position first, then the projection, as the stock programs do (a combined matrix on a world coordinate gives clip z and w errors that do not agree: see alpha.vert)
     gl_Position = rk_packet_proj[0][0] != 0.0 ? rk_packet_proj * eye : rig_transform(model.mvp, vertex, rig_anchor);       // (all zeros: no projection was set for this draw)
 #else
-    gl_Position = rig_transform(model.mvp, vertex, rig_anchor);
+    gl_Position = worn ? rk_packet_proj * eye : rig_transform(model.mvp, vertex, rig_anchor);
 #endif
     // (the table's matrices are GL clip space: see alpha.vert)
     RK_CLIP_Z(gl_Position);
@@ -97,8 +106,8 @@ void main()
         }
         if (prev_model[3][3] != 0.0)
         {
-            vary_cur = view_proj_cur * (motion_table.m[2u * row.model] * vec4(vertex, 1.0));
-            vary_prev = view_proj_cur * (prev_model * vec4(vertex, 1.0));       // (the last pose under THIS frame's camera: only the motion of the object, the motion pass adds the camera's: see lib/motion.glsl)
+            vary_cur = rig_transform(view_proj_cur, (motion_table.m[2u * row.model] * vec4(vertex, 1.0)).xyz, worn_anchor);
+            vary_prev = rig_transform(view_proj_cur, (prev_model * vec4(vertex, 1.0)).xyz, worn_anchor);       // (the last pose under THIS frame's camera: only the motion of the object, the motion pass adds the camera's: see lib/motion.glsl)
         }
         else
         {

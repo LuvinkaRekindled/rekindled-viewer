@@ -14368,6 +14368,63 @@ static bool rk_flat_rel_fill(RKFlatSkeleton& flat, const F32* anchor)
     return true;
 }
 
+// <FS> the matrix of a worn rigid drawable relative to the anchor the rigged palettes use (rk_rig_anchor): the joint chain worked out as rk_flat_rel_fill does it, from the same locals and the same start, then the
+// attachment point's, the drawable's and, for an animated child, its own local transform. At 3000 m a world matrix has steps of a quarter of a millimetre while the rigged head beside it does not: antlers stirred
+// against the head. Reads only (any thread while nothing moves the skeleton).
+bool LLVOAvatar::wornRelativeMatrix(LLDrawable* drawable, LLDrawable* root, const F32* anchor, LLMatrix4& out)
+{
+    const LLViewerObject* object = root->getVObj().get();
+    const attachment_map_t::iterator found = mAttachmentPoints.find(ATTACHMENT_ID_FROM_STATE(object->getAttachmentState()));
+    if (!mRoot || found == mAttachmentPoints.end() || !found->second)
+    {
+        return false;
+    }
+    constexpr S32 kMaxChain = 32;
+    LLJoint* chain[kMaxChain];
+    S32 n = 0;
+    for (LLJoint* joint = found->second; joint && joint->getParent(); joint = joint->getParent())
+    {
+        if (n == kMaxChain)
+        {
+            return false;
+        }
+        chain[n++] = joint;
+    }
+    if (!n)
+    {
+        return false;
+    }
+    LLVector3 pos;
+    LLQuaternion rot;
+    // a step down: the child's local transform under the parent that is at (pos, rot)
+    const auto step = [&pos, &rot](const LLXform* child, const LLXform* parent)
+    {
+        LLVector3 p = child->getPosition();
+        if (parent->getScaleChildOffset())
+        {
+            p.scaleVec(parent->getScale());
+        }
+        p *= rot;
+        p += pos;
+        pos = p;
+        rot = child->getRotation() * rot;
+    };
+    LLJoint* base = chain[n - 1]->getParent();
+    pos = base->getWorldPosition() - LLVector3(anchor[0], anchor[1], anchor[2]);        // (an anchor on the 64 m grid and a region position subtract exactly)
+    rot = base->getWorldRotation();
+    for (S32 i = n - 1; i >= 0; --i)
+    {
+        step(chain[i]->getXform(), i == n - 1 ? base->getXform() : chain[i + 1]->getXform());
+    }
+    step(root->getXform(), chain[0]->getXform());
+    if (drawable != root)
+    {
+        step(drawable->getXform(), root->getXform());
+    }
+    out.initAll(drawable->getXform()->getScale(), rot, pos);
+    return true;
+}
+
 bool LLVOAvatar::flatPaletteRel(LLMatrix4a* mat, S32 count, const LLMeshSkinInfo* skin, const F32* anchor)
 {
     // (called under the palette mutex right after flatPalette: the flat array is the current one)

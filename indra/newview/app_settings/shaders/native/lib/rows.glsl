@@ -191,6 +191,13 @@ vec4 rig_transform(mat4 m, vec3 v, vec3 anchor)
     return m * vec4(v, 0.0) + (m * vec4(anchor, 1.0));
 }
 
+// <FS> a draw of an avatar's rigid attachment above the rig anchor's height (pipeline.cpp scene_worn_relative): its slot's matrices are relative to the anchor the rigged palettes use, with the camera's translation left
+// out (rkvkworker.cpp geo_slot_matrix), and the three spare corners of the normal matrix hold the anchor (zero: a plain slot). The camera's part is added as for a rigged vertex, with the view of slot 0
+vec3 slot_anchor(ModelBlock model)
+{
+    return vec3(model.n0.w, model.n1.w, model.n2.w);
+}
+
 #ifdef HAS_SKIN
 // ---- a rigged draw: four joints a vertex out of the draw's palette (three rows of a 3x4 matrix a joint); the weights array holds joint number + weight in one float (the integer part is the joint) ----
 layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer SkinVertexWeights { vec4 w[]; };

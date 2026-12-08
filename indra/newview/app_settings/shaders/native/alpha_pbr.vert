@@ -77,11 +77,20 @@ void main()
     const vec3 vertex = position.xyz;
     const vec3 rig_anchor = vec3(0.0);
 #endif
-    const vec4 eye = rig_transform(model.mv, vertex, rig_anchor);
+    vec4 eye = rig_transform(model.mv, vertex, rig_anchor);
+#ifndef HAS_SKIN
+    // <FS> a worn rigid draw high above the ground: the camera's part is added to the relative position as for a rigged vertex (rows.glsl slot_anchor)
+    const vec3 worn_anchor = slot_anchor(model);
+    const bool worn = worn_anchor != vec3(0.0);
+    if (worn)
+    {
+        eye = vec4(eye.xyz, 0.0) + ModelTable(rk_packet_models).m[0].mv * vec4(worn_anchor, 1.0);
+    }
+#endif
 #ifdef HAS_SKIN
     gl_Position = rk_packet_proj[0][0] != 0.0 ? rk_packet_proj * eye : rig_transform(model.mvp, vertex, rig_anchor);       // (a rigged vertex: the eye space position first, then the projection: see alpha.vert)
 #else
-    gl_Position = rig_transform(model.mvp, vertex, rig_anchor);
+    gl_Position = worn ? rk_packet_proj * eye : rig_transform(model.mvp, vertex, rig_anchor);
 #endif
     // (the table's matrices are GL clip space: see alpha.vert)
     RK_CLIP_Z(gl_Position);
@@ -100,8 +109,8 @@ void main()
         }
         if (prev_model[3][3] != 0.0)
         {
-            vary_cur = view_proj_cur * (motion_table.m[2u * row.model] * vec4(vertex, 1.0));
-            vary_prev = view_proj_cur * (prev_model * vec4(vertex, 1.0));       // (see gbuffer.vert and lib/motion.glsl: the last pose under this frame's camera)
+            vary_cur = rig_transform(view_proj_cur, (motion_table.m[2u * row.model] * vec4(vertex, 1.0)).xyz, worn_anchor);
+            vary_prev = rig_transform(view_proj_cur, (prev_model * vec4(vertex, 1.0)).xyz, worn_anchor);       // (see gbuffer.vert and lib/motion.glsl: the last pose under this frame's camera)
         }
         else
         {

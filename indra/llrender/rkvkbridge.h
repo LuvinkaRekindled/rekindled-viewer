@@ -338,7 +338,8 @@ namespace RKVkBridge
     // frame's bindless slots and draws each row as 6 vertices (two triangles: the corners are centre -/+ left -/+ up, the order of LLVOAvatar::renderImpostor), the row read from the table by instance.
     struct ImpostorQuadRow { F32 mCenter[3]; U32 mDiffuse; F32 mLeft[3]; U32 mNormal; F32 mUp[3]; U32 mSpecular; };
     struct GeoFragRef { U32 mId, mNameOffset, mNameCount; };
-    struct GeoSlotMatrix { U32 mSlot; F32 mM[16]; };
+    // mAnchor not zero: mM is relative to that point (an avatar's rigid attachment high above the ground, see pipeline.cpp scene_worn_relative)
+    struct GeoSlotMatrix { U32 mSlot; F32 mM[16]; F32 mAnchor[3] = { 0.f, 0.f, 0.f }; };
     // S7 H1 (doc/vulkan/S7-design.md section 4): Hi-Z occlusion. hizSend queues kind 34 (the boxes of the occlusion groups and the view-projection of the pass) and returns its serial (0: not sent: no
     // Vulkan, too many boxes, or too many serials not yet read). The worker tests the boxes against a depth pyramid of the depth target bound at that point of the frame and writes one word a box (bit 0 =
     // occluded, bits 8-15 = pyramid level, bit 16 = behind the near plane, bit 17 = off screen, bit 18 = beyond the far plane) into a ring slot of cached host memory; the slot is published when the GPU has
