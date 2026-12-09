@@ -5662,6 +5662,20 @@ static void on_geometry_packets(const RKVkBridge::ShadowPacketsHeader& h, const 
             }
             continue;       // not created (yet): the draw is skipped, as a draw from an empty buffer is
         }
+        // <FS> 2026-12-09: the entry has to fit its buffers, as the shadow records (shadow_pull_range, 2026-12-02) and the scene table (geo_item_ok) check. This path looked only that the buffers exist, so an index
+        // range left over from before the index buffer was rewritten smaller read indices, and through them vertices, from memory past the buffers (the failure geo_item_ok's comment describes: giant triangles over
+        // an alpha pass, a hang past the driver's 2 s limit). Such an entry is not drawn (count 0, as for a missing buffer) and said, the first ones.
+        if (!no_index && e.mIndexCount != 0 && ((U64)e.mFirstIndex + (U64)e.mIndexCount) * 2ull > (U64)ib->mVk.mSize)
+        {
+            static U64 sPacketBadRange = 0;
+            if (++sPacketBadRange <= 30 || sPacketBadRange % 1000 == 0)
+            {
+                LL_WARNS("VkScene") << "a geometry packet entry is not drawn: its index range is past the end of its index buffer: first index " << e.mFirstIndex << " count " << e.mIndexCount << " ("
+                                    << ((U64)e.mFirstIndex + (U64)e.mIndexCount) * 2ull << " bytes of indices) in a buffer of " << (U64)ib->mVk.mSize << " bytes, index buffer name " << e.mIndexBuffer
+                                    << ", vertex buffer name " << e.mVertexBuffer << ", program " << program->getName() << " (" << sPacketBadRange << " so far)" << LL_ENDL;
+            }
+            continue;
+        }
         const U64 pa = (U64)vb->mVk.mAddress, ia = no_index ? 0 : (U64)ib->mVk.mAddress;
         const U64 na = pa + e.mNormalOffset, ta = pa + e.mTexcoordOffset, ca = pa + e.mColorOffset;
         const U64 tga = pa + e.mTangentOffset, t1a = pa + e.mTexcoord1Offset, t2a = pa + e.mTexcoord2Offset;
@@ -5686,6 +5700,31 @@ static void on_geometry_packets(const RKVkBridge::ShadowPacketsHeader& h, const 
         g.mFlags = e.mFlags;
         g.mPad[0] = e.mPad3;                                    // S5f F3: the texture matrix (0 = none)
         g.mPad[1] = e.mPbrRow;                                  // ... the PBR row
+        {
+            // <FS> the vertex limit of the row (skinPad1, byte 152 of the 160 byte row: rows.glsl row_clamp_index), which this path never set (0 = no limit): the number of vertices the position array holds, from
+            // the entry's array offsets as the scene table does (geo_write_items), and never past what the vertex buffer's range holds. Particle rows count particles: no limit, as there.
+            U32 vertex_limit = 0;
+            if (!(e.mFlags & RKVkBridge::GEO_PARTICLE_ROWS))
+            {
+                U32 first_array = 0;
+                const U32 offsets[8] = { e.mNormalOffset, e.mTexcoordOffset, e.mColorOffset, e.mTangentOffset, e.mTexcoord1Offset, e.mTexcoord2Offset, (e.mFlags & RKVkBridge::GEO_RIGGED) ? e.mWeightOffset : 0u, e.mEmissiveOffset };
+                for (U32 off : offsets)
+                {
+                    if (off >= 16u && (first_array == 0 || off < first_array))
+                    {
+                        first_array = off;
+                    }
+                }
+                vertex_limit = first_array / 16u;
+                const U64 held = (U64)vb->mVk.mSize / 16ull;
+                if (held != 0 && (vertex_limit == 0 || held < vertex_limit))
+                {
+                    vertex_limit = (U32)std::min<U64>(held, 0xFFFFFFFFull);
+                }
+            }
+            static const bool clamp_on = getenv("RK_VK_VERTEX_CLAMP") == nullptr || atoi(getenv("RK_VK_VERTEX_CLAMP")) != 0;       // 0: no limit, as for the scene table
+            ((U32*)(raw + 128))[6] = clamp_on ? vertex_limit : 0u;       // (weights 0-1, palette 2-3, joints 4, skinPad0 5, skinPad1 6)
+        }
         memcpy(&g.mPad2, &e.mEmissiveOffset, sizeof(U32));       // ... the emissive array (the glow draw; S6 X2: the glow pass's own draws too)
         if (!rigged && e.mWeightOffset)
         {
@@ -8728,7 +8767,18 @@ void geo_write_items(GeoFrag& f)
                 }
             }
             static const bool clamp_on = getenv("RK_VK_VERTEX_CLAMP") == nullptr || atoi(getenv("RK_VK_VERTEX_CLAMP")) != 0;       // 0: no limit (the clamp of the pull shaders does nothing): an A/B for a rigged draw that goes missing
-            g.mSkinPad[1] = clamp_on ? first_array / 16u : 0u;
+            U32 vertex_limit = first_array / 16u;
+            // <FS> never past what the vertex buffer's range really holds either (2026-12-09): the offsets above are the entry's, and an entry can outlive a buffer that was rewritten smaller; the real size is
+            // the pair's own (shadow_pull_range does the same for the shadow records). A buffer holds at least the vertices its position array does, so this never cuts a real vertex.
+            if (!(e.mFlags & RKVkBridge::GEO_PARTICLE_ROWS))
+            {
+                const U64 held = (U64)p.mPvb->mVk.mSize / 16ull;
+                if (held != 0 && (vertex_limit == 0 || held < vertex_limit))
+                {
+                    vertex_limit = (U32)std::min<U64>(held, 0xFFFFFFFFull);
+                }
+            }
+            g.mSkinPad[1] = clamp_on ? vertex_limit : 0u;
         }
         if (e.mFlags & RKVkBridge::GEO_RIGGED)
         {
