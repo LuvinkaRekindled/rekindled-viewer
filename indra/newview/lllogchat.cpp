@@ -166,11 +166,18 @@ const char* remove_utf8_bom(const char* buf)
     return start;
 }
 
-class LLLogChatTimeScanner: public LLSingleton<LLLogChatTimeScanner>
+class LLLogChatTimeScanner
 {
-    LLSINGLETON(LLLogChatTimeScanner);
+    LLLogChatTimeScanner();
 
 public:
+    // <FS> one for each thread: logs are read off the main thread too, and the streams that parse the dates must not be shared
+    static LLLogChatTimeScanner& instance()
+    {
+        static thread_local LLLogChatTimeScanner scanner;
+        return scanner;
+    }
+
     date getTodayPacificDate()
     {
         typedef boost::date_time::local_adjustor<ptime, -8, no_dst> pst;
@@ -326,7 +333,9 @@ std::string LLLogChat::makeLogFileName(std::string filename)
     bool outboundConf = ll_regex_match(filename, matches, OUTBOUND_CONFERENCE);
     if (!(inboundConf || outboundConf))
     {
-        if( gSavedPerAccountSettings.getBOOL("LogFileNamewithDate") )
+        // <FS> cached: this runs off the main thread too (first called on it)
+        static LLCachedControl<bool> with_date(gSavedPerAccountSettings, "LogFileNamewithDate", false);
+        if (with_date)
         {
             time_t now;
             time(&now);
@@ -362,6 +371,7 @@ namespace
     bool sAnyLogFile = false;
     bool sTranscriptsKnown = false;
     U32 sTranscriptScan = 0;
+    std::set<std::string> sWrittenMeanwhile;      // transcripts written while the list was not known: the scan under way may have missed them
 
     std::string rk_transcript_key(std::string fullname)
     {
@@ -421,6 +431,7 @@ static void rk_transcripts_changed()
         std::lock_guard<std::mutex> lock(sTranscriptMutex);
         sTranscriptsKnown = false;
         ++sTranscriptScan;
+        sWrittenMeanwhile.clear();      // (a rename or removal: those names may be gone)
     }
     if (LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop"))
     {
@@ -465,7 +476,9 @@ void LLLogChat::scanTranscripts()
         if (scan == sTranscriptScan)
         {
             sTranscripts = std::move(found);
-            sAnyLogFile = any;
+            sTranscripts.insert(sWrittenMeanwhile.begin(), sWrittenMeanwhile.end());
+            sAnyLogFile = any || !sWrittenMeanwhile.empty();
+            sWrittenMeanwhile.clear();
             sTranscriptsKnown = true;
         }
     });
@@ -613,9 +626,9 @@ void LLLogChat::saveHistory(const std::string& filename,
         // (the list of transcripts follows: a log that is written with times in front is one)
         std::lock_guard<std::mutex> lock(sTranscriptMutex);
         sAnyLogFile = true;
-        if (sTranscriptsKnown && (filename == "chat" || (!text.str().empty() && text.str()[0] == '[')))
+        if (filename == "chat" || (!text.str().empty() && text.str()[0] == '['))
         {
-            sTranscripts.insert(rk_transcript_key(log_file));
+            (sTranscriptsKnown ? sTranscripts : sWrittenMeanwhile).insert(rk_transcript_key(log_file));
         }
     }
 
@@ -1361,7 +1374,14 @@ bool LLChatLogParser::parse(std::string& raw, LLSD& im, const LLSD& parse_params
     if (name == "You")
     {
         std::string agent_name;
-        LLAgentUI::buildFullname(agent_name);
+        if (parse_params.has("agent_name"))
+        {
+            agent_name = parse_params["agent_name"].asString();     // <FS> a reader off the main thread is handed the name
+        }
+        else
+        {
+            LLAgentUI::buildFullname(agent_name);
+        }
         im[LL_IM_FROM] = agent_name;
         im[LL_IM_FROM_ID] = gAgentID;
     }

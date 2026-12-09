@@ -379,6 +379,7 @@ private:
     bool                        mCloudScrollPaused;
 
     InstanceArray_t             mEnvironments;
+    std::array<U32, ENV_END>    mClearCount{};      // <FS> how often each selection has been cleared: a pick asked for before the last clearing is dropped
 
     EnvSelection_t              mSelectedEnvironment;
     DayInstance::ptr_t          mCurrentEnvironment;

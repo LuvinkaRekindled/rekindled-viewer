@@ -103,6 +103,27 @@ namespace
         }
     }
 
+    // puts a finished copy in a file's place. Windows refuses the rename while anything has the file open (a reader of ours, a virus scanner): a few tries, then the
+    // text is written into the file itself; if that fails too the copy is left beside it
+    void swap_in(const std::string& copy, const std::string& path)
+    {
+        for (int tries = 0; tries < 5; ++tries)
+        {
+            if (LLFile::rename(copy, path) == 0)
+            {
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        if (LLFile::copy(copy, path))
+        {
+            LL_WARNS("DiskQueue") << "could not rename onto " << path << ", wrote into it instead" << LL_ENDL;
+            LLFile::remove(copy);
+            return;
+        }
+        LL_WARNS("DiskQueue") << "could not replace " << path << ", the new text is in " << copy << LL_ENDL;
+    }
+
     std::atomic<Queue*> sMade{ nullptr };       // set once the queue exists: the crash path must not be what creates it
 
     Queue& queue()
@@ -197,11 +218,13 @@ void RKDiskQueue::replace(const std::string& path, std::string text, bool text_m
         }
         const bool written = text.empty() || fwrite(text.data(), 1, text.size(), fp) == text.size();
         const bool closed = fclose(fp) == 0;
-        if (!written || !closed || LLFile::rename(copy, path) != 0)
+        if (!written || !closed)
         {
-            LL_WARNS("DiskQueue") << "could not replace " << path << LL_ENDL;
+            LL_WARNS("DiskQueue") << "could not write " << copy << LL_ENDL;
             LLFile::remove(copy);
+            return;
         }
+        swap_in(copy, path);
     });
 }
 

@@ -1285,13 +1285,14 @@ void LLIMModel::LLIMSession::addMessagesFromServerHistory(const LLSD& history,  
     //   We can drop anything that is during the time span covered by the local cache file
     //   To keep things simple, drop any chat data older than the local cache file
 
-    if (!history.isArray())
-    {
     if (mHistoryLoading)
     {
         mPendingServerHistory.push_back({ history, target_from, target_message, timestamp });      // <FS> merged when the log's history is in
         return;
     }
+
+    if (!history.isArray())
+    {
         LL_WARNS("ChatHistory") << mSessionID << ": Unexpected history data not array, type " << (S32)history.type() << LL_ENDL;
         return;
     }
@@ -1566,6 +1567,7 @@ void LLIMModel::LLIMSession::loadHistory()
     mLastHistoryCacheMsgs.clear();
     mLastHistoryCacheDateTime.clear();
     mHistoryLoading = false;
+    mPendingServerHistory.clear();
 
     if ( gSavedPerAccountSettings.getBOOL("LogShowHistory") )
     {
@@ -1575,15 +1577,32 @@ void LLIMModel::LLIMSession::loadHistory()
         mHistorySerial = ++serial;
         mHistoryLoading = true;
         LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop");
-        RKDiskQueue::post([file = mHistoryFileName, group = isGroupChat(), session_id = mSessionID, asked = mHistorySerial, main_queue]()
+        // <FS> what the reader must not look up itself: your name (very old logs say "You"), and the setting behind the log's file name, read once here first
+        std::string own_name;
+        LLAgentUI::buildFullname(own_name);
+        LLLogChat::makeLogFileName(mHistoryFileName);
+        RKDiskQueue::post([file = mHistoryFileName, group = isGroupChat(), session_id = mSessionID, asked = mHistorySerial, own_name, main_queue]()
         {
             std::shared_ptr<chat_message_list_t> history = std::make_shared<chat_message_list_t>();
-            LLLogChat::loadChatHistory(file, *history, LLSD().with("queued", true), group);
+            LLLogChat::loadChatHistory(file, *history, LLSD().with("queued", true).with("agent_name", own_name), group);
             if (main_queue)
             {
                 main_queue->post([session_id, asked, history]()
                 {
-                    if (LLIMModel::LLIMSession* session = LLIMModel::instance().findIMSession(session_id))
+                    LLIMModel::LLIMSession* session = LLIMModel::instance().findIMSession(session_id);
+                    if (!session)
+                    {
+                        // a conference can be given another id by the server while its log is read
+                        for (const auto& entry : LLIMModel::instance().mId2SessionMap)
+                        {
+                            if (entry.second && entry.second->mHistorySerial == asked)
+                            {
+                                session = entry.second;
+                                break;
+                            }
+                        }
+                    }
+                    if (session)
                     {
                         session->historyArrived(asked, *history);
                     }

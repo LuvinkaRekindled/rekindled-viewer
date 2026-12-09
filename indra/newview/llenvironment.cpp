@@ -1403,9 +1403,17 @@ void LLEnvironment::setEnvironment(EnvSelection_t env,
                                    LLSettingsBase::Seconds transition,
                                    S32 env_version)
 {
+    // <FS> the settings arrive later: if the selection has been cleared by then (back to the shared environment), they are no longer wanted
+    const bool tracked = env >= ENV_EDIT && env < ENV_END;
+    const U32 asked = tracked ? mClearCount[env] : 0;
     LLSettingsVOBase::getSettingsAsset(assetId,
-        [this, env, env_version, transition](LLUUID asset_id, LLSettingsBase::ptr_t settings, S32 status, LLExtStat)
+        [this, env, env_version, transition, tracked, asked](LLUUID asset_id, LLSettingsBase::ptr_t settings, S32 status, LLExtStat)
         {
+            if (tracked && asked != mClearCount[env])
+            {
+                LL_DEBUGS("ENVIRONMENT") << "Dropping " << asset_id << ": " << env_selection_to_string(env) << " was cleared after it was asked for" << LL_ENDL;
+                return;
+            }
             onSetEnvAssetLoaded(env, asset_id, settings, transition, status, env_version);
         });
 }
@@ -1442,6 +1450,7 @@ void LLEnvironment::clearEnvironment(LLEnvironment::EnvSelection_t env)
     LL_DEBUGS("ENVIRONMENT") << "Cleaning environment " << env_selection_to_string(env) << LL_ENDL;
 
     mEnvironments[env].reset();
+    ++mClearCount[env];      // <FS> a pick still on its way is dropped when it arrives
 
     if (!mSignalEnvChanged.empty())
     {
