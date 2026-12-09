@@ -1136,6 +1136,13 @@ void MediaPluginCEF::keyEvent(dullahan::EKeyEvent key_event, LLSD native_key_dat
 
         mCEFLib->nativeKeyboardEventSDL2(key_event, native_virtual_key_win, native_modifiers, keypad);
     }
+    else if (native_virtual_key_win != 0 && (native_modifiers & (0x0004 | 0x0008)) == 0)     // (the window's mask: 0x4 control, 0x8 alt; a control or alt combination stays as it was)
+    {
+        // <FS> 2026-12-09: a printable key (space, letters, digits, punctuation). It sent NO key event at all, and its key down came from unicodeInput() below with the typed character as the
+        // key code (a page saw V as Insert and space as the O key) and never a key up (a toggle stayed on: the next press was a repeat). Now it sends its own key down and key UP with the Windows
+        // key code (rawkeydown / keyup); unicodeInput() sends only the character. Dullahan's SDL2 call keeps the physical key code (event.code) empty: see doc/vulkan/PLAN-linux-media-keys-2026-12-09.md.
+        mCEFLib->nativeKeyboardEventSDL2(key_event, native_virtual_key_win, native_modifiers, false);
+    }
 
 #endif // LL_LINUX
 // </FS:ND>
@@ -1172,11 +1179,13 @@ void MediaPluginCEF::unicodeInput(std::string event, LLSD native_key_data = LLSD
 
 #if LL_LINUX
 
-    uint32_t native_scan_code = (uint32_t)(native_key_data["sdl_sym"].asInteger());
-    uint32_t native_virtual_key = (uint32_t)(native_key_data["virtual_key"].asInteger());
-    uint32_t native_modifiers = (uint32_t)(native_key_data["modifiers"].asInteger());
+    // <FS> 2026-12-09: only the typed character, as a character event (Dullahan's nativeKeyboardEventSDL2 with KE_KEY_CHAR sends one CHAR event and nothing else). The old call here
+    // (nativeKeyboardEvent, KE_KEY_DOWN, scan code 0 because the SDL2 window never sets "sdl_sym", the character as the key code) made a key down with the character as the physical key
+    // code and a character, always a down; the key down and up of the key itself are sent by keyEvent() above. virtual_key is the character itself here (SDL_TEXTINPUT).
+    const uint32_t character = (uint32_t)(native_key_data["virtual_key"].asInteger());
+    const uint32_t native_modifiers = (uint32_t)(native_key_data["modifiers"].asInteger());
 
-    mCEFLib->nativeKeyboardEvent(dullahan::KE_KEY_DOWN, native_scan_code, native_virtual_key, native_modifiers);
+    mCEFLib->nativeKeyboardEventSDL2(dullahan::KE_KEY_CHAR, character, native_modifiers, false);
 
 #endif // LL_LINUX
 };
