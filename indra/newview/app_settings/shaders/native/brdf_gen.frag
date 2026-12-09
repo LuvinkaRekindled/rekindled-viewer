@@ -2,7 +2,7 @@
 // "Brdf Gen Shader" (deferred/genbrdflutF.glsl, taken from Sascha Willems' Vulkan glTF reference implementation, MIT licence: Copyright (c) 2018 Sascha Willems); pairs with copy.vert (the full screen
 // triangle, the coordinate follows the position).
 
-layout(location = 0) in vec2 vary_uv;
+layout(location = 0) in vec2 tc;        // the name copy.vert writes: the Linux glslang matches the stages by name
 layout(location = 0) out vec4 outColor;
 
 #define NUM_SAMPLES 1024u
@@ -91,5 +91,5 @@ vec2 BRDF(float NoV, float roughness)
 
 void main()
 {
-    outColor = vec4(BRDF(vary_uv.s, 1.0 - vary_uv.t), 0.0, 1.0);
+    outColor = vec4(BRDF(tc.s, 1.0 - tc.t), 0.0, 1.0);
 }
