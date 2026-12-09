@@ -12,11 +12,12 @@ float pcf_sun(uint slot, vec4 stc, float jitter)
     stc.z += shadow_bias * 2.0;
     stc.x = floor(stc.x * shadow_res.x + fract(jitter * shadow_res.y)) / shadow_res.x;
     const vec2 texel = 1.0 / shadow_res;
-    float shadow = texture(SHADOW_MAP(slot), stc.xyz) * 4.0;
-    shadow += texture(SHADOW_MAP(slot), stc.xyz + vec3( 1.5 * texel.x,  0.5 * texel.y, 0.0));
-    shadow += texture(SHADOW_MAP(slot), stc.xyz + vec3( 0.5 * texel.x, -1.5 * texel.y, 0.0));
-    shadow += texture(SHADOW_MAP(slot), stc.xyz + vec3(-1.5 * texel.x, -0.5 * texel.y, 0.0));
-    shadow += texture(SHADOW_MAP(slot), stc.xyz + vec3(-0.5 * texel.x,  1.5 * texel.y, 0.0));
+    // (level 0 spelled out: a shadow map has one level, and pcf_sun is called from the cascade branches below, which differ between neighbouring pixels: an implicit level there is undefined and hung a GPU in 2026-11-08)
+    float shadow = textureLod(SHADOW_MAP(slot), stc.xyz, 0.0) * 4.0;
+    shadow += textureLod(SHADOW_MAP(slot), stc.xyz + vec3( 1.5 * texel.x,  0.5 * texel.y, 0.0), 0.0);
+    shadow += textureLod(SHADOW_MAP(slot), stc.xyz + vec3( 0.5 * texel.x, -1.5 * texel.y, 0.0), 0.0);
+    shadow += textureLod(SHADOW_MAP(slot), stc.xyz + vec3(-1.5 * texel.x, -0.5 * texel.y, 0.0), 0.0);
+    shadow += textureLod(SHADOW_MAP(slot), stc.xyz + vec3(-0.5 * texel.x,  1.5 * texel.y, 0.0), 0.0);
     return clamp(shadow * 0.125, 0.0, 1.0);
 }
 
