@@ -29,6 +29,7 @@
 // system library includes
 #include <sys/types.h>
 #include <sys/stat.h>
+#include <deque>
 
 #include "llassetstorage.h"
 
@@ -447,19 +448,69 @@ namespace
 // <FS> a cache file looked for and read on a background thread; the answer (null: not cached) comes back on the main loop. Without the pool (shutting down) it is done here
 typedef std::shared_ptr<std::vector<U8>> RKCacheBytes;
 
+// <FS> the answers go out in the order the files were asked for, as when each was read on the spot: several workers read at once (main thread only)
+struct RKCacheRead
+{
+    std::function<void(RKCacheBytes)> mDone;
+    RKCacheBytes mData;
+    bool mReady = false;
+};
+std::deque<std::shared_ptr<RKCacheRead>>& sCacheReads = *new std::deque<std::shared_ptr<RKCacheRead>>;     // (never destroyed: what is unanswered at exit holds callbacks into the viewer)
+bool sCacheAnswering = false;
+
+void rk_answer_cache_reads()
+{
+    if (sCacheAnswering)
+    {
+        return;     // (the call further out goes on with the list)
+    }
+    struct Answering
+    {
+        Answering() { sCacheAnswering = true; }
+        ~Answering() { sCacheAnswering = false; }
+    } answering;
+    while (!sCacheReads.empty() && sCacheReads.front()->mReady)
+    {
+        std::shared_ptr<RKCacheRead> read = sCacheReads.front();
+        sCacheReads.pop_front();
+        read->mDone(read->mData);
+    }
+}
+
 void rk_read_cache_file(const LLUUID& uuid, LLAssetType::EType type, std::function<void(RKCacheBytes)> done)
 {
     auto work = [uuid, type]()
     {
-        RKCacheBytes data = std::make_shared<std::vector<U8>>();
-        return LLFileSystem::readWhole(uuid, type, *data) ? data : RKCacheBytes();
+        try
+        {
+            RKCacheBytes data = std::make_shared<std::vector<U8>>();
+            return LLFileSystem::readWhole(uuid, type, *data) ? data : RKCacheBytes();
+        }
+        catch (const std::exception&)
+        {
+            return RKCacheBytes();      // (an answer must come: the ones asked for after wait for it)
+        }
     };
     LL::WorkQueue::ptr_t main_queue = LL::WorkQueue::getInstance("mainloop");
     LL::WorkQueue::ptr_t general_queue = LL::WorkQueue::getInstance("General");
-    if (!main_queue || !general_queue || !main_queue->postTo(general_queue, decltype(work)(work), decltype(done)(done)))    // temporaries, as the queue wants them; the originals serve the fallback
+    if (main_queue && general_queue)
     {
-        done(work());
+        std::shared_ptr<RKCacheRead> read = std::make_shared<RKCacheRead>();
+        read->mDone = done;
+        sCacheReads.push_back(read);
+        auto answer = [read](RKCacheBytes data)
+        {
+            read->mData = data;
+            read->mReady = true;
+            rk_answer_cache_reads();
+        };
+        if (main_queue->postTo(general_queue, decltype(work)(work), std::move(answer)))    // temporaries, as the queue wants them; the originals serve the fallback
+        {
+            return;
+        }
+        sCacheReads.pop_back();
     }
+    done(work());
 }
 }
 
@@ -567,7 +618,8 @@ void LLAssetStorage::getAssetData(const LLUUID uuid,
         LLAssetRequest  *tmp = *iter;
         if ((type == tmp->getType()) && (uuid == tmp->getUUID()))
         {
-            if (callback == tmp->mDownCallback && user_data == tmp->mUserData)
+            // <FS> only with user_data: two callbacks cannot be told apart (the comparison above calls any two equal), and without it a second caller was never answered
+            if (user_data && callback == tmp->mDownCallback && user_data == tmp->mUserData)
             {
                 // this is a duplicate from the same subsystem - throw it away
                 LL_DEBUGS("AssetStorage") << "Discarding duplicate request for asset " << uuid

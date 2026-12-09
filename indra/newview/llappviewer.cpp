@@ -2649,6 +2649,7 @@ bool LLAppViewer::cleanup()
     if (mPurgeCacheOnExit)
     {
         LL_INFOS() << "Purging all cache files on exit" << LL_ENDL;
+        RKDiskQueue::drain();     // <FS> a queued write would put a file back afterwards
         gDirUtilp->deleteFilesInDir(gDirUtilp->getExpandedFilename(LL_PATH_CACHE,""), "*.*");
         // <FS:Ansariel> Sound cache
         gDirUtilp->deleteFilesInDir(gDirUtilp->getExpandedFilename(LL_PATH_FS_SOUND_CACHE, ""), "*.*");
@@ -2693,6 +2694,7 @@ bool LLAppViewer::cleanup()
         // Ideally we should not save anything from this session since it is going to be purged now,
         // but this is a very 'rare' case (user deleting himself), not worth overcomplicating 'save&cleanup' code
         std::string user_path = gDirUtilp->getOSUserAppDir() + gDirUtilp->getDirDelimiter() + LLStartUp::getUserId();
+        RKDiskQueue::drain();     // <FS> as above
         gDirUtilp->deleteDirAndContents(user_path);
     }
 
@@ -6101,7 +6103,8 @@ void LLAppViewer::saveFinalSnapshot()
                 if (!gDirUtilp->fileExists(snap_home))
                 {
                     // We are at home position yet no home image exist, fix it
-                    LLFile::copy(snap_filename, snap_home);
+                    // <FS> behind the snapshot's own write: until that has run the file is last session's, or not there
+                    RKDiskQueue::post([snap_filename, snap_home]() { LLFile::copy(snap_filename, snap_home); });
                 }
             }
         }
