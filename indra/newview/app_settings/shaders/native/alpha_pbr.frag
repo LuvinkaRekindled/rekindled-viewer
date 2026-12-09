@@ -40,10 +40,17 @@ layout(location = 0) out vec4 frag_color;
 
 void main()
 {
+    // the derivatives of the texture coordinates are taken here, before the discards below (the two clips, the alpha cutoff): once a pixel of a 2x2 block is thrown away, an implicit level or a dFdx
+    // after it is undefined for the block (the 2026-11-08 hang class), so every read below is a textureGrad with these
+    const vec2 base_dx = dFdx(vary_tc_base), base_dy = dFdy(vary_tc_base);
+    const vec2 normal_dx = dFdx(vary_tc_normal), normal_dy = dFdy(vary_tc_normal);
+    const vec2 orm_dx = dFdx(vary_tc_orm), orm_dy = dFdy(vary_tc_orm);
+    const vec2 emissive_dx = dFdx(vary_tc_emissive), emissive_dy = dFdy(vary_tc_emissive);
+
     mirror_clip(vary_position);
     water_clip(vary_position);
 
-    const vec4 base = texture(rk_tbl2d[nonuniformEXT(RK_HM(vary_slots.x))], vary_tc_base);
+    const vec4 base = textureGrad(rk_tbl2d[nonuniformEXT(RK_HM(vary_slots.x))], vary_tc_base, base_dx, base_dy);
     // the draw's alpha cutoff, as the lit and fullbright alpha shaders have it (this one had none: see lib/material.glsl)
     if (base.a * vertex_color.a < minimum_alpha)
     {
@@ -55,7 +62,7 @@ void main()
     vec3 tangent_normal = vec3(0.0, 0.0, 1.0);
     if (vary_slots.y != 0u)
     {
-        tangent_normal = texture(rk_tbl2d[nonuniformEXT(RK_HM(vary_slots.y))], vary_tc_normal).xyz * 2.0 - 1.0;
+        tangent_normal = textureGrad(rk_tbl2d[nonuniformEXT(RK_HM(vary_slots.y))], vary_tc_normal, normal_dx, normal_dy).xyz * 2.0 - 1.0;
     }
     const vec3 binormal = vary_sign * cross(vary_normal, vary_tangent);
     vec3 norm = normalize(tangent_normal.x * vary_tangent + tangent_normal.y * binormal + tangent_normal.z * vary_normal);
@@ -73,11 +80,10 @@ void main()
     }
 
     // occlusion (r), roughness (g), metallic (b); the emissive map is sRGB, its factor linear
-    const vec3 orm = texture(rk_tbl2d[nonuniformEXT(RK_HM(vary_slots.z))], vary_tc_orm).rgb;
+    const vec3 orm = textureGrad(rk_tbl2d[nonuniformEXT(RK_HM(vary_slots.z))], vary_tc_orm, orm_dx, orm_dy).rgb;
     const float roughness = orm.g * vary_factors.x;
     const float metallic = orm.b * vary_factors.y;
-    // (no emissive colour, no emissive: the map is not read then; the lookup is in a branch, so it takes the derivatives from outside it)
-    const vec2 emissive_dx = dFdx(vary_tc_emissive), emissive_dy = dFdy(vary_tc_emissive);
+    // (no emissive colour, no emissive: the map is not read then; the lookup is in a branch, so it takes the derivatives from outside it: the ones taken at the top)
     vec3 emissive = vec3(0.0);
     if (vary_emissive != vec3(0.0))
     {
