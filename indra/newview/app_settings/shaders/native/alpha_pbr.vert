@@ -50,9 +50,18 @@ void main()
 #ifdef HAS_SKIN
     const uint index = row_clamp_index(row, uint(gl_VertexIndex));
 #else
-    const uint at = row.first + uint(gl_VertexIndex);
-    const uint word = RowWords(row.indices).w[at >> 1];
-    const uint index = row_clamp_index(row, (at & 1u) != 0u ? (word >> 16) : (word & 0xFFFFu));
+    // an indexed draw (the hardware read the index buffer, the draw's vertex offset of 2^30 says so): the vertex number is the index; a plain draw reads it here
+    uint index;
+    if (gl_VertexIndex >= (1 << 30))
+    {
+        index = row_clamp_index(row, uint(gl_VertexIndex - (1 << 30)));
+    }
+    else
+    {
+        const uint at = row.first + uint(gl_VertexIndex);
+        const uint word = RowWords(row.indices).w[at >> 1];
+        index = row_clamp_index(row, (at & 1u) != 0u ? (word >> 16) : (word & 0xFFFFu));
+    }
 #endif
     const vec4 position = RowVec4(row.positions).v[index];
 

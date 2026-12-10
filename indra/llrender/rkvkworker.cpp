@@ -5567,10 +5567,24 @@ static void on_shadow_alpha_packets(const RKVkBridge::ShadowPacketsHeader& h, co
     sDrawsTotal += h.mEntries;
 }
 
+static bool geo_indexed_on();
+static Program* r_program_of_record()
+{
+    return Renderer::instance().getProgram();
+}
+// the programs of terrain.vert, tree.vert and pbrterrain.vert
+static bool geo_indexed_land_program(const std::string& name)
+{
+    return name.compare(0, 21, "Deferred Terrain Pull") == 0 || name.compare(0, 18, "Deferred Tree Pull") == 0
+        || (name.compare(0, 27, "Deferred PBR Terrain Shader") == 0 && name.size() > 4 && name.compare(name.size() - 4, 4, "pull") == 0);
+}
+
 // the worker side of a record of deferred geometry draws (diffusePullV.glsl): the draw's matrices are in the record, its textures get slots in the bindless table
 static void on_geometry_packets(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob, bool rigged)       // (kind 32 only: the transient alpha draws; a rigged record is drawn indexed)
 {
-    const bool indexed = rigged;
+    // <FS> RK_VK_GEO_INDEXED: the terrain and tree draws let the hardware read the indices too (the vertex offset of 2^30 tells their shaders)
+    const Program* land = r_program_of_record();
+    const bool indexed = rigged || (geo_indexed_on() && land && geo_indexed_land_program(land->getName()));
     struct GeoGpu
     {
         U32 mPositions[2]; U32 mNormals[2]; U32 mTexcoords[2]; U32 mColors[2]; U32 mIndices[2]; U32 mTangents[2]; U32 mTexcoords1[2]; U32 mTexcoords2[2];
@@ -5853,7 +5867,7 @@ static void on_geometry_packets(const RKVkBridge::ShadowPacketsHeader& h, const 
         icmds.assign(h.mEntries, VkDrawIndexedIndirectCommand{ 0, 1, 0, 0, 0 });
         for (U32 i = 0; i < h.mEntries; ++i)
         {
-            icmds[i] = { counts[i], 1u, entries[i].mFirstIndex, 0, i };
+            icmds[i] = { counts[i], 1u, entries[i].mFirstIndex, rigged ? 0 : (1 << 30), i };
         }
         const auto& icaps = Context::instance().getCaps();
         Renderer::ScratchAlloc idraw;
@@ -5899,6 +5913,14 @@ static void on_geometry_packets(const RKVkBridge::ShadowPacketsHeader& h, const 
         }
         sDraws += runs;
         sDrawsTotal += runs;
+        if (!rigged)
+        {
+            static U64 s_land = 0;
+            if (rk_diag_on() && (++s_land % 600) == 1)
+            {
+                RK_DIAG("VkScene") << "indexed terrain and tree draws: " << s_land << " records so far, the last with " << h.mEntries << " draws (" << program->getName() << ")" << LL_ENDL;
+            }
+        }
         return;
     }
 
@@ -6178,7 +6200,9 @@ static struct ResState
     U64 mVersion = 1;                                           // bumped by every write to the master copy
     U64 mCopyFrame = ~0ull, mCopyVersion = 0;                   // the frame and version the copy below was made for
     U32 mCopyN = 0;
-    Renderer::ScratchAlloc mCopyT, mCopyB, mCopyM;
+    Renderer::ScratchAlloc mCopyT, mCopyB, mCopyM, mCopyI;
+    std::vector<U32> mI;                // <FS> per slot: the first index inside its arena block, the block's number (RK_VK_GEO_INDEXED)
+    std::vector<VkBuffer> mBlocks;      // <FS> the blocks by number
     bool mReady = false, mFailed = false;
     U32 mHigh = 0;                                              // slots used so far (the cull covers 0..mHigh)
     std::vector<U32> mFree;
@@ -6310,6 +6334,32 @@ static int res_pair_check(ResPair& p)
     return 1;
 }
 
+// <FS> (default on, RK_VK_GEO_INDEXED=0 turns it off) the static scenery draws (G-buffer and resident shadow casters) let the hardware read the indices (the post-transform cache), as the rigged ones do
+static bool geo_indexed_on()
+{
+    static const bool on = []() { const char* v = getenv("RK_VK_GEO_INDEXED"); return !(v && v[0] == '0'); }();
+    return on;
+}
+
+// <FS> the arena blocks the resident casters' indices lie in, by a small number the cull shader sorts its draws by (~0: too many, or an odd offset)
+constexpr U32 kShadowBlocks = 64;      // (the indexed cull shader's arrays are this long)
+static U32 res_block_number(VkBuffer block)
+{
+    for (U32 b = 0; b < (U32)sRes.mBlocks.size(); ++b)
+    {
+        if (sRes.mBlocks[b] == block)
+        {
+            return b;
+        }
+    }
+    if (sRes.mBlocks.size() >= kShadowBlocks)
+    {
+        return ~0u;
+    }
+    sRes.mBlocks.push_back(block);
+    return (U32)sRes.mBlocks.size() - 1;
+}
+
 static void res_write_entries(ResFrag& f, size_t pair_index)
 {
     ++sRes.mVersion;
@@ -6339,6 +6389,17 @@ static void res_write_entries(ResFrag& f, size_t pair_index)
         g.mFirst = e.mFirstIndex;
         g.mModel = e.mMatrix;
         g.mPad = vertex_limit;              // the vertices the vertex buffer's range holds: shadow.vert clamps an index to it (the cull shader reads only the count and the model)
+        if (geo_indexed_on())
+        {
+            const size_t slot = f.mSlots[i];
+            if (sRes.mI.size() < 2 * (slot + 1))
+            {
+                sRes.mI.resize(2 * (slot + 1024), ~0u);
+            }
+            const bool even = !(p.mPib->mArena.mOffset & 1);
+            sRes.mI[2 * slot] = (U32)(p.mPib->mArena.mOffset >> 1) + e.mFirstIndex;
+            sRes.mI[2 * slot + 1] = even ? res_block_number(p.mPib->mVk.mBuffer) : ~0u;
+        }
         g.mCount = e.mIndexCount;           // last: a count of 0 is a culled entry
     }
 }
@@ -7634,6 +7695,45 @@ void main()
 }
 )GLSL";
 struct CullPipe { VkShaderModule mModule = VK_NULL_HANDLE; VkPipelineLayout mLayout = VK_NULL_HANDLE; VkPipeline mPipe = VK_NULL_HANDLE; bool mTried = false; } sCullPipe;
+CullPipe sCullIndexedPipe;
+// <FS> the same test, writing indexed draws: one list and one count for each arena block (the block is the index buffer of its draws)
+const char* kCullIndexedShader = R"GLSL(#version 450
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+layout(local_size_x = 64) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Table { uint t[]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Bounds { vec4 b[]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Models { mat4 m[]; };
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer Params { vec4 planes[6]; uint count; uint planeCount; uint compact; uint pad; uint base[64]; };
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer Cmds { uint n[64]; uint c[]; };
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer Infos { uvec2 i[]; };
+layout(push_constant) uniform PC { uvec2 table; uvec2 bounds; uvec2 models; uvec2 params; uvec2 cmds; uvec2 infos; } pc;
+void main()
+{
+    Params p = Params(pc.params);
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= p.count) return;
+    Table tb = Table(pc.table);
+    uint count = tb.t[i * 8u + 5u];
+    uint model = tb.t[i * 8u + 6u];
+    if (count == 0u) return;
+    vec4 b = Bounds(pc.bounds).b[i];
+    vec3 c = (Models(pc.models).m[model] * vec4(b.xyz, 1.0)).xyz;
+    for (uint k = 0u; k < p.planeCount; ++k)
+    {
+        if (dot(p.planes[k].xyz, c) + p.planes[k].w < -b.w) return;
+    }
+    const uvec2 info = Infos(pc.infos).i[i];       // the first index in its block, the block
+    if (info.y >= 64u) return;
+    Cmds cm = Cmds(pc.cmds);
+    const uint at = (p.base[info.y] + atomicAdd(cm.n[info.y], 1u)) * 5u;
+    cm.c[at + 0u] = count;
+    cm.c[at + 1u] = 1u;
+    cm.c[at + 2u] = info.x;
+    cm.c[at + 3u] = 1u << 30;      // the vertex offset: shadow.vert takes the index from the vertex number
+    cm.c[at + 4u] = i;
+}
+)GLSL";
 }
 
 static bool res_cull_pipeline()
@@ -7705,6 +7805,78 @@ static bool res_cull_pipeline()
         return false;
     }
     RK_DIAG("VkScene") << "resident cull pipeline ready" << LL_ENDL;
+    return true;
+}
+
+static bool res_cull_indexed_pipeline()
+{
+    CullPipe& s = sCullIndexedPipe;
+    if (s.mPipe != VK_NULL_HANDLE)
+    {
+        return true;
+    }
+    if (s.mTried)
+    {
+        return false;
+    }
+    s.mTried = true;
+    static const bool glslang_ready = glslang::InitializeProcess();
+    if (!glslang_ready)
+    {
+        return false;
+    }
+    glslang::TShader shader(EShLangCompute);
+    const char* strings[1] = { kCullIndexedShader };
+    shader.setStrings(strings, 1);
+    shader.setEnvInput(glslang::EShSourceGlsl, EShLangCompute, glslang::EShClientVulkan, 100);
+    shader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_3);
+    shader.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_6);
+    const EShMessages msgs = (EShMessages)(EShMsgSpvRules | EShMsgVulkanRules);
+    glslang::TProgram program;
+    if (!shader.parse(GetDefaultResources(), 450, ECoreProfile, false, false, msgs))
+    {
+        LL_WARNS("VkScene") << "indexed resident cull: compile failed: " << shader.getInfoLog() << LL_ENDL;
+        return false;
+    }
+    program.addShader(&shader);
+    if (!program.link(msgs))
+    {
+        LL_WARNS("VkScene") << "indexed resident cull: link failed: " << program.getInfoLog() << LL_ENDL;
+        return false;
+    }
+    std::vector<unsigned int> spirv;
+    spv::SpvBuildLogger logger;
+    glslang::SpvOptions options;
+    options.validate = false;
+    glslang::GlslangToSpv(*program.getIntermediate(EShLangCompute), spirv, &logger, &options);
+    if (spirv.empty())
+    {
+        return false;
+    }
+    VkDevice dev = Context::instance().getDevice();
+    VkShaderModuleCreateInfo mi = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+    mi.codeSize = spirv.size() * sizeof(unsigned int);
+    mi.pCode = spirv.data();
+    VkPushConstantRange pcr = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 48 };
+    VkPipelineLayoutCreateInfo li = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO };
+    li.pushConstantRangeCount = 1;
+    li.pPushConstantRanges = &pcr;
+    if (vkCreateShaderModule(dev, &mi, nullptr, &s.mModule) != VK_SUCCESS || vkCreatePipelineLayout(dev, &li, nullptr, &s.mLayout) != VK_SUCCESS)
+    {
+        return false;
+    }
+    VkComputePipelineCreateInfo pi = { VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO };
+    pi.stage = { VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
+    pi.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    pi.stage.module = s.mModule;
+    pi.stage.pName = "main";
+    pi.layout = s.mLayout;
+    if (vkCreateComputePipelines(dev, VK_NULL_HANDLE, 1, &pi, nullptr, &s.mPipe) != VK_SUCCESS)
+    {
+        s.mPipe = VK_NULL_HANDLE;
+        return false;
+    }
+    RK_DIAG("VkScene") << "indexed resident cull pipeline ready" << LL_ENDL;
     return true;
 }
 
@@ -7978,8 +8150,41 @@ static void res_draw(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
     {
         return;
     }
-    Renderer::ScratchAlloc params = r.allocVertexScratch(112);
-    Renderer::ScratchAlloc commands = r.allocVertexScratch(16ull + 16ull * n);       // (a 16 byte header with the count of the visible draws, then the commands)
+    // J2 shader pass: the cull appends the visible draws and the pass draws that many (vkCmdDraw*IndirectCount) instead of every row with the culled ones zero sized (a row costs about 8 ns of front end even empty).
+    // rt-debug.txt residentcompact=0: the old way, every row (temporary switch, delete after a week of use)
+    static WorkerDebugKey compact_key = { "residentcompact", 1, {} };
+    const bool compact = Context::instance().getCaps().mDrawIndirectCount && worker_debug_key(compact_key) != 0;
+    // <FS> indexed casters (RK_VK_GEO_INDEXED): every live slot's indices must be in a numbered block; each block gets a list of its own, as long as the live slots in it
+    bool indexed = geo_indexed_on() && compact && program->getName() == "Deferred Shadow Pull Shader" && res_cull_indexed_pipeline();
+    U32 block_rows[kShadowBlocks] = {}, block_base[kShadowBlocks] = {};
+    if (geo_indexed_on() && sRes.mI.size() < 2ull * n)
+    {
+        sRes.mI.resize(2ull * n, ~0u);
+    }
+    if (indexed)
+    {
+        for (U32 i = 0; i < n; ++i)
+        {
+            if (sRes.mT[i].mCount)
+            {
+                const U32 block = sRes.mI[2 * i + 1];
+                if (block >= kShadowBlocks)
+                {
+                    indexed = false;      // (one caster that cannot be drawn so: this pass goes the plain way)
+                    break;
+                }
+                ++block_rows[block];
+            }
+        }
+        for (U32 b = 1; b < kShadowBlocks; ++b)
+        {
+            block_base[b] = block_base[b - 1] + block_rows[b - 1];
+        }
+    }
+    static_assert(kShadowBlocks == 64, "the indexed cull shader says 64");
+    const U32 header_bytes = indexed ? 4u * kShadowBlocks : 16u;
+    Renderer::ScratchAlloc params = r.allocVertexScratch(indexed ? 112 + 4 * kShadowBlocks : 112);
+    Renderer::ScratchAlloc commands = r.allocVertexScratch(header_bytes + (indexed ? 20ull : 16ull) * n);       // (a header with the count of the visible draws, one a block when indexed, then the commands)
     if (!params.mPtr || !commands.mPtr || !params.mAddress || !commands.mAddress)
     {
         return;
@@ -7998,23 +8203,46 @@ static void res_draw(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
         memcpy(ct.mPtr, sRes.mT, sizeof(ResGpu32) * (size_t)n);
         memcpy(cb.mPtr, sRes.mB, 16ull * n);
         memcpy(cm.mPtr, sRes.mM, 64ull * kResMatrixSlots);
+        sRes.mCopyI = Renderer::ScratchAlloc();
+        if (geo_indexed_on())
+        {
+            sRes.mCopyI = r.allocVertexScratch(8ull * n);
+            if (sRes.mCopyI.mPtr)
+            {
+                memcpy(sRes.mCopyI.mPtr, sRes.mI.data(), 8ull * n);
+            }
+        }
         sRes.mCopyT = ct; sRes.mCopyB = cb; sRes.mCopyM = cm;
         sRes.mCopyFrame = frame_now; sRes.mCopyVersion = sRes.mVersion; sRes.mCopyN = n;
     }
     memcpy(params.mPtr, blob, 96);
     ((U32*)params.mPtr)[24] = n;
     ((U32*)params.mPtr)[25] = 4u;       // the four sides of the frustum
-    // J2 shader pass: the cull appends the visible draws and the pass draws that many (vkCmdDraw*IndirectCount) instead of every row with the culled ones zero sized (a row costs about 8 ns of front end even empty).
-    // rt-debug.txt residentcompact=0: the old way, every row (temporary switch, delete after a week of use)
-    static WorkerDebugKey compact_key = { "residentcompact", 1, {} };
-    const bool compact = Context::instance().getCaps().mDrawIndirectCount && worker_debug_key(compact_key) != 0;
-    memset(commands.mPtr, 0, 16);
+    indexed = indexed && sRes.mCopyI.mPtr && sRes.mCopyI.mAddress;
+    memset(commands.mPtr, 0, header_bytes);
     ((U32*)params.mPtr)[26] = compact ? 1u : 0u;
+    if (indexed)
+    {
+        ((U32*)params.mPtr)[27] = 0u;
+        memcpy((U32*)params.mPtr + 28, block_base, sizeof(block_base));
+    }
     const U64 ta = (U64)sRes.mCopyT.mAddress, ba = (U64)sRes.mCopyB.mAddress, ma = (U64)sRes.mCopyM.mAddress, pa = (U64)params.mAddress, ca = (U64)commands.mAddress;
     const U32 push[10] = { (U32)ta, (U32)(ta >> 32), (U32)ba, (U32)(ba >> 32), (U32)ma, (U32)(ma >> 32), (U32)pa, (U32)(pa >> 32), (U32)ca, (U32)(ca >> 32) };
+    U32 ipush[12];
+    memcpy(ipush, push, sizeof(push));
+    ipush[10] = (U32)sRes.mCopyI.mAddress;
+    ipush[11] = (U32)((U64)sRes.mCopyI.mAddress >> 32);
     r.recordExternal({}, [&](VkCommandBuffer cmd) {
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sCullPipe.mPipe);
-        vkCmdPushConstants(cmd, sCullPipe.mLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), push);
+        if (indexed)
+        {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sCullIndexedPipe.mPipe);
+            vkCmdPushConstants(cmd, sCullIndexedPipe.mLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(ipush), ipush);
+        }
+        else
+        {
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, sCullPipe.mPipe);
+            vkCmdPushConstants(cmd, sCullPipe.mLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), push);
+        }
         vkCmdDispatch(cmd, (n + 63) / 64, 1, 1);
         VkMemoryBarrier2 mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER_2 };
         mb.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
@@ -8053,10 +8281,36 @@ static void res_draw(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
     }
     r.setVertexInput(vi);
     r.setTopology(topology(RKVkFormat::TOP_TRIANGLES));
-    if (r.drawPackets(nullptr, n, commands.mBuffer, commands.mOffset + 16, compact ? commands.mBuffer : VK_NULL_HANDLE, commands.mOffset))
+    static U64 s_indexed = 0, s_plain = 0;
+    if (indexed)
     {
-        sDraws += n;
-        sDrawsTotal += n;
+        for (U32 b = 0; b < kShadowBlocks; ++b)
+        {
+            if (!block_rows[b])
+            {
+                continue;
+            }
+            r.setIndexBuffer(sRes.mBlocks[b], 0, VK_INDEX_TYPE_UINT16);
+            if (r.drawPacketsIndexed(nullptr, block_rows[b], commands.mBuffer, commands.mOffset + header_bytes + 20ull * block_base[b], commands.mBuffer, commands.mOffset + 4ull * b))
+            {
+                sDraws += block_rows[b];
+                sDrawsTotal += block_rows[b];
+            }
+        }
+        ++s_indexed;
+    }
+    else
+    {
+        if (r.drawPackets(nullptr, n, commands.mBuffer, commands.mOffset + 16, compact ? commands.mBuffer : VK_NULL_HANDLE, commands.mOffset))
+        {
+            sDraws += n;
+            sDrawsTotal += n;
+        }
+        ++s_plain;
+    }
+    if (geo_indexed_on() && rk_diag_on() && (s_indexed + s_plain) % 2400 == 0)
+    {
+        RK_DIAG("VkScene") << "indexed resident casters: " << s_indexed << " passes indexed, " << s_plain << " plain, " << sRes.mBlocks.size() << " index blocks" << LL_ENDL;
     }
     ++sRes.mPasses;
     sRes.mDrawn += n;
@@ -8106,10 +8360,14 @@ struct GeoFrag
     std::vector<ResPair> mPairs;        // the distinct (vertex, index) buffers of its items
     std::vector<U64> mAddr;             // per pair: vertex and index buffer address as last written into the entries (the stale check reads these, never the write-combined table)
     std::vector<VkDrawIndirectCommand> mCmds;   // the draws of its usable items, sorted by pass type
+    std::vector<U32> mCmdItem;                  // <FS> parallel to mCmds while they are built: the item a command draws
+    std::vector<VkDrawIndexedIndirectCommand> mICmds;      // <FS> parallel to mCmds (RK_VK_GEO_INDEXED): the same draws with the hardware reading the indices
     std::vector<VkDrawIndexedIndirectCommand> mARCmds;      // S5d: the draws of its rigged alpha items (type 27), in item order: indexed, the count 0 until the viewer bound a palette this frame
     std::vector<VkDrawIndirectCommand> mACmds;  // S5a: the draws of its alpha items (type 26), in item order, one per item (count 0 when its buffers are not usable): a run names a range of them
+    std::vector<VkDrawIndexedIndirectCommand> mAICmds;     // <FS> parallel to mACmds (RK_VK_GEO_INDEXED): the indexed forms
+    std::vector<U8> mABlock;                    // <FS> and the number of the arena block of each (kShadowBlocks: drawn the plain way)
     // the non empty runs of mCmds, by type and side (P3: the double sided commands of a type follow its single sided ones): a fragment has about two commands, so a frame visits its runs, not 13 types x 2 sides
-    struct SRun { U32 mType, mFirst, mCount; bool mDs; };
+    struct SRun { U32 mType, mFirst, mCount; bool mDs; U32 mBlock; };      // mBlock: the number of the arena block its indices are in (kShadowBlocks: drawn the plain way)
     std::vector<SRun> mSRuns;
     std::vector<VkDrawIndexedIndirectCommand> mRCmds;
     std::vector<U32> mRItems;                   // the items that have a rigged command, in command order
@@ -8188,6 +8446,8 @@ static struct GeoState
     U64 mRRunsListed = 0, mRDrawsIssued = 0, mRRunsStale = 0, mRAlphaCmds = 0, mRAlphaDraws = 0;       // (D5 step 1: runs the prepare listed, draws the draw issued after merging adjacent runs, runs skipped because their buffer moved or went since the prepare)
     std::vector<RDraw> mRDraws[kGeoTypes];
     Renderer::ScratchAlloc mRCommands;
+    Renderer::ScratchAlloc mICommands;      // <FS> RK_VK_GEO_INDEXED: the static commands again, as indexed draws at the same places (empty without the switch)
+    std::vector<VkBuffer> mIBlock;          // <FS> per static command: the arena block its indices are in, VK_NULL_HANDLE = it can only be drawn the plain way
     Renderer::ScratchAlloc mRTable;         // the rows of the rigged items of this frame (copies of the table's rows with the frame's palette), the rigged commands index it
     // D5 step 4 (RK_VK_RIGROWS, default on): the rigged rows stay in the persistent table (their palette is an id index and all ones in the high word) and the frame carries a table of palette addresses by id index
     Renderer::ScratchAlloc mPalIdTable;     // this frame's: an address per id index (a palette this frame does not hold: the zero palette, so a stale row reads zeros, not freed memory)
@@ -8829,9 +9089,34 @@ static bool geo_item_ok(const GeoFrag& f, size_t i)
 }
 
 // the draw commands of the usable items, sorted by pass type
+// <FS> the arena blocks the scenery's indices lie in, numbered for good (the blocks are long lived); past kShadowBlocks a command is drawn the plain way
+static std::vector<VkBuffer> sGeoBlocks;
+static U32 geo_block_number(const Buf* ib)
+{
+    if (!ib || !ib->mVk.valid() || (ib->mArena.mOffset & 1))
+    {
+        return kShadowBlocks;
+    }
+    for (U32 b = 0; b < (U32)sGeoBlocks.size(); ++b)
+    {
+        if (sGeoBlocks[b] == ib->mVk.mBuffer)
+        {
+            return b;
+        }
+    }
+    if (sGeoBlocks.size() >= kShadowBlocks)
+    {
+        return kShadowBlocks;
+    }
+    sGeoBlocks.push_back(ib->mVk.mBuffer);
+    return (U32)sGeoBlocks.size() - 1;
+}
+
 void geo_build_commands(GeoFrag& f)
 {
     f.mCmds.clear();
+    f.mCmdItem.clear();
+    f.mICmds.clear();
     f.mSRuns.clear();
     for (U32 t = 0; t < kGeoTypes; ++t)
     {
@@ -8843,11 +9128,53 @@ void geo_build_commands(GeoFrag& f)
                 if (f.mItems[i].mType == t && ((f.mItems[i].mE.mFlags & RKVkBridge::GEO_DOUBLE_SIDED) != 0) == (ds != 0) && geo_item_ok(f, i))
                 {
                     f.mCmds.push_back({ f.mItems[i].mE.mIndexCount, 1u, 0u, f.mSlots[i] });
+                    f.mCmdItem.push_back((U32)i);
                 }
             }
             if (f.mCmds.size() > first)
             {
-                f.mSRuns.push_back({ t, first, (U32)f.mCmds.size() - first, ds != 0 });
+                const U32 end = (U32)f.mCmds.size();
+                if (!geo_indexed_on())
+                {
+                    f.mSRuns.push_back({ t, first, end - first, ds != 0, kShadowBlocks });
+                }
+                else
+                {
+                    // the indexed form of each command, and the commands of one arena block side by side (a block is then one indirect draw)
+                    static std::vector<std::pair<U32, U32>> order;      // block, command
+                    static std::vector<VkDrawIndirectCommand> cmds;
+                    order.clear();
+                    for (U32 k = first; k < end; ++k)
+                    {
+                        order.push_back({ geo_block_number(f.mPairs[f.mPairOf[f.mCmdItem[k]]].mPib), k });
+                    }
+                    std::stable_sort(order.begin(), order.end(), [](const std::pair<U32, U32>& a, const std::pair<U32, U32>& b) { return a.first < b.first; });
+                    cmds.assign(f.mCmds.begin() + first, f.mCmds.begin() + end);
+                    f.mICmds.resize(end);
+                    for (U32 n = 0; n < end - first; ++n)
+                    {
+                        const U32 block = order[n].first, k = order[n].second;
+                        const VkDrawIndirectCommand& c = cmds[k - first];
+                        f.mCmds[first + n] = c;
+                        VkDrawIndexedIndirectCommand ic = { 0, 1, 0, 0, c.firstInstance };
+                        if (block < kShadowBlocks)
+                        {
+                            const U32 item = f.mCmdItem[k];
+                            const Buf* ib = f.mPairs[f.mPairOf[item]].mPib;
+                            // (the vertex offset of 2^30 tells the shader the vertex number is the index itself)
+                            ic = { c.vertexCount, 1u, (U32)(ib->mArena.mOffset >> 1) + f.mItems[item].mE.mFirstIndex, 1 << 30, c.firstInstance };
+                        }
+                        f.mICmds[first + n] = ic;
+                        if (n == 0 || order[n - 1].first != block)
+                        {
+                            f.mSRuns.push_back({ t, first + n, 1u, ds != 0, block });
+                        }
+                        else
+                        {
+                            ++f.mSRuns.back().mCount;
+                        }
+                    }
+                }
             }
         }
     }
@@ -8901,11 +9228,27 @@ void geo_build_commands(GeoFrag& f)
     }
     // S5a: the alpha items, in item order
     f.mACmds.clear();
+    f.mAICmds.clear();
+    f.mABlock.clear();
     for (size_t i = 0; i < f.mItems.size(); ++i)
     {
         if (f.mItems[i].mType == kGeoAlphaType)
         {
-            f.mACmds.push_back({ geo_item_ok(f, i) ? f.mItems[i].mE.mIndexCount : 0u, 1u, 0u, f.mSlots[i] });
+            const bool ok = geo_item_ok(f, i);
+            f.mACmds.push_back({ ok ? f.mItems[i].mE.mIndexCount : 0u, 1u, 0u, f.mSlots[i] });
+            if (geo_indexed_on())
+            {
+                // (a particle item, flag 16, counts its vertices to make quads: it keeps the plain form)
+                const Buf* ib = ok && !(f.mItems[i].mE.mFlags & 16u) ? f.mPairs[f.mPairOf[i]].mPib : nullptr;
+                const U32 block = geo_block_number(ib);
+                VkDrawIndexedIndirectCommand ic = { 0, 1, 0, 0, f.mSlots[i] };
+                if (block < kShadowBlocks)
+                {
+                    ic = { f.mItems[i].mE.mIndexCount, 1u, (U32)(ib->mArena.mOffset >> 1) + f.mItems[i].mE.mFirstIndex, 1 << 30, f.mSlots[i] };
+                }
+                f.mAICmds.push_back(ic);
+                f.mABlock.push_back((U8)block);
+            }
         }
     }
 }
@@ -9214,6 +9557,37 @@ static bool geo_palid_table_refresh(Renderer& r)
     return true;
 }
 
+// the programs whose vertex shader (gbuffer.vert, alpha_pbr.vert) takes the index from the vertex number when the draw says so
+static bool geo_indexed_program(const std::string& name)
+{
+    if (name.find("Skin") != std::string::npos || name.find("HUD") != std::string::npos || name.find("Pull Shader") == std::string::npos)
+    {
+        return false;
+    }
+    for (const char* family : { "Deferred Diffuse", "Material Pull Shader", "Deferred PBR Opaque", "Deferred Bump", "Deferred Fullbright", "Deferred Emissive", "PBR Glow" })
+    {
+        if (name.compare(0, strlen(family), family) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// the see-through programs of alpha.vert and alpha_pbr.vert that draw static items (their vertex shader takes the index from the vertex number when the draw says so)
+static bool geo_indexed_alpha_program(const std::string& name)
+{
+    for (const char* known : { "Deferred Fullbright Alpha Pull Shader", "Deferred Alpha Pull Shader", "Deferred Alpha Uber Pull Shader", "Deferred Alpha Uber Material Pull Shader", "Deferred PBR Alpha Pull Shader",
+                               "Material Pull Shader 1", "Material Pull Shader 5", "Material Pull Shader 9", "Material Pull Shader 13", "Deferred Fullbright Mask Alpha Pull Shader", "Deferred Emissive Pull Shader" })
+    {
+        if (name == known)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // kind 21: once a frame, before the passes. Blob: mEntries handles (U32), then mMatrices x GeoSlotMatrix
 void geo_prepare(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
 {
@@ -9477,6 +9851,8 @@ void geo_prepare(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
     }
     s.mCommandsTotal += total;
     sGeo.mCommands = Renderer::ScratchAlloc();
+    sGeo.mICommands = Renderer::ScratchAlloc();
+    sGeo.mIBlock.clear();
     if (total)
     {
         // the static draws read the rows of the device table (the commands name them by row); only the commands are copied for the frame, a run of a fragment's list at a time
@@ -9491,18 +9867,64 @@ void geo_prepare(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
         else
         {
             VkDrawIndirectCommand* out = (VkDrawIndirectCommand*)sGeo.mCommands.mPtr;
+            VkDrawIndexedIndirectCommand* iout = nullptr;
+            if (geo_indexed_on())
+            {
+                sGeo.mICommands = r.allocVertexScratch(sizeof(VkDrawIndexedIndirectCommand) * total);
+                iout = (VkDrawIndexedIndirectCommand*)sGeo.mICommands.mPtr;
+                if (iout)
+                {
+                    sGeo.mIBlock.assign(total, VK_NULL_HANDLE);
+                }
+            }
             U32 at[kGeoTypes], at_ds[kGeoTypes];
             for (U32 t = 0; t < kGeoTypes; ++t)
             {
                 at[t] = sGeo.mFirst[t];
                 at_ds[t] = sGeo.mDsFirst[t];
             }
+            // <FS> RK_VK_GEO_GROUP (with the indexed draws, default on, 0 = listing order): inside each type's range the commands are placed by arena block, so a block is one indirect draw
+            static const bool group_on = []() { const char* v = getenv("RK_VK_GEO_GROUP"); return !(v && v[0] == '0'); }();
+            const bool grouped = iout && group_on;
+            static U32 place[kGeoTypes * 2][kShadowBlocks + 1];
+            if (grouped)
+            {
+                memset(place, 0, sizeof(place));
+                for (const GeoFrag* f : listed)
+                {
+                    for (const GeoFrag::SRun& run : f->mSRuns)
+                    {
+                        place[run.mType * 2 + (run.mDs ? 1 : 0)][run.mBlock] += run.mCount;
+                    }
+                }
+                for (U32 t = 0; t < kGeoTypes; ++t)
+                {
+                    for (U32 ds = 0; ds < 2; ++ds)
+                    {
+                        U32 next = ds ? sGeo.mDsFirst[t] : sGeo.mFirst[t];
+                        for (U32 b = 0; b <= kShadowBlocks; ++b)
+                        {
+                            const U32 held = place[t * 2 + ds][b];
+                            place[t * 2 + ds][b] = next;
+                            next += held;
+                        }
+                    }
+                }
+            }
             for (const GeoFrag* f : listed)
             {
                 for (const GeoFrag::SRun& run : f->mSRuns)
                 {
-                    U32& dest = run.mDs ? at_ds[run.mType] : at[run.mType];
+                    U32& dest = grouped ? place[run.mType * 2 + (run.mDs ? 1 : 0)][run.mBlock] : (run.mDs ? at_ds[run.mType] : at[run.mType]);
                     memcpy(out + dest, f->mCmds.data() + run.mFirst, sizeof(VkDrawIndirectCommand) * (size_t)run.mCount);
+                    if (iout && f->mICmds.size() >= (size_t)run.mFirst + run.mCount)
+                    {
+                        memcpy(iout + dest, f->mICmds.data() + run.mFirst, sizeof(VkDrawIndexedIndirectCommand) * (size_t)run.mCount);
+                        if (run.mBlock < (U32)sGeoBlocks.size())
+                        {
+                            std::fill_n(sGeo.mIBlock.begin() + dest, run.mCount, sGeoBlocks[run.mBlock]);
+                        }
+                    }
                     dest += run.mCount;
                 }
             }
@@ -10142,7 +10564,48 @@ void geo_draw(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
                 cmd_offset = empty.mOffset;
             }
         }
-        if (r.drawPackets(nullptr, count, cmd_buffer, cmd_offset))
+        const U32 first_command = ds_draw ? sGeo.mDsFirst[type] : sGeo.mFirst[type];
+        bool drawn_ok = false;
+        if (!sGeo.mIBlock.empty() && first_command + count <= sGeo.mIBlock.size() && geo_indexed_program(program->getName()))
+        {
+            // <FS> a run of commands in one arena block is one indirect draw; a command with no block keeps the plain form
+            static U64 s_records = 0, s_commands = 0, s_spans = 0, s_plain = 0;
+            drawn_ok = true;
+            const Renderer::ScratchAlloc& indexed_commands = sGeo.mICommands;
+            for (U32 a = 0; a < count; )
+            {
+                const VkBuffer block = sGeo.mIBlock[first_command + a];
+                U32 b = a + 1;
+                while (b < count && sGeo.mIBlock[first_command + b] == block)
+                {
+                    ++b;
+                }
+                if (block)
+                {
+                    r.setIndexBuffer(block, 0, VK_INDEX_TYPE_UINT16);
+                    drawn_ok = r.drawPacketsIndexed(nullptr, b - a, indexed_commands.mBuffer, indexed_commands.mOffset + (VkDeviceSize)(first_command + a) * sizeof(VkDrawIndexedIndirectCommand)) && drawn_ok;
+                }
+                else
+                {
+                    drawn_ok = r.drawPackets(nullptr, b - a, cmd_buffer, cmd_offset + (VkDeviceSize)a * sizeof(VkDrawIndirectCommand)) && drawn_ok;
+                    s_plain += b - a;
+                }
+                ++s_spans;
+                a = b;
+            }
+            s_commands += count;
+            if (rk_diag_on() && ++s_records % 3000 == 0)
+            {
+                RK_DIAG("VkScene") << "indexed scenery draws over 3000 records: " << (double)s_commands / 3000.0 << " commands a record in " << (double)s_spans / 3000.0 << " indirect draws, "
+                    << s_plain << " commands drawn the plain way" << LL_ENDL;
+                s_commands = s_spans = s_plain = 0;
+            }
+        }
+        else
+        {
+            drawn_ok = r.drawPackets(nullptr, count, cmd_buffer, cmd_offset);
+        }
+        if (drawn_ok)
         {
             if (sStatsEnabled)
             {
@@ -10463,6 +10926,8 @@ void geo_alpha_draw(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
         ++a.mScratchFail;
         return;
     }
+    Renderer::ScratchAlloc icmds;                     // <FS> a static run's indexed forms (RK_VK_GEO_INDEXED)
+    static thread_local std::vector<VkBuffer> iblocks;
     Renderer::ScratchAlloc alpha_rows;
     static thread_local std::vector<U32> lod_use;       // item E: per command of the record, the GL name of the simplified index buffer it draws from (0 = its own)
     static thread_local std::vector<U32> lod_names;
@@ -10552,9 +11017,29 @@ void geo_alpha_draw(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
     else
     {
         VkDrawIndirectCommand* out = (VkDrawIndirectCommand*)cmds.mPtr;
+        VkDrawIndexedIndirectCommand* iout = nullptr;
+        iblocks.clear();
+        if (geo_indexed_on() && geo_indexed_alpha_program(program->getName()))
+        {
+            icmds = r.allocVertexScratch(sizeof(VkDrawIndexedIndirectCommand) * total);
+            iout = (VkDrawIndexedIndirectCommand*)icmds.mPtr;
+        }
         // a static run reads the rows of the device table by row number: only its commands are copied
         for (const auto& t : todo)
         {
+            if (iout && t.first->mAICmds.size() >= (size_t)t.second.mFirst + t.second.mCount)
+            {
+                memcpy(iout + iblocks.size(), t.first->mAICmds.data() + t.second.mFirst, sizeof(VkDrawIndexedIndirectCommand) * (size_t)t.second.mCount);
+                for (U32 k = 0; k < t.second.mCount; ++k)
+                {
+                    const U32 b = t.first->mABlock[t.second.mFirst + k];
+                    iblocks.push_back(b < (U32)sGeoBlocks.size() ? sGeoBlocks[b] : VK_NULL_HANDLE);
+                }
+            }
+            else
+            {
+                iout = nullptr;       // (a fragment built before the switch: the run goes the plain way)
+            }
             const VkDrawIndirectCommand* src = t.first->mACmds.data() + t.second.mFirst;
             memcpy(out, src, sizeof(VkDrawIndirectCommand) * (size_t)t.second.mCount);
             for (U32 k = 0; k < t.second.mCount; ++k)
@@ -10726,7 +11211,43 @@ void geo_alpha_draw(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
     }
     else
     {
-    if (r.drawPackets(nullptr, (U32)total, cmds.mBuffer, cmds.mOffset))
+    bool drawn_ok = true;
+    if (icmds.mPtr && iblocks.size() == (size_t)total)
+    {
+        // the order is the picture: a draw for each stretch of commands in one arena block, nothing is moved
+        static U64 s_records = 0, s_commands = 0, s_spans = 0;
+        for (U32 first = 0; first < (U32)total; )
+        {
+            const VkBuffer block = iblocks[first];
+            U32 end = first + 1;
+            while (end < (U32)total && iblocks[end] == block)
+            {
+                ++end;
+            }
+            if (block)
+            {
+                r.setIndexBuffer(block, 0, VK_INDEX_TYPE_UINT16);
+                drawn_ok = r.drawPacketsIndexed(nullptr, end - first, icmds.mBuffer, icmds.mOffset + (VkDeviceSize)first * sizeof(VkDrawIndexedIndirectCommand)) && drawn_ok;
+            }
+            else
+            {
+                drawn_ok = r.drawPackets(nullptr, end - first, cmds.mBuffer, cmds.mOffset + (VkDeviceSize)first * sizeof(VkDrawIndirectCommand)) && drawn_ok;
+            }
+            ++s_spans;
+            first = end;
+        }
+        s_commands += total;
+        if (rk_diag_on() && ++s_records % 3000 == 0)
+        {
+            RK_DIAG("VkScene") << "indexed see-through runs over 3000 records: " << (double)s_commands / 3000.0 << " commands a record in " << (double)s_spans / 3000.0 << " indirect draws" << LL_ENDL;
+            s_commands = s_spans = 0;
+        }
+    }
+    else
+    {
+        drawn_ok = r.drawPackets(nullptr, (U32)total, cmds.mBuffer, cmds.mOffset);
+    }
+    if (drawn_ok)
     {
         if (sStatsEnabled)
         {

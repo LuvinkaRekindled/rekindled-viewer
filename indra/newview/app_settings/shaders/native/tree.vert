@@ -14,9 +14,18 @@ void main()
     const Row row = RowTable(rk_packet_table).r[gl_InstanceIndex];
     const ModelBlock model = ModelTable(rk_packet_models).m[row.model];
 
-    const uint at = row.first + uint(gl_VertexIndex);
-    const uint word = RowWords(row.indices).w[at >> 1];
-    const uint index = (at & 1u) != 0u ? (word >> 16) : (word & 0xFFFFu);
+    // an indexed draw (the hardware read the index buffer, the draw's vertex offset of 2^30 says so): the vertex number is the index; a plain draw reads it here
+    uint index;
+    if (gl_VertexIndex >= (1 << 30))
+    {
+        index = uint(gl_VertexIndex - (1 << 30));
+    }
+    else
+    {
+        const uint at = row.first + uint(gl_VertexIndex);
+        const uint word = RowWords(row.indices).w[at >> 1];
+        index = (at & 1u) != 0u ? (word >> 16) : (word & 0xFFFFu);
+    }
 
     const vec4 position = vec4(RowVec4(row.positions).v[index].xyz, 1.0);
     const vec3 normal = RowVec4(row.normals).v[index].xyz;

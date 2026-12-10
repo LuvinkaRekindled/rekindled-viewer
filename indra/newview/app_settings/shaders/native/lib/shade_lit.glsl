@@ -13,7 +13,8 @@ vec4 shade_lit(vec3 pos, vec3 norm, vec4 texel, vec4 vertex_colour)
     const vec3 light_dir = sun_up_factor == 1 ? sun_dir : moon_dir;
 
     // the cascade lookup comes after the alpha discard: pixels that are thrown away do not pay for it
-    const float shadow = sun_shadow_alpha(pos, norm, gl_FragCoord.xy / screen_res);
+    // (a face turned away from the sun gets none of it whatever the shadow says: no lookup)
+    const float shadow = dot(norm, light_dir) > 0.0 ? sun_shadow_alpha(pos, norm, gl_FragCoord.xy / screen_res) : 0.0;
 
     vec3 sunlit, amblit, additive, atten;
     atmos_terms_lit(pos, norm, light_dir, sunlit, amblit, additive, atten);

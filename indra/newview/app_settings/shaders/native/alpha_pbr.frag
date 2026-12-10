@@ -63,7 +63,7 @@ void main()
 
     const vec3 pos = vary_position;
     const vec3 light_dir = sun_up_factor == 1 ? sun_dir : moon_dir;
-    const float scol = sun_shadow_alpha(pos, norm, gl_FragCoord.xy / screen_res);
+    const float scol = dot(norm, light_dir) > 0.0 ? sun_shadow_alpha(pos, norm, gl_FragCoord.xy / screen_res) : 0.0;      // (turned away from the sun: no lookup)
 
     vec3 sunlit, amblit, additive, atten;
     atmos_terms_lit(pos, norm, light_dir, sunlit, amblit, additive, atten);

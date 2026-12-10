@@ -57,9 +57,18 @@ void main()
         index = (at & 1u) != 0u ? (word >> 16) : (word & 0xFFFFu);
     }
 #else
-    const uint at = pk.first + uint(gl_VertexIndex);
-    const uint word = RowWords(pk.indices).w[at >> 1];
-    uint index = (at & 1u) != 0u ? (word >> 16) : (word & 0xFFFFu);
+    // an indexed draw (the hardware read the index buffer, the draw's vertex offset of 2^30 says so): the vertex number is the index; a plain draw reads it here
+    uint index;
+    if (gl_VertexIndex >= (1 << 30))
+    {
+        index = uint(gl_VertexIndex - (1 << 30));
+    }
+    else
+    {
+        const uint at = pk.first + uint(gl_VertexIndex);
+        const uint word = RowWords(pk.indices).w[at >> 1];
+        index = (at & 1u) != 0u ? (word >> 16) : (word & 0xFFFFu);
+    }
 #endif
     // 2026-12-02 (two device losses in a shadow pull draw: a read just past the end of an arena block, 1,044,480 bytes past the positions base = an index near 0xFFFF): the worker writes the number of vertices its
     // vertex buffer range holds into the packet's pad word (0 = not known: no clamp); an index past it is a bad record, and it reads the last vertex of its own buffer instead of whatever follows the buffer.

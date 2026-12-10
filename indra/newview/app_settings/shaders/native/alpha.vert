@@ -60,6 +60,11 @@ void main()
     {
         vertex = particle_corner(row, model, index, particle_corner_id);       // (index becomes the particle's row)
     }
+    else if (gl_VertexIndex >= (1 << 30))
+    {
+        // an indexed draw (the hardware read the index buffer, the draw's vertex offset of 2^30 says so): the vertex number is the index
+        index = row_clamp_index(row, uint(gl_VertexIndex - (1 << 30)));
+    }
     else
     {
         const uint at = row.first + uint(gl_VertexIndex);
