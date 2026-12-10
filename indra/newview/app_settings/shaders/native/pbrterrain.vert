@@ -35,7 +35,12 @@ void main()
     const ModelBlock model = ModelTable(rk_packet_models).m[row.model];
     const uint at = row.first + uint(gl_VertexIndex);
     uint index = at;
-    if ((row.flags & 4u) == 0u)
+    // an indexed draw (the hardware read the index buffer, the draw's vertex offset of 2^30 says so): the vertex number is the index
+    if (gl_VertexIndex >= (1 << 30))
+    {
+        index = uint(gl_VertexIndex - (1 << 30));
+    }
+    else if ((row.flags & 4u) == 0u)
     {
         const uint word = RowWords(row.indices).w[at >> 1];
         index = (at & 1u) != 0u ? (word >> 16) : (word & 0xFFFFu);

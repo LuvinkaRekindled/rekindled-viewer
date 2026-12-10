@@ -421,12 +421,16 @@ public:
 
     void syncMatrices();
     void syncLightState();
+    void buildAlphaGrid(const F32* rows, S32 count);      // <RK> (setAlphaLights)
 
     // <FS> shaders family 2 (doc/vulkan/SHADERS-F2-alpha.md): the lights the transparent surfaces of the view are lit by, in view space: 'count' rows of 12 floats (centre xyz + size, colour rgb + falloff,
     // direction xyz + 1 for a point light / 0 for a spot). count -1: no list (the programs use the hardware light slots 2-7). A program with the uniforms alpha_lights / alpha_light_count gets the list when it
     // is synced after a change.
     static constexpr S32 kAlphaLightMax = 64;
-    void setAlphaLights(const F32* rows, S32 count);
+    // <RK> with the view's projection (column-major, a perspective one) the lamps are also sorted into screen tiles and depth bands, and a see-through pixel reads only those of its own
+    static constexpr S32 kGridX = 32, kGridY = 18, kGridZ = 32;
+    static constexpr S32 kGridVectors = (kGridX * kGridY + kGridZ) / 2;      // two sets of 64 bits to a vec4
+    void setAlphaLights(const F32* rows, S32 count, const F32* projection = nullptr);
 
     void translateUI(F32 x, F32 y, F32 z);
     void scaleUI(F32 x, F32 y, F32 z);
@@ -592,6 +596,8 @@ private:
     U32 mLightHash;
     F32 mAlphaLights[kAlphaLightMax * 12] = {};
     S32 mAlphaLightCount = -1;
+    F32 mAlphaGridProj[4] = {};                  // <RK> P00, P11, P20, P21 the grid was made for; the first 0: no grid
+    F32 mAlphaGrid[kGridVectors * 4] = {};
     U32 mAlphaLightStamp = 1;           // changes with the list (a program remembers the stamp it was given)
     LLColor4 mAmbientLightColor;
 

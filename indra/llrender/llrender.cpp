@@ -27,6 +27,7 @@
 #include "linden_common.h"
 
 #include "llrender.h"
+#include "rkdiag.h"
 #include "rkreversez.h"
 #include "rkvktexanim.h"
 
@@ -985,18 +986,99 @@ void LLRender::refreshState(void)
     mDirty = false;
 }
 
-void LLRender::setAlphaLights(const F32* rows, S32 count)
+void LLRender::setAlphaLights(const F32* rows, S32 count, const F32* projection)
 {
     count = count < 0 ? -1 : llmin(count, kAlphaLightMax);
     const size_t bytes = sizeof(F32) * 12 * (size_t)llmax(count, 0);
-    if (count != mAlphaLightCount || (bytes && memcmp(rows, mAlphaLights, bytes) != 0))
+    F32 proj[4] = {};
+    if (projection && count > 0 && projection[15] == 0.f)
     {
+        proj[0] = projection[0]; proj[1] = projection[5]; proj[2] = projection[8]; proj[3] = projection[9];
+    }
+    if (count != mAlphaLightCount || (bytes && memcmp(rows, mAlphaLights, bytes) != 0) || memcmp(proj, mAlphaGridProj, sizeof(proj)) != 0)
+    {
+        memcpy(mAlphaGridProj, proj, sizeof(proj));
+        if (proj[0] != 0.f)
+        {
+            buildAlphaGrid(rows, count);
+        }
         if (bytes)
         {
             memcpy(mAlphaLights, rows, bytes);
         }
         mAlphaLightCount = count;
         ++mAlphaLightStamp;
+    }
+}
+
+// <RK> every lamp (a sphere in view space) into the screen tiles and depth bands it can reach, by the same sums the shader uses (alpha_pass.inc)
+void LLRender::buildAlphaGrid(const F32* rows, S32 count)
+{
+    static U32 tiles[kGridX * kGridY][2];
+    static U32 bands[kGridZ][2];
+    memset(tiles, 0, sizeof(tiles));
+    memset(bands, 0, sizeof(bands));
+    const F32 p00 = mAlphaGridProj[0], p11 = mAlphaGridProj[1], p20 = mAlphaGridProj[2], p21 = mAlphaGridProj[3];
+    auto band_of = [](F32 depth) { return llclamp((S32)(log2f(llmax(depth, 0.5f) * 2.f) * 3.2f), 0, (S32)kGridZ - 1); };
+    for (S32 i = 0; i < count; ++i)
+    {
+        const F32* light = rows + 12 * i;
+        const F32 depth = -light[2], radius = light[3];
+        const U32 word = (U32)i >> 5, bit = 1u << (i & 31);
+        if (depth + radius <= 0.f)
+        {
+            continue;       // behind the camera
+        }
+        for (S32 z = band_of(depth - radius), z_end = band_of(depth + radius); z <= z_end; ++z)
+        {
+            bands[z][word] |= bit;
+        }
+        S32 x0 = 0, x1 = kGridX - 1, y0 = 0, y1 = kGridY - 1;
+        if (depth - radius > 0.2f)      // (a lamp that reaches the camera plane is in every tile)
+        {
+            F32 low_x = 1e9f, high_x = -1e9f, low_y = 1e9f, high_y = -1e9f;
+            for (S32 k = 0; k < 4; ++k)
+            {
+                const F32 side = (k & 1) ? radius : -radius, at = (k & 2) ? depth + radius : depth - radius;
+                const F32 x = p00 * (light[0] + side) / at - p20, y = p11 * (light[1] + side) / at - p21;
+                low_x = llmin(low_x, x); high_x = llmax(high_x, x);
+                low_y = llmin(low_y, y); high_y = llmax(high_y, y);
+            }
+            if (high_x < -1.f || low_x > 1.f || high_y < -1.f || low_y > 1.f)
+            {
+                continue;       // off the screen
+            }
+            x0 = llclamp((S32)floorf((low_x * 0.5f + 0.5f) * kGridX), 0, (S32)kGridX - 1);
+            x1 = llclamp((S32)floorf((high_x * 0.5f + 0.5f) * kGridX), 0, (S32)kGridX - 1);
+            y0 = llclamp((S32)floorf((low_y * 0.5f + 0.5f) * kGridY), 0, (S32)kGridY - 1);
+            y1 = llclamp((S32)floorf((high_y * 0.5f + 0.5f) * kGridY), 0, (S32)kGridY - 1);
+        }
+        for (S32 y = y0; y <= y1; ++y)
+        {
+            for (S32 x = x0; x <= x1; ++x)
+            {
+                tiles[y * kGridX + x][word] |= bit;
+            }
+        }
+    }
+    static_assert(sizeof(tiles) + sizeof(bands) == sizeof(F32) * 4 * kGridVectors, "lamp grid layout");
+    memcpy(mAlphaGrid, tiles, sizeof(tiles));
+    memcpy(mAlphaGrid + kGridX * kGridY * 2, bands, sizeof(bands));
+    static U32 s_built = 0;
+    if ((++s_built % 600) == 1)
+    {
+        U64 held = 0;
+        for (const auto& t : tiles)
+        {
+            for (U32 w : t)
+            {
+                for (U32 v = w; v; v &= v - 1)
+                {
+                    ++held;
+                }
+            }
+        }
+        RK_DIAG("LampGrid") << "see-through lamp grid " << s_built << ": " << count << " lamps in the view, " << (F32)held / (F32)(kGridX * kGridY) << " a screen tile on average (before the depth bands)" << LL_ENDL;
     }
 }
 
@@ -1023,6 +1105,13 @@ void LLRender::syncLightState()
             if (mAlphaLightCount > 0)
             {
                 shader->uniform4fv(alpha_lights, (U32)mAlphaLightCount * 3, mAlphaLights);
+            }
+            static const LLStaticHashedString alpha_grid_proj("alpha_grid_proj");
+            static const LLStaticHashedString alpha_light_grid("alpha_light_grid");
+            shader->uniform4fv(alpha_grid_proj, 1, mAlphaGridProj);
+            if (mAlphaGridProj[0] != 0.f)
+            {
+                shader->uniform4fv(alpha_light_grid, (U32)kGridVectors, mAlphaGrid);
             }
         }
         shader->mAlphaLightStamp = mAlphaLightStamp;

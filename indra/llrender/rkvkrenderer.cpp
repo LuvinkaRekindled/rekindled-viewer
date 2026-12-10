@@ -1325,7 +1325,8 @@ bool Renderer::createLayouts()
             const VkDeviceSize map_bytes = (VkDeviceSize)BINDLESS_TABLES * HANDLE_MAP_STRIDE * sizeof(U32);
             for (U32 f = 0; f < Context::frameCount() && ok; ++f)
             {
-                ok = ctx.createBuffer(map_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Context::Memory::Upload, mHandleMap[f]) && mHandleMap[f].mMapped;
+                // (video memory: the shaders read it at every texture fetch; the CPU writes it and reads an entry back only on rare paths)
+                ok = ctx.createBuffer(map_bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, Context::Memory::UploadDevice, mHandleMap[f]) && mHandleMap[f].mMapped;
                 if (ok)
                 {
                     U32* entries = (U32*)mHandleMap[f].mMapped;

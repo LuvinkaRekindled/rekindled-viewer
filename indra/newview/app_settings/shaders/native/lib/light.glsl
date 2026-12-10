@@ -46,17 +46,28 @@ vec3 alpha_lights_sum(vec3 diffuse, vec3 pos, vec3 n)
     vec3 sum = alpha_slot_light(1, diffuse, pos, n);
     if (alpha_light_count >= 0)
     {
-        for (int i = 0; i < alpha_light_count; ++i)
+        const uvec2 near = alpha_lights_near(pos);      // the lamps of this pixel's screen tile and depth band, in list order
+        for (int word = 0; word < 2; ++word)
         {
-            const vec4 l0 = alpha_lights[i * 3];
-            const vec3 lvec = l0.xyz - pos;
-            if (dot(lvec, lvec) >= l0.w * l0.w)
+            uint bits = word == 0 ? near.x : near.y;
+            while (bits != 0u)
             {
-                continue;
+                const int i = findLSB(bits) + word * 32;
+                bits &= bits - 1u;
+                if (i >= alpha_light_count)
+                {
+                    break;
+                }
+                const vec4 l0 = alpha_lights[i * 3];
+                const vec3 lvec = l0.xyz - pos;
+                if (dot(lvec, lvec) >= l0.w * l0.w)
+                {
+                    continue;
+                }
+                const vec4 l1 = alpha_lights[i * 3 + 1];
+                const vec4 l2 = alpha_lights[i * 3 + 2];
+                sum += alpha_local_light(l1.rgb, diffuse, pos, n, l0.xyz, l0.w, l1.w, l2.xyz, l2.w);
             }
-            const vec4 l1 = alpha_lights[i * 3 + 1];
-            const vec4 l2 = alpha_lights[i * 3 + 2];
-            sum += alpha_local_light(l1.rgb, diffuse, pos, n, l0.xyz, l0.w, l1.w, l2.xyz, l2.w);
         }
     }
     else

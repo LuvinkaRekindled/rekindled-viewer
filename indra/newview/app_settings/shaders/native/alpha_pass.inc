@@ -127,6 +127,10 @@ layout(std140, set = 0, binding = 0) uniform RKLooseUniforms
     // the light list of the view (LLRender::setAlphaLights): three vec4 a light, alpha_light_count -1: no list
     int alpha_light_count;
     vec4 alpha_lights[192];
+
+    // the lamps of the list sorted into 32 x 18 screen tiles and 32 depth bands (LLRender::buildAlphaGrid): 64 bits each, two to a vec4, the tiles first
+    vec4 alpha_grid_proj;           // P00, P11, P20, P21 of the projection it was made for; x 0: no grid, the whole list
+    vec4 alpha_light_grid[304];
 #endif
 
 #ifdef ALPHA_PROBES
@@ -154,6 +158,25 @@ layout(std140, set = 0, binding = 0) uniform RKLooseUniforms
 #endif
     float rk_tie;           // the tie break of nearly coplanar surfaces (rk_native.glsl RK_TIE; the setting RKDepthTieBreak)
 };
+
+#ifdef ALPHA_LIT
+// the lamps that can reach a point in view space: those of its screen tile that are also in its depth band
+uvec2 alpha_lights_near(vec3 pos)
+{
+    if (alpha_grid_proj.x == 0.0)
+    {
+        return uvec2(0xffffffffu);
+    }
+    const float depth = max(-pos.z, 0.5);
+    const vec2 ndc = alpha_grid_proj.xy * pos.xy / depth - alpha_grid_proj.zw;
+    const ivec2 tile = clamp(ivec2((ndc * 0.5 + 0.5) * vec2(32.0, 18.0)), ivec2(0), ivec2(31, 17));
+    const int at = tile.y * 32 + tile.x;
+    const int band = clamp(int(log2(depth * 2.0) * 3.2), 0, 31);
+    const vec4 t = alpha_light_grid[at >> 1];
+    const vec4 b = alpha_light_grid[288 + (band >> 1)];
+    return floatBitsToUint((at & 1) != 0 ? t.zw : t.xy) & floatBitsToUint((band & 1) != 0 ? b.zw : b.xy);
+}
+#endif
 
 #ifdef ALPHA_PROBES
 #include "lib/probe_block.glsl"

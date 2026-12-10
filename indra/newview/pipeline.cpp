@@ -26320,7 +26320,9 @@ void LLPipeline::renderDeferredLighting()
     // <FS> shaders family 2: the light list of this view for the transparent surfaces drawn below; -1 when the local light loop did not run this time (the programs then use the hardware light slots)
     const bool alpha_list_on = sAlphaLightsBuilt && RKVkBridge::nativeKey("alpha_list", 1) != 0;       // (rt-debug.txt alpha_list=0: the hardware slots, for a comparison)
     const S32 alpha_list_limit = alpha_list_on ? RKVkBridge::nativeKey("alpha_list_max", LLRender::kAlphaLightMax) : -1;        // (alpha_list_max: a measuring key, the cost of the loop by its length; -1 = no list)
-    gRender.setAlphaLights(sAlphaLights, alpha_list_limit >= 0 ? llmin(sAlphaLightCount, alpha_list_limit) : -1);
+    const glm::mat4 alpha_projection = gRender.getShaderProjectionMatrix();
+    gRender.setAlphaLights(sAlphaLights, alpha_list_limit >= 0 ? llmin(sAlphaLightCount, alpha_list_limit) : -1,
+                           RKVkBridge::nativeKey("alpha_grid", 1) != 0 ? glm::value_ptr(alpha_projection) : nullptr);      // <RK>
 
     // <FS> skin softening (skin_soften.frag; RKSkinSoftening, percent and radius in mm). Over the lit picture, before everything blended, the haze and the water
     {
@@ -28360,8 +28362,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
         }
 
         LL_PROFILE_ZONE_NAMED_CATEGORY_PIPELINE("shadow simple"); //LL_RECORD_BLOCK_TIME(FTM_SHADOW_SIMPLE);
-        LL_PROFILE_GPU_ZONE("shadow simple");
-        gRender.getTexUnit(0)->clear();
+        gRender.getTexUnit(0)->clear();     // (no GPU zone here: the innermost zone takes the time, and one here hid the static / rigged split above)
 
         if (!rigged)
         {
