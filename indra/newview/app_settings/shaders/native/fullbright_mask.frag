@@ -35,11 +35,10 @@ void main()
 #ifndef NO_MASK
 #ifdef CUTOFF_UNIFORM
     if (final_alpha < minimum_alpha)
-#elif defined(IS_HUD)
-    // (2026-12-06: the HUD's masked faces test the texture's alpha alone, as stock's fullbrightF.glsl does: "if (color.a < minimum_alpha)"; the product with the vertex colour's alpha is the output alpha only)
-    if (color.a < vary_cutoff)
 #else
-    if (final_alpha < vary_cutoff)
+    // the masked faces test the texture's alpha alone, as stock's fullbrightF.glsl does: "if (color.a < minimum_alpha)". The vertex colour's alpha of such a face is its shine (0 when it is not shiny),
+    // not transparency: with it in the test every pixel of a fullbright cut-out went (HUD backgrounds, 2026-12-06; worn eye layers, 2026-12-11)
+    if (color.a < vary_cutoff)
 #endif
     {
         discard;
