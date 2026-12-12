@@ -73,7 +73,11 @@ void main()
     }
 
     // occlusion (r), roughness (g), metallic (b); the emissive map is sRGB, its factor linear
-    const vec3 orm = texture(rk_tbl2d[nonuniformEXT(RK_HM(vary_slots.z))], vary_tc_orm).rgb;
+    vec3 orm = vec3(1.0);       // (a material without the map has slot 0: nothing to read)
+    if (vary_slots.z != 0u)
+    {
+        orm = texture(rk_tbl2d[nonuniformEXT(RK_HM(vary_slots.z))], vary_tc_orm).rgb;
+    }
     const float roughness = orm.g * vary_factors.x;
     const float metallic = orm.b * vary_factors.y;
     // (no emissive colour, no emissive: the map is not read then; the lookup is in a branch, so it takes the derivatives from outside it)

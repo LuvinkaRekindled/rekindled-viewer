@@ -182,7 +182,8 @@ public:
     void snapshotOpaqueColor();
     void generateReactiveMask();
     // <FS> resolved_input: the source is ray reconstruction's one-to-one output (PLAN-dlss-nr.md section 8, "denoise first"): the super resolution call gets a jitter of zero
-    bool applyUpscale(LLRenderTarget* src, LLRenderTarget* dst);
+    // returns where the upscaled picture is (nullptr: no upscale): dst in sRGB, or, unless want_srgb, the upscaler's own linear output for a reader that converts as it reads
+    LLRenderTarget* applyUpscale(LLRenderTarget* src, LLRenderTarget* dst, bool want_srgb);
     bool applyNeuralRender(LLRenderTarget* src, LLRenderTarget* dst);    // <FS> DLSS-NR (doc/vulkan/PLAN-dlss-nr.md): src (window size, finished) -> dst; false: nothing was done
     bool applyNeuralRenderRimLift(LLRenderTarget* nr, LLRenderTarget* src, LLRenderTarget* dst);
     // <FS> DLSS-NR: what the frame should do now: 0 nothing, 1 evaluate and show, 2 only while a snapshot renders, 3 evaluate but show the normal picture (the launcher's test flag)

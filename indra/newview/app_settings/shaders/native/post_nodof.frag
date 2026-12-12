@@ -14,7 +14,10 @@ layout(std140, set = 0, binding = 0) uniform RKLooseUniforms
     vec2 depth_texel;
     float depth_radius;
     vec2 depth_jitter;
+    float source_linear;    // 1: the picture is in linear colour (the upscaler's output): converted to sRGB here, as gamma.frag does
 };
+
+#include "lib/color.glsl"
 
 layout(std140, set = 0, binding = 5) uniform RKLooseDraw
 {
@@ -51,6 +54,10 @@ vec3 clamp_hdr_range(vec3 color)
 void main()
 {
     vec4 diff = texture(rk_tbl2d[RK_HM(rk_ti_diffuseRect)], vary_fragcoord);
+    if (source_linear > 0.5)
+    {
+        diff.rgb = clamp(linear_to_srgb(diff.rgb), vec3(0.0), vec3(1.0));
+    }
 
 #ifdef HAS_NOISE
     const uvec2 px = uvec2(vary_fragcoord * screen_res);

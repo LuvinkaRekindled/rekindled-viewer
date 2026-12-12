@@ -64,7 +64,11 @@ void main()
     norm *= gl_FrontFacing ? 1.0 : -1.0;
 
     // occlusion (r), roughness (g), metallic (b)
-    vec3 orm = texture(rk_tbl2d[nonuniformEXT(RK_HM(vary_slots.z))], vary_tc_orm).rgb;
+    vec3 orm = vec3(1.0);       // (a material without the map has slot 0: nothing to read)
+    if (vary_slots.z != 0u)
+    {
+        orm = texture(rk_tbl2d[nonuniformEXT(RK_HM(vary_slots.z))], vary_tc_orm).rgb;
+    }
     orm.g *= vary_factors.x;
     orm.b *= vary_factors.y;
 

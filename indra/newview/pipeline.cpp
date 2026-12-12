@@ -9697,8 +9697,18 @@ static bool scene_gltf_g_entry(const RKDrawBatch& p, bool rigged, const GeoType&
     }
     LLViewerTexture* media = p.mTexture.get();
     textures[0] = media ? media : (gltf->mBaseColorTexture.notNull() ? (LLViewerTexture*)gltf->mBaseColorTexture.get() : (LLViewerTexture*)LLViewerFetchedTexture::sWhiteImagep.get());
-    textures[1] = gltf->mNormalTexture.notNull() ? (LLViewerTexture*)gltf->mNormalTexture.get() : (LLViewerTexture*)LLViewerFetchedTexture::sFlatNormalImagep.get();
-    textures[2] = gltf->mMetallicRoughnessTexture.notNull() ? (LLViewerTexture*)gltf->mMetallicRoughnessTexture.get() : (LLViewerTexture*)LLViewerFetchedTexture::sWhiteImagep.get();
+    // (a material without a normal or an ORM map names none, so the row's slot is 0 and the pixel shaders skip the read: the flat normal, and 1 for occlusion, roughness and metallic)
+    textures[1] = (LLViewerTexture*)gltf->mNormalTexture.get();
+    textures[2] = (LLViewerTexture*)gltf->mMetallicRoughnessTexture.get();
+    {
+        static std::atomic<U32> rows{ 0 }, no_normal{ 0 }, no_orm{ 0 };
+        no_normal += textures[1] ? 0 : 1;
+        no_orm += textures[2] ? 0 : 1;
+        if (++rows % 2000 == 0)
+        {
+            RK_DIAG("PbrRows") << "glTF G-buffer rows made: " << rows.load() << ", without a normal map " << no_normal.load() << ", without an ORM map " << no_orm.load() << LL_ENDL;
+        }
+    }
     textures[3] = media ? media : (gltf->mEmissiveTexture.notNull() ? (LLViewerTexture*)gltf->mEmissiveTexture.get() : (LLViewerTexture*)LLViewerFetchedTexture::sWhiteImagep.get());
     static const int infos[4] = { LLGLTFMaterial::GLTF_TEXTURE_INFO_BASE_COLOR, LLGLTFMaterial::GLTF_TEXTURE_INFO_NORMAL, LLGLTFMaterial::GLTF_TEXTURE_INFO_METALLIC_ROUGHNESS, LLGLTFMaterial::GLTF_TEXTURE_INFO_EMISSIVE };
     memset(values, 0, 40 * sizeof(F32));
@@ -10313,8 +10323,8 @@ static void alpha_classify(RKDrawBatch* p, bool rigged, bool table, bool whole_o
                 textures[k] = nullptr;
             }
             textures[0] = media ? media : (gltf->mBaseColorTexture.notNull() ? (LLViewerTexture*)gltf->mBaseColorTexture.get() : (LLViewerTexture*)LLViewerFetchedTexture::sWhiteImagep.get());
-            textures[1] = gltf->mNormalTexture.notNull() ? (LLViewerTexture*)gltf->mNormalTexture.get() : (LLViewerTexture*)LLViewerFetchedTexture::sFlatNormalImagep.get();
-            textures[2] = gltf->mMetallicRoughnessTexture.notNull() ? (LLViewerTexture*)gltf->mMetallicRoughnessTexture.get() : (LLViewerTexture*)LLViewerFetchedTexture::sWhiteImagep.get();
+            textures[1] = (LLViewerTexture*)gltf->mNormalTexture.get();       // (none: slot 0, not read: see scene_gltf_g_entry)
+            textures[2] = (LLViewerTexture*)gltf->mMetallicRoughnessTexture.get();
             textures[3] = media ? media : (gltf->mEmissiveTexture.notNull() ? (LLViewerTexture*)gltf->mEmissiveTexture.get() : (LLViewerTexture*)LLViewerFetchedTexture::sWhiteImagep.get());
             served = LLRenderPass::pbrAlphaEntry(*p, ac.mEntry, rigged);
             if (!served)
@@ -22706,11 +22716,11 @@ LLRenderTarget* LLPipeline::denoiseReflections(LLRenderTarget* refl)
     return &mRtReflDenoised;
 }
 
-bool LLPipeline::applyUpscale(LLRenderTarget* src, LLRenderTarget* dst)
+LLRenderTarget* LLPipeline::applyUpscale(LLRenderTarget* src, LLRenderTarget* dst, bool want_srgb)
 {
     if (!RKVkBridge::upscaleAvailable())
     {
-        return false;
+        return nullptr;
     }
     static U32 last_frame = ~0u;
     static U32 last_size[2] = {};
@@ -22774,10 +22784,11 @@ bool LLPipeline::applyUpscale(LLRenderTarget* src, LLRenderTarget* dst)
     last_size[1] = a.mRenderHeight;
     if (!a.mColor || !a.mDepth || !a.mMotion || !a.mOutput)
     {
-        return false;
+        return nullptr;
     }
-    // <FS> FSR gets and gives linear colour, as AMD's guide asks, while the rest of the post chain stays sRGB: the picture is converted just before it and just after it. It removes the trails of high contrast
-    // edges in a turn. Half float both ways (a linear picture in 8 bits bands in the darks). rt-debug.txt fsrlinear=0 gives FSR the sRGB picture again.
+    // <FS> FSR gets and gives linear colour, as AMD's guide asks, while the rest of the post chain stays sRGB: the picture is converted just before it, and the draw to the screen converts it back as it
+    // reads it (post_nodof.frag source_linear). It removes the trails of high contrast edges in a turn. Half float both ways (a linear picture in 8 bits bands in the darks). rt-debug.txt fsrlinear=0 gives
+    // FSR the sRGB picture again.
     bool linear = (sFsrLinear < -999.f || sFsrLinear > 0.5f) &&RKVkBridge::upscalerIsFsr() && gUpscaleLinearProgram.isComplete() && gDeferredPostGammaCorrectProgram.isComplete();
     if (linear && (!mUpscaleLinearIn.isComplete() || mUpscaleLinearIn.getWidth() != src->getWidth() || mUpscaleLinearIn.getHeight() != src->getHeight()))
     {
@@ -22823,12 +22834,18 @@ bool LLPipeline::applyUpscale(LLRenderTarget* src, LLRenderTarget* dst)
     LL_PROFILE_GPU_ZONE("upscale");
     sUpscalerUsed = true;
     RKVkBridge::upscale(a);
+    // (the screen's draw takes the linear picture as it is; who else reads the result wants it in sRGB: the neural renderer after the upscale, and the rig)
+    static const bool rig = getenv("RK_VK_RIG") != nullptr;
+    if (linear && !want_srgb && !rig)
+    {
+        return &mUpscaleLinearOut;
+    }
     if (linear)
     {
         convert(gDeferredPostGammaCorrectProgram, mUpscaleLinearOut, *dst);     // (back to sRGB, into the buffer the rest of the frame reads)
     }
     rk_rig_metrics(*dst, *src, frame);       // (RK_VK_RIG only: the numeric rig of doc/vulkan/PLAN-fsr-specialised.md stage 0)
-    return true;
+    return dst;
 }
 
 // <FS> DLSS-NR (doc/vulkan/PLAN-dlss-nr.md step two). The look controls and the create-time choices come from D:/claude/nr-debug.txt, read once a second:
@@ -24057,9 +24074,9 @@ void LLPipeline::renderFinalize()
         {
             sourceBuffer = applyNeuralRenderRimLift(&mNROutputRender, sourceBuffer, &mNRLiftRender) ? &mNRLiftRender : &mNROutputRender;
         }
-        if (applyUpscale(sourceBuffer, &mUpscaledMap))
+        if (LLRenderTarget* upscaled = applyUpscale(sourceBuffer, &mUpscaledMap, nr_now && nrDebug().mPosition != 1))
         {
-            sourceBuffer = &mUpscaledMap;
+            sourceBuffer = upscaled;
         }
     }
 
@@ -24081,6 +24098,8 @@ void LLPipeline::renderFinalize()
     gDeferredPostNoDoFNoiseProgram.bindTexture(LLShaderMgr::DEFERRED_DEPTH, &mRT->deferredScreen, true);
 
     gDeferredPostNoDoFNoiseProgram.uniform2f(LLShaderMgr::DEFERRED_SCREEN_RES, (F32)sourceBuffer->getWidth(), (F32)sourceBuffer->getHeight());
+    static const LLStaticHashedString source_linear("source_linear");
+    gDeferredPostNoDoFNoiseProgram.uniform1f(source_linear, sourceBuffer == &mUpscaleLinearOut ? 1.f : 0.f);       // (set every frame: see applyUpscale)
 
     {
         // <FS> selection outlines and other overlays test against this depth after the upscale: with the camera jitter in it they flicker (see the shader). Only while one is shown.
