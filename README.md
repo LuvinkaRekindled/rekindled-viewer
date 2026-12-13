@@ -60,11 +60,11 @@ autobuild build -A 64 -c ReleaseFS_open --no-configure
 | What | Needed for | Where from | How the build finds it |
 |---|---|---|---|
 | **Vulkan SDK** (LunarG), including the static glslang and SPIRV-Tools libraries | the renderer (required) | [vulkan.lunarg.com](https://vulkan.lunarg.com) | `-DVULKAN_SDK_DIR=<root>` or the `VULKAN_SDK` environment variable |
-| **OpenAL Soft**, as an autobuild package | audio (required) | Linux: downloaded for you. Windows: the public 1.24.2 package | on Windows `autobuild.xml` names a local, unpublished 1.24.3 `file://` package: point that entry at the public one (see the [Windows page](doc/building_windows.md#openal-soft-required-change-one-entry)) |
+| **OpenAL Soft**, as an autobuild package | audio (required) | downloaded for you (Windows: 1.24.3 from [3p-openal-soft](https://github.com/LuvinkaRekindled/3p-openal-soft); Linux: 1.24.2) | named in `autobuild.xml`; nothing to set |
 | **AMD FidelityFX SDK v1.1.4** (MIT), built to static libraries | the FSR upscaler (optional) | [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) | Windows: `-DFFX_SDK_DIR=<root>`; the exact build flags are in `indra/llrender/CMakeLists.txt`. Linux: the SDK's own build files are Windows only, so `indra/llrender/ffx-linux/` builds the libraries with GCC (its `CMakeLists.txt` explains it; `patch_sdk.py` changes the copy of the SDK it compiles) from a Windows build of the SDK's shaders, and `-DFFX_LINUX_DIR=<folder>` tells the viewer where they are. Without it the build still works, without FSR |
 | **NVIDIA DLSS SDK** | the neural rendering option (local builds only, optional) | [NVIDIA DLSS](https://github.com/NVIDIA/DLSS) | `-DREKINDLED_LOCAL_NVIDIA=ON -DDLSS_SDK_DIR=<root>`. Never part of a release build; you take NVIDIA's terms on yourself |
 
-The defaults of `DLSS_SDK_DIR` and `FFX_SDK_DIR` in `indra/llrender/CMakeLists.txt`, and the Windows OpenAL package URL in `autobuild.xml`, are folders on the original build machine: set them for yours. A few developer-only diagnostics in the code (live debug keys, crash and trace logs, dumps) also read or write fixed paths on that machine; they are not needed to build or run the viewer.
+The defaults of `DLSS_SDK_DIR` and `FFX_SDK_DIR` in `indra/llrender/CMakeLists.txt` are folders on the original build machine: set them for yours. A few developer-only diagnostics in the code (live debug keys, crash and trace logs, dumps) also read or write fixed paths on that machine; they are not needed to build or run the viewer.
 
 This repository has been built from a working tree with local copies of the SDKs above. A from-scratch build on another machine has not been tried, so expect to find gaps in these notes.
 

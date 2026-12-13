@@ -167,22 +167,9 @@ Most third party libraries needed to build the viewer are downloaded for you and
 
 Install the [Vulkan SDK](https://vulkan.lunarg.com) from LunarG, including its glslang and SPIRV-Tools libraries. The releases are built with 1.4.363. The examples below assume it is in `C:\VulkanSDK\1.4.363.0`.
 
-### OpenAL Soft (required: change one entry)
+### OpenAL Soft (nothing to do)
 
-`autobuild.xml` names a Windows OpenAL package in a folder on the original build machine, so configuring fails until you point the entry somewhere else. The simplest choice is the public OpenAL Soft 1.24.2 package (the Linux releases use 1.24.2):
-
-```
-c:
-cd \firestorm\rekindled-viewer
-copy autobuild.xml my_autobuild.xml
-set AUTOBUILD_CONFIG_FILE=my_autobuild.xml
-autobuild installables edit openal platform=windows64 hash=8ad24fba1191c9cb0d2ab36e64b04b4648a99f43 url=https://github.com/secondlife/3p-openal-soft/releases/download/v1.24.2-r1/openal-1.24.2-r1-windows64-13245988487.tar.zst
-```
-
-The Windows releases use a locally built 1.24.3, which adds a Bluetooth headset to the device list when it is switched on after the viewer started. With 1.24.2 you do not get that. A current Windows build with 1.24.2 has not been tried.
-
-> [!NOTE]
-> Keep the change in `my_autobuild.xml` so you never commit it, and set `AUTOBUILD_CONFIG_FILE` again in every new terminal.
+The build downloads it: OpenAL Soft 1.24.3, unmodified, from [LuvinkaRekindled/3p-openal-soft](https://github.com/LuvinkaRekindled/3p-openal-soft), the same package the releases use.
 
 ### AMD FidelityFX SDK (optional: the FSR upscaler)
 
@@ -209,7 +196,6 @@ Open the Windows command prompt. Configuring takes two steps: autobuild sets up 
 ```
 c:
 cd \firestorm\rekindled-viewer
-set AUTOBUILD_CONFIG_FILE=my_autobuild.xml
 autobuild configure -A 64 -c ReleaseFS_open -- --avx2 --package
 cd build-vc170-64
 cmake . -DUSE_VULKAN:BOOL=ON -DVULKAN_SDK_DIR=C:/VulkanSDK/1.4.363.0 -DFFX_SDK_DIR=C:/firestorm/FidelityFX-SDK-1.1.4 -DVIEWER_CHANNEL=Rekindled-MyBuild
@@ -243,11 +229,7 @@ There are two ways to build the viewer: Via Windows command line or from within 
 
 Make sure that you are using the Windows Command Prompt / Terminal (cmd.exe) and not Powershell.
 
-In a new terminal, set the OpenAL change again first:
-
-`set AUTOBUILD_CONFIG_FILE=my_autobuild.xml`
-
-Then run the Autobuild build command, with the same architecture parameter you used while [configuring the viewer](#configuring-the-viewer). Keep `--no-configure`: without it autobuild configures again and resets the channel.
+Run the Autobuild build command, with the same architecture parameter you used while [configuring the viewer](#configuring-the-viewer). Keep `--no-configure`: without it autobuild configures again and resets the channel.
 
 `autobuild build -A 64 -c ReleaseFS_open --no-configure`
 
