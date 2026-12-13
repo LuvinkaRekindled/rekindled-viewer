@@ -31,6 +31,7 @@ How much faster it is depends on the scene, the crowd and the machine, so there 
 - Turn on Preferences > Graphics > Hardware Settings > Compression to save VRAM.
 - Try Preferences > Graphics > Vulkan > Upscaling at 67%. Hit OK to save it, then restart the viewer.
 - If you're getting more FPS than you need, try turning on Vsync to keep your GPU and CPU cooler in Preferences > Graphics > Rendering.
+- To see the world sooner after a teleport, press Ctrl+Alt+Shift+S (Show Debug Settings) and change `TeleportArrivalDelay` from 2 to 0.5. On a slower computer or connection you may see more of the place still appearing after you land; set it back to 2 if that bothers you.
 
 ## Versions
 
