@@ -8904,6 +8904,11 @@ static U32 rt_material_id(const RtMatView& v, U32 hint, bool pin)
     {
         flags |= RKVkBridge::RTM_NO_VERTEX_ALPHA;
     }
+    // the fullbright cut-outs test the texture's alpha alone, as fullbright_mask.frag does: the vertex colour's alpha of such a face is its shine (0 when it is not shiny), not transparency
+    if (!gm && v.mFullbright && (flags & RKVkBridge::RTM_MASK))
+    {
+        flags |= RKVkBridge::RTM_NO_VERTEX_ALPHA;
+    }
     d.mFlags = flags;
     return rt_material_intern(d, tex, gm, v.mCache, pin);
 }
