@@ -15385,7 +15385,13 @@ struct ShadowLodJob
     std::vector<F32> mPositions;        // 3 floats a vertex
     std::vector<F32> mAttributes;       // 9 floats a vertex: normal (3), texture coordinate (2), skin weights (4)
     std::vector<U16> mIndices;          // local to mFirstVertex
+    std::weak_ptr<char> mWanted;        // expired when the cache entry that asked is gone: the job is dropped unworked
+    size_t bytes() const { return (mPositions.size() + mAttributes.size()) * sizeof(F32) + mIndices.size() * sizeof(U16); }
 };
+// What the waiting jobs' copies of the meshes may hold together. Without a limit the queue took in draws far faster than one thread simplifies them (2026-12-12: 50,768 jobs waiting, 18 GB). A draw that
+// finds it full keeps its own indices and asks again in a later frame.
+constexpr size_t SHADOW_LOD_QUEUE_BYTES = 128 * 1024 * 1024;
+constexpr F64 SHADOW_LOD_UNUSED_SECONDS = 60.0;     // a list not asked for in this long goes (seconds, not frames: the same at any frame rate)
 struct ShadowLodResult
 {
     ShadowLodKey mKey = {};
@@ -15398,8 +15404,29 @@ struct ShadowLodThread
     std::condition_variable mCv;
     std::deque<ShadowLodJob> mJobs;
     std::vector<ShadowLodResult> mDone;
+    std::atomic<size_t> mQueuedBytes{0};    // what the jobs in mJobs hold (changed under mMutex, read without it)
     bool mStarted = false;
 
+    bool full() const { return mQueuedBytes.load(std::memory_order_relaxed) >= SHADOW_LOD_QUEUE_BYTES; }
+    // the waiting jobs whose entry went are taken out, and their copies of the meshes freed (outside the lock)
+    void drop_unwanted()
+    {
+        std::deque<ShadowLodJob> dropped, kept;
+        std::lock_guard<std::mutex> lock(mMutex);
+        for (ShadowLodJob& job : mJobs)
+        {
+            if (job.mWanted.expired())
+            {
+                mQueuedBytes -= job.bytes();
+                dropped.push_back(std::move(job));
+            }
+            else
+            {
+                kept.push_back(std::move(job));
+            }
+        }
+        mJobs.swap(kept);
+    }
     void push(ShadowLodJob&& job)
     {
         std::lock_guard<std::mutex> lock(mMutex);
@@ -15412,6 +15439,7 @@ struct ShadowLodThread
 #endif
             t.detach();
         }
+        mQueuedBytes += job.bytes();
         mJobs.push_back(std::move(job));
         mCv.notify_one();
     }
@@ -15426,6 +15454,11 @@ struct ShadowLodThread
                 mCv.wait(lock, [this]() { return !mJobs.empty(); });
                 job = std::move(mJobs.front());
                 mJobs.pop_front();
+                mQueuedBytes -= job.bytes();
+            }
+            if (job.mWanted.expired())
+            {
+                continue;
             }
             ShadowLodResult r;
             r.mKey = job.mKey;
@@ -15456,10 +15489,11 @@ struct ShadowLodEntry
     LLPointer<LLVertexBuffer> mOwner;       // the source buffer (the cache keeps it alive, so its address cannot belong to another buffer while the entry lives)
     LLPointer<LLVertexBuffer> mIndexVb;     // the simplified index list on the GPU
     std::vector<U16> mIndices;              // the result, until its buffer is made
+    std::shared_ptr<char> mWanted;          // held while the job waits: the entry's erase is what drops the job
     U64 mFingerprint = 0, mTicket = 0;
     U32 mState = 0;                         // 0 queued, 1 simplified (its buffer waits), 2 ready, 3 not worth it (or not possible)
     U32 mCount = 0, mOriginal = 0;
-    U32 mUsed = 0;
+    F64 mUsed = 0.0;                        // LLFrameTimer::getTotalSeconds of the last time a draw asked
 };
 
 bool shadow_lod_on()
@@ -15565,8 +15599,8 @@ static void shadow_lod_pump()
 {
     // <FS> the sweep of the cache runs here, every 600 frames, whatever the shadow mode: it used to run inside shadow_lod_apply, which the cascades call and the ray traced shadows never do, so with
     // ray tracing on no entry was ever evicted while the main view's lookup kept adding them, and every entry pins its source vertex buffer (mOwner): the buffers of killed avatars' attachments
-    // stayed alive for good and the viewer grew by gigabytes an hour in a crowd (2026-11-04, "vertex buffers 7 GB"). An entry goes when its draw was not seen for 20 seconds or when the cache is
-    // the last holder of its buffer (the object is gone).
+    // stayed alive for good and the viewer grew by gigabytes an hour in a crowd (2026-11-04, "vertex buffers 7 GB"). An entry goes when its draw was not seen for a minute or when the cache is
+    // the only holder of its buffer (the object is gone). An entry whose job still waits is not dropped for being unused: asked for again it would be queued a second time.
     {
         static U32 last_sweep = 0;
         if (gFrameCount - last_sweep >= 600)
@@ -15574,10 +15608,20 @@ static void shadow_lod_pump()
             last_sweep = gFrameCount;
             U32 gone_unused = 0, gone_last_holder = 0;
             U64 freed_bytes = 0;
+            const F64 now = LLFrameTimer::getTotalSeconds();
+            // (several entries can name one buffer, a level or a range each: it is gone when the cache holds every reference there is)
+            std::unordered_map<const LLVertexBuffer*, S32> held;
+            for (const auto& kv : sSlCache)
+            {
+                if (kv.second.mOwner.notNull())
+                {
+                    ++held[kv.second.mOwner.get()];
+                }
+            }
             for (auto it = sSlCache.begin(); it != sSlCache.end();)
             {
-                const bool last_holder = it->second.mOwner.notNull() && it->second.mOwner->getNumRefs() <= 1;
-                if (gFrameCount - it->second.mUsed > 1200 || last_holder)
+                const bool last_holder = it->second.mOwner.notNull() && it->second.mOwner->getNumRefs() <= held[it->second.mOwner.get()];
+                if (last_holder || (it->second.mState != 0 && now - it->second.mUsed > SHADOW_LOD_UNUSED_SECONDS))
                 {
                     freed_bytes += (it->second.mOwner.notNull() ? it->second.mOwner->getSize() : 0) + (it->second.mIndexVb.notNull() ? it->second.mIndexVb->getIndicesSize() : 0);
                     gone_unused += last_holder ? 0 : 1;
@@ -15590,11 +15634,12 @@ static void shadow_lod_pump()
                     ++it;
                 }
             }
+            sSlThread->drop_unwanted();
             static U32 sweeps = 0;
             if (++sweeps % 10 == 1 || gone_last_holder + gone_unused > 500)
             {
-                RK_DIAG("ShadowLod") << "shadow caster LOD cache sweep: " << gone_unused << " entries unused for 20 s and " << gone_last_holder << " whose buffer only the cache still held went (about " << (freed_bytes >> 20)
-                                      << " MB of buffers released), " << sSlCache.size() << " entries stay" << LL_ENDL;
+                RK_DIAG("ShadowLod") << "shadow caster LOD cache sweep: " << gone_unused << " entries unused for a minute and " << gone_last_holder << " whose buffer only the cache still held went (about " << (freed_bytes >> 20)
+                                      << " MB of buffers released), " << sSlCache.size() << " entries stay, waiting jobs hold " << (sSlThread->mQueuedBytes.load() >> 20) << " MB" << LL_ENDL;
             }
         }
     }
@@ -15611,6 +15656,7 @@ static void shadow_lod_pump()
             continue;       // the entry was dropped or queued again since
         }
         ShadowLodEntry& e = it->second;
+        e.mWanted.reset();          // the job is done
         if (r.mIndices.size() < 3 || r.mIndices.size() >= (size_t)(e.mOriginal * 0.9))
         {
             e.mState = 3;       // not enough gained
@@ -15673,7 +15719,7 @@ static bool shadow_lod_one(const GeoRange& r, U32 lvl, F32 error, int& snapshots
     }
     if (it == sSlCache.end())
     {
-        if (snapshots <= 0)
+        if (snapshots <= 0 || sSlThread->full())
         {
             ++sSlUnready;
             return false;
@@ -15683,7 +15729,7 @@ static bool shadow_lod_one(const GeoRange& r, U32 lvl, F32 error, int& snapshots
         e.mOwner = const_cast<LLVertexBuffer*>(vb);
         e.mFingerprint = fingerprint;
         e.mOriginal = r.mCount;
-        e.mUsed = gFrameCount;
+        e.mUsed = LLFrameTimer::getTotalSeconds();
         e.mTicket = ++sSlTicket;
         ShadowLodJob job;
         job.mKey = key;
@@ -15725,6 +15771,8 @@ static bool shadow_lod_one(const GeoRange& r, U32 lvl, F32 error, int& snapshots
                 a[5] = w[0]; a[6] = w[1]; a[7] = w[2]; a[8] = w[3];
             }
             e.mState = 0;
+            e.mWanted = std::make_shared<char>();
+            job.mWanted = e.mWanted;
             sSlCache.emplace(key, std::move(e));
             sSlThread->push(std::move(job));
             ++sSlQueued;
@@ -15737,7 +15785,7 @@ static bool shadow_lod_one(const GeoRange& r, U32 lvl, F32 error, int& snapshots
         return false;
     }
     ShadowLodEntry& e = it->second;
-    e.mUsed = gFrameCount;
+    e.mUsed = LLFrameTimer::getTotalSeconds();
     if (e.mState != 2 || e.mIndexVb.isNull() || !e.mIndexVb->getIndexBufferId())
     {
         return false;
@@ -15883,7 +15931,7 @@ static void shadow_lod_ledger(const LLPipeline::ShadowSkinBuild& b, std::vector<
         auto it = sSlCache.find(key);
         if (it != sSlCache.end())
         {
-            it->second.mUsed = gFrameCount;
+            it->second.mUsed = LLFrameTimer::getTotalSeconds();
         }
     }
     int snapshots = 3;
