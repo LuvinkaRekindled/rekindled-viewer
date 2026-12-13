@@ -56,12 +56,12 @@
 
 <main>
   <h1>Privacy Policy</h1>
-  <p class="fine">Last updated November 24, 2026. This covers the Rekindled Viewer and the pages at sl-op.com/rekindled and sl-op.com/releases.</p>
+  <p class="fine">Last updated December 13, 2026. This covers the Rekindled Viewer and the pages at sl-op.com/rekindled and sl-op.com/releases.</p>
 
   <div class="summary">
     <h2>The short version</h2>
     <ul>
-      <li>The Rekindled project has no accounts and runs no analytics. The viewer sends us no usage statistics, no crash reports and no update checks. We do not collect, store, use or share any user data from the viewer: we never receive your account name, password, chat, inventory, location or computer details.</li>
+      <li>The Rekindled project has no accounts and runs no analytics. The viewer sends us no usage statistics, no crash reports and no update checks. We do not collect, store, use or share any user data from the viewer: we never receive your account name, password, chat, inventory, location or computer details from it. The one way logs reach us is if you run our separate <a href="#sending-logs">log sender</a> yourself.</li>
       <li>Downloading, installing and uninstalling Rekindled needs no account and no personal information.</li>
       <li>Rekindled is a viewer for Second Life. To work, it talks to the grid you log in to and sends it what every Second Life viewer sends. That data goes to the grid's operator (Linden Lab, for Second Life), not to us. It is listed below so you can see exactly what it is.</li>
       <li>The one server of ours the viewer contacts is for the start page on the login screen.</li>
@@ -82,6 +82,9 @@
   <p>Newer viewers load <code>https://sl-op.com/rekindled/start.php</code> and add the viewer's version number to the address (for example <code>?v=0.99.01.1381</code>). A short script on our server turns that number into the page: it shows the version under the logo and, if a newer release exists, a button to the download page. The page is generated from the number in the request, and we do not store it. Older viewers load <code>https://sl-op.com/rekindled/start.html</code>, a plain page with a button to the download page.</p>
   <p>Either way, the viewer does not send your account name, your password, your operating system, your grid or any other login details with that request. The version number is only added when the page is on our own site.</p>
   <p>If you would rather not load it, clear the setting <code>RKRekindledStartPage</code> in the viewer's Debug Settings. The login screen then shows the grid's own page instead.</p>
+
+  <h3 id="sending-logs">Sending logs</h3>
+  <p>The log sender is a separate script, not part of the viewer, for reporting a problem. It does nothing until you run it and type Y. It then uploads your viewer's logs, crash notes and settings to sl-op.com. They include your avatar name, your computer and graphics card details and places you visited. Network addresses, your computer user name and your saved login are removed first, and no crash dumps are sent. We use them only to find problems and do not share them. To limit abuse the server also keeps a one-way hash of the sending address and the date. Ask us, quoting the code the script showed you, and we will delete your logs.</p>
 
   <h3>Nothing else</h3>
   <ul>
@@ -140,7 +143,7 @@
   <p>Our pages do not track you with cookies, scripts or third party services, so there is nothing for a Do Not Track signal to switch off.</p>
 
   <h2>Your rights</h2>
-  <p>If you want to know what the web server logs hold about you, or want them deleted, contact us and we will ask the host. Because the viewer sends us no user data, we hold nothing else about you.</p>
+  <p>If you want to know what the web server logs hold about you, or want them deleted, contact us and we will ask the host. Apart from those and any logs you chose to send us with the log sender, we hold nothing about you; ask and we will delete them.</p>
 
   <h2>Children</h2>
   <p>Our service does not address anyone under 18, and we do not knowingly collect personal information from anyone under 18. Rekindled is a viewer for Second Life and other grids, and their own age rules apply. We do not collect personal information from anyone through the viewer.</p>
