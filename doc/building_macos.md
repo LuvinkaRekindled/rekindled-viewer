@@ -1,5 +1,8 @@
 # Build instructions for macOS
 
+> [!IMPORTANT]
+> Rekindled does not support macOS. This is Firestorm's page, unchanged, and does not describe building Rekindled.
+
 The viewer and its libraries are built with the current version of Xcode and Cmake, as well as the standard version of Autobuild from Linden Lab.
 
 > [!WARNING]
