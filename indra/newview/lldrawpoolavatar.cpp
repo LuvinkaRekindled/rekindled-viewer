@@ -669,6 +669,8 @@ void LLDrawPoolAvatar::endDeferredImpostor()
     {
         // the impostors of the pass in one record: the program is the one bound at the start of the pass, the matrices those of the pass (the quads are in agent space: no model matrix)
         gRender.syncMatrices();
+        extern bool rk_motion_fold_uniforms(RKShaderProgram* program);
+        rk_motion_fold_uniforms(sVertexProgram);       // (the impostors' motion vectors)
         RKVkBridge::ShadowPacketsHeader header;
         header.mKind = 41;
         header.mEntries = (U32)sImpostorRows.size();

@@ -336,7 +336,7 @@ namespace RKVkBridge
     // kind 41 (2026-11-10): the avatar impostors of a deferred pass in one record, instead of one immediate mode quad (and three texture binds) a avatar. The viewer has bound the program "Deferred Impostor Shader"
     // (its native stand-in is the only one that draws: it declares rk_impostor_table) and written the pass's matrices; blob = mEntries x ImpostorQuadRow. The worker replaces the three GL names by this
     // frame's bindless slots and draws each row as 6 vertices (two triangles: the corners are centre -/+ left -/+ up, the order of LLVOAvatar::renderImpostor), the row read from the table by instance.
-    struct ImpostorQuadRow { F32 mCenter[3]; U32 mDiffuse; F32 mLeft[3]; U32 mNormal; F32 mUp[3]; U32 mSpecular; };
+    struct ImpostorQuadRow { F32 mCenter[3]; U32 mDiffuse; F32 mLeft[3]; U32 mNormal; F32 mUp[3]; U32 mSpecular; F32 mMoved[3]; U32 mSwapped; };      // (mMoved: how far the avatar went since the frame before, for the motion vectors; mSwapped: the picture is a new one this frame)
     struct GeoFragRef { U32 mId, mNameOffset, mNameCount; };
     // mAnchor not zero: mM is relative to that point (an avatar's rigid attachment high above the ground, see pipeline.cpp scene_worn_relative)
     struct GeoSlotMatrix { U32 mSlot; F32 mM[16]; F32 mAnchor[3] = { 0.f, 0.f, 0.f }; };

@@ -9124,6 +9124,24 @@ bool LLVOAvatar::fillImpostorQuad(RKVkBridge::ImpostorQuadRow& row) const
     }
     // the three images of the impostor target: diffuse, specular (attachment 1) and normal (attachment 2); a target with fewer has none of the others (the slot 0 placeholder)
     const U32 num_tex = mImpostor.getNumTextures();
+    // the motion of the whole picture: how far the quad went since the frame before. None when it was not drawn then, or when it jumped (a teleport, a region crossing that moves the origin)
+    if (mImpostorQuadFrame != gFrameCount)
+    {
+        mImpostorQuadMoved = mImpostorQuadFrame + 1 == gFrameCount ? pos - mImpostorQuadPos : LLVector3();
+        if (mImpostorQuadMoved.lengthSquared() > 100.f)
+        {
+            mImpostorQuadMoved.clear();
+        }
+        mImpostorQuadPos = pos;
+        mImpostorQuadFrame = gFrameCount;
+        mImpostorQuadSwapped = mImpostorDrawnGen != mImpostorGen;
+        mImpostorDrawnGen = mImpostorGen;
+    }
+    for (S32 i = 0; i < 3; ++i)
+    {
+        row.mMoved[i] = mImpostorQuadMoved.mV[i];
+    }
+    row.mSwapped = mImpostorQuadSwapped ? 1 : 0;
     row.mDiffuse = mImpostor.getTexture(0);
     row.mSpecular = num_tex >= 2 ? mImpostor.getTexture(1) : 0;
     row.mNormal = num_tex >= 3 ? mImpostor.getTexture(2) : 0;

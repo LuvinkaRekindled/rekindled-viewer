@@ -182,7 +182,7 @@ override | Deferred Post NoDoF Noise Shader | fullscreen.vert | post_nodof.frag 
 override | Draw Color Shader pull | alpha.vert | highlight.frag | alpha | define HIGHLIGHT_PASS=1 | default on
 override | Deferred Diffuse Non-Indexed Alpha Mask No Color Shader pull | mask_nocolor.vert | mask_nocolor.frag | gbuffer | define AVATAR_PASS=1 | define MASK_NOCOLOR=1 | default on
 # the avatar pool's blended parts (the twin of "Deferred Avatar Alpha Shader": avatar.vert without the cloth, lit as the object programs are: lib/shade_lit.glsl) and the impostor render's alpha (texture times colour, the cutoff, no lighting)
-override | Deferred Avatar Alpha Shader pull | avatar.vert | avatar_alpha.frag | alpha | define AVATAR_PASS=1 | define ALPHA_LIT=1 | define ALPHA_PROBES=1 | default on | rtquery
+override | Deferred Avatar Alpha Shader pull | avatar.vert | avatar_alpha.frag | alpha | define AVATAR_PASS=1 | define ALPHA_LIT=1 | define ALPHA_PROBES=1 | define GB_MOTION=1 | default on | rtquery
 override | Deferred Alpha Impostor Pull Shader | alpha.vert | alpha_impostor.frag | alpha | define ALPHA_IMPOSTOR=1 | default on
 override | Skinned Deferred Alpha Impostor Pull Shader | alpha.vert | alpha_impostor.frag | alpha | define ALPHA_IMPOSTOR=1 | define HAS_SKIN=1 | define HAS_INDEXED_DRAW=1 | default on
 # the sun lightmap family: the probe snapshot's lightmap (the main view's program without the occlusion) and the two passes of the ray traced sun shadow's penumbra (the stock ray traced sun program stays: the RT track)

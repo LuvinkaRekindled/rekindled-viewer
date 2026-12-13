@@ -962,6 +962,7 @@ public:
     LLRenderTarget mImpostor;
 // [RLVa:KB] - Checked: RLVa-2.4 (@setcam_avdist)
     mutable bool mNeedsImpostorUpdate;
+    U32         mImpostorGen = 0;       // counts the redraws of the impostor picture (LLPipeline::generateImpostor)
 // [/RLVa:KB]
 //  bool        mNeedsImpostorUpdate;
     S32         mLastImpostorUpdateReason;
@@ -975,6 +976,12 @@ public:
 private:
     LLVector3   mImpostorOffset;
     LLVector2   mImpostorDim;
+    // the quad's centre of the last frame it was drawn and how far it had moved then (fillImpostorQuad: the motion vectors of an impostor)
+    mutable LLVector3 mImpostorQuadPos;
+    mutable LLVector3 mImpostorQuadMoved;
+    mutable U32       mImpostorQuadFrame = 0;
+    mutable U32       mImpostorDrawnGen = 0;        // the redraw count the quad showed last
+    mutable bool      mImpostorQuadSwapped = false; // this frame shows a new picture: the upscaler is told to drop its history there
     // This becomes true in the constructor and false after the first
     // idleUpdateMisc(). Not clear it serves any purpose.
     bool        mNeedsAnimUpdate;

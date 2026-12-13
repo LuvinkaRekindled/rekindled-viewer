@@ -90,5 +90,15 @@ void main()
             life = 0.0;
         }
     }
+    // a far avatar's picture was redrawn this frame (impostor.frag writes (1, 1) into the motion target there, the no-motion value writes (1, 0)): the history shows the old pose. After the trail: it is one frame
+    if (use_behind > 0.5)
+    {
+        const ivec2 size = textureSize(rk_tbl2d[RK_HM(rk_ti_specularRect)], 0);
+        const vec2 here = texelFetch(rk_tbl2d[RK_HM(rk_ti_specularRect)], clamp(ivec2(vary_fragcoord * vec2(size)), ivec2(0), size - ivec2(1)), 0).rg;
+        if (here.x > 0.99999 && here.y > 0.99999)
+        {
+            result = 1.0;
+        }
+    }
     frag_color = vec4(result, life, 0.0, 1.0);
 }

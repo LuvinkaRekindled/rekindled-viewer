@@ -56,6 +56,7 @@ void main()
     frag_color = max(color, vec4(0));
     rk_write_cover(frag_color.a, 0.0);
 #if defined(GB_MOTION) && !defined(CUTOFF_UNIFORM)
-    rk_write_motion(frag_color.a, vary_cur.w > 0.0 && vary_prev.w > 0.0, (vary_prev.xy / vary_prev.w - vary_cur.xy / vary_cur.w) * 0.5 * render_res);
+    // what gets here is solid, whatever final_alpha says: the vertex colour's alpha is the face's shine (0 when not shiny), and with it no fullbright face without shine or a specular map had motion of its own
+    rk_write_motion(1.0, vary_cur.w > 0.0 && vary_prev.w > 0.0, (vary_prev.xy / vary_prev.w - vary_cur.xy / vary_cur.w) * 0.5 * render_res);
 #endif
 }
