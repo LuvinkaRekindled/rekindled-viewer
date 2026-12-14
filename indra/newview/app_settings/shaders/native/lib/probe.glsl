@@ -10,6 +10,18 @@
 #define REFMAP_LEVEL 0
 #endif
 
+// Fixed limits (2026-12-13, the Windows AMD hang): every loop below ends after a constant number of turns, and every index read from the probe data is kept inside its table, whatever the data holds.
+// With well-formed data nothing changes: the CPU sends at most 256 probes and at most 64 neighbours a probe, and the list holds REF_SAMPLE_COUNT.
+#define PROBE_LIMIT 256             // the length of the probe tables (MAX_REFMAP_COUNT)
+#define PROBE_NEIGHBOR_LIMIT 64     // the most neighbours the CPU packs for one probe
+#define PROBE_NEIGHBOR_ROWS 1024    // the length of refNeighbor (in ivec4s)
+
+// the number of probes sent, kept inside the tables
+int probe_total()
+{
+    return clamp(refmapCount, 0, PROBE_LIMIT);
+}
+
 // the probes that reach the surface point of this invocation (indices into refSphere / refIndex), filled by probe_gather
 int probe_list[REF_SAMPLE_COUNT];
 int probe_count = 0;
@@ -39,21 +51,28 @@ bool probe_reaches(int i, vec3 pos)
 // the probes that can reach a depth: [probe_first, probe_last), made on the CPU from the spheres
 int probe_first(vec3 pos)
 {
-    return clamp(refBucket[clamp(int(floor(-pos.z)), 0, 255)].x, 1, refmapCount + 1);
+    return clamp(refBucket[clamp(int(floor(-pos.z)), 0, 255)].x, 1, probe_total() + 1);
 }
 
 int probe_last(vec3 pos)
 {
-    return min(refBucket[clamp(int(floor(-pos.z)), 0, 255)].y, refmapCount);
+    return min(refBucket[clamp(int(floor(-pos.z)), 0, 255)].y, probe_total());
 }
 
 #if REFMAP_LEVEL > 0
 // the probes of a point: the first one that reaches it and the neighbours it names (probe_automatic says whether the automatic probes may take part; a box probe that covers the point turns it off)
 void probe_collect(vec3 pos)
 {
+    const int first = probe_first(pos);
     const int last = probe_last(pos);
-    for (int i = probe_first(pos); i < last; ++i)
+    const int total = probe_total();
+    for (int step = 0; step < PROBE_LIMIT; ++step)
     {
+        const int i = first + step;
+        if (i >= last)
+        {
+            break;
+        }
         if (!probe_reaches(i, pos))
         {
             continue;
@@ -65,17 +84,21 @@ void probe_collect(vec3 pos)
         const int neighbor_at = refIndex[i].y;
         if (neighbor_at != -1)
         {
-            const int neighbors = refIndex[i].z;
-            for (int k = 0; k < neighbors; ++k)
+            const int neighbors = min(refIndex[i].z, PROBE_NEIGHBOR_LIMIT);
+            for (int k = 0; k < PROBE_NEIGHBOR_LIMIT; ++k)
             {
-                const int n = refNeighbor[neighbor_at + (k >> 2)][k & 3];
+                if (k >= neighbors || probe_count >= REF_SAMPLE_COUNT)
+                {
+                    break;          // (the list is full, also when it was full before the first neighbour)
+                }
+                const int n = refNeighbor[clamp(neighbor_at + (k >> 2), 0, PROBE_NEIGHBOR_ROWS - 1)][k & 3];
+                if (n < 0 || n >= total)
+                {
+                    continue;       // (not a probe of the tables that were sent)
+                }
                 if (probe_reaches(n, pos))
                 {
                     probe_list[probe_count++] = n;
-                    if (probe_count == REF_SAMPLE_COUNT)
-                    {
-                        break;
-                    }
                 }
             }
             break;              // (the neighbours of the first probe that reaches the point are the rest of the list)
@@ -176,9 +199,14 @@ vec3 probe_mix(vec3 pos, vec3 dir, float lod, vec3 amblit, bool radiance)
     float wsum[2] = float[2](0.0, 0.0);
     float dwsum[2] = float[2](0.0, 0.0);
     vec3 col[2] = vec3[2](vec3(0.0), vec3(0.0));
-    for (int idx = 0; idx < probe_count; ++idx)
+    const int listed = min(probe_count, REF_SAMPLE_COUNT);
+    for (int idx = 0; idx < REF_SAMPLE_COUNT; ++idx)
     {
-        const int i = probe_list[idx];
+        if (idx >= listed)
+        {
+            break;
+        }
+        const int i = clamp(probe_list[idx], 0, PROBE_LIMIT - 1);
         const int p = clamp(abs(refIndex[i].w), 0, 1);
         if (p == 0 && !probe_automatic)
         {
@@ -186,14 +214,19 @@ vec3 probe_mix(vec3 pos, vec3 dir, float lod, vec3 amblit, bool radiance)
         }
         float w, dw;
         const vec3 v = probe_direction(i, pos, dir, radiance ? 1.0 : 3.0, w, dw);
+        if (any(isnan(v)) || any(isinf(v)) || isnan(w) || isinf(w) || isnan(dw) || isinf(dw))
+        {
+            continue;       // (no finite direction or weight from this probe here, for example a box of no size or a ray along one of its walls: it takes no part, where it gave a pixel that is not a number)
+        }
+        const float layer = float(max(refIndex[i].x, 0));
         vec3 tap;
         if (radiance)
         {
-            tap = textureLod(rk_tblcubearray[nonuniformEXT(RK_HM(rk_ti_cubearray_reflectionProbes))], vec4(v, float(refIndex[i].x)), lod).rgb * refParams[i].y;
+            tap = textureLod(rk_tblcubearray[nonuniformEXT(RK_HM(rk_ti_cubearray_reflectionProbes))], vec4(v, layer), lod).rgb * refParams[i].y;
         }
         else
         {
-            tap = textureLod(rk_tblcubearray[nonuniformEXT(RK_HM(rk_ti_cubearray_irradianceProbes))], vec4(v, float(refIndex[i].x)), 0.0).rgb * refParams[i].x;
+            tap = textureLod(rk_tblcubearray[nonuniformEXT(RK_HM(rk_ti_cubearray_irradianceProbes))], vec4(v, layer), 0.0).rgb * refParams[i].x;
             tap = mix(amblit, tap, min(refParams[i].x, 1.0));
         }
         col[p] += tap * w;
