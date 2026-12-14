@@ -932,6 +932,18 @@ void LLMotionController::updateLoadingMotions()
             if (!motionp->isStopped())
             {
                 activateMotionInstance(motionp, motionp->keepsStartTimeWhenLoaded() ? motionp->mRequestedStartTime : mAnimTime);
+                // <FS> 2026-12-13: a motion that keeps the start time it was asked for can be past its end the moment it has loaded (the read took longer than the animation lasts). activateMotionInstance then
+                // marks it stopped at once, and the step that reports "this animation ran out" (requestStopMotion, on the first update past mSendStopTimestamp of a motion that is NOT stopped) never sees it. For
+                // your own avatar that report is what tells the region a landing, a stand up or a pre-jump is over (LLAgent::onAnimStop: AGENT_CONTROL_FINISH_ANIM). Without it the region keeps the avatar in that
+                // state: it turns but does not walk, and a scripted animation overrider sees no "Standing". It showed from the second login on (the animation is in the disk cache by then, so it is read in the
+                // background and keeps its start time), when the avatar lands as it arrives. The report is made here, once: the motion is stopped, so the update never makes it again.
+                if (motionp->isStopped() && motionp->mSendStopTimestamp != F32_MAX && mAnimTime >= motionp->mSendStopTimestamp)
+                {
+                    // (said in the log each time: it is rare, and the line tells from a tester's log whether this was the case and for which animation)
+                    LL_INFOS("Animation") << "motion " << motionp->getID() << " of character " << mCharacter->getID() << " had already run out when it finished loading (" << (mAnimTime - motionp->mSendStopTimestamp)
+                                          << " s past its end): its end is reported now" << LL_ENDL;
+                    mCharacter->requestStopMotion(motionp);
+                }
             }
             else if (mDeprecatedMotions.find(motionp) != mDeprecatedMotions.end())
             {
