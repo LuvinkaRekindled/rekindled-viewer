@@ -52,6 +52,7 @@
 //#include "imdebug.h"
 #include "llfontbitmapcache.h"
 #include "rkdevicecaps.h"
+#include "llrender.h"       // <FS> the bound texture is kept over adding a glyph (addGlyphFromFont)
 
 #define ENABLE_OT_SVG_SUPPORT
 
@@ -586,6 +587,12 @@ LLFontGlyphInfo* LLFontFreetype::addGlyphFromFont(const LLFontFreetype *fontp, l
     S32 width = fontp->mFTFace->glyph->bitmap.width;
     S32 height = fontp->mFTFace->glyph->bitmap.rows;
 
+    // <FS> 2026-12-14: a glyph can be added in the middle of drawing a line (LLFontGL::render), and making a new page or uploading one leaves that page bound on unit 0. The glyphs already queued from another
+    // page (an emoji's colour page, the letters' page) were then drawn from the wrong one: emojis showed as pieces of letters and the other way round, and a text that keeps its buffers (chat) kept the
+    // wrong picture until it was built again. What was bound is bound again below.
+    const U32 bound_before = gRender.getTexUnit(0)->getCurrTexture();
+    const LLTexUnit::eTextureType bound_type = gRender.getTexUnit(0)->getCurrType();
+
     S32 pos_x, pos_y;
     U32 bitmap_num;
     mFontBitmapCachep->nextOpenPos(width, pos_x, pos_y, bitmap_glyph_type, bitmap_num);
@@ -698,6 +705,11 @@ LLFontGlyphInfo* LLFontFreetype::addGlyphFromFont(const LLFontFreetype *fontp, l
     else
     {
         llassert(false); //images were just inserted by nextOpenPos, they shouldn't be missing
+    }
+
+    if (bound_before)
+    {
+        gRender.getTexUnit(0)->bindManual(bound_type, bound_before);
     }
 
     return gi;
