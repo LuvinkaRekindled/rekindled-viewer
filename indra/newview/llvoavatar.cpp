@@ -1079,11 +1079,6 @@ void LLVOAvatar::deleteLayerSetCaches(bool clearAll)
                 mBakedTextureDatas[i].mTexLayerSet->deleteCaches();
             }
         }
-        if (mBakedTextureDatas[i].mMaskTexName)
-        {
-            RKImageTex::deleteTextures(1, (U32*)&(mBakedTextureDatas[i].mMaskTexName));
-            mBakedTextureDatas[i].mMaskTexName = 0 ;
-        }
     }
 }
 
@@ -15422,17 +15417,8 @@ void LLVOAvatar::onBakedTextureMasksLoaded( bool success, LLViewerFetchedTexture
                 return;
             }
 
-            U32 gl_name;
-            RKImageTex::generateTextures(1, &gl_name );
-
-            gRender.getTexUnit(0)->bindManual(LLTexUnit::TT_TEXTURE, gl_name);
-
-            RKImageTex::setManualImage(
-                gl_name, TextureTarget::Tex2D, 0, TexelFormat::Alpha8,
-                aux_src->getWidth(), aux_src->getHeight(),
-                PixelFormat::Alpha, ComponentType::U8, aux_src->getData());
-
-            gRender.getTexUnit(0)->setTextureFilteringOption(LLTexUnit::TFO_BILINEAR);
+            // <FS> 2026-12-14: the mask is used from system memory only (applyMorphMask below). Stock also made a texture of it (mMaskTexName) that nothing ever read, and did not free it when the
+            // avatar left or when no baked texture matched: 5 GB of them after 9 hours in a busy region, which kept the texture discard bias at its maximum.
 
             /* if( id == head_baked->getID() )
                  if (self->mBakedTextureDatas[BAKED_HEAD].mTexLayerSet)
@@ -15455,11 +15441,6 @@ void LLVOAvatar::onBakedTextureMasksLoaded( bool success, LLViewerFetchedTexture
                         const EBakedTextureIndex baked_index = texture_dict->mBakedTextureIndex;
                         self->applyMorphMask(aux_src->getData(), aux_src->getWidth(), aux_src->getHeight(), 1, baked_index);
                         maskData->mLastDiscardLevel = discard_level;
-                        if (self->mBakedTextureDatas[baked_index].mMaskTexName)
-                        {
-                            RKImageTex::deleteTextures(1, &(self->mBakedTextureDatas[baked_index].mMaskTexName));
-                        }
-                        self->mBakedTextureDatas[baked_index].mMaskTexName = gl_name;
                         found_texture_id = true;
                         break;
                     }
