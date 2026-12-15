@@ -58,6 +58,7 @@
 // System includes
 #include <iomanip> // for setprecision
 
+bool LLViewerCamera::sMirrorView = false;
 bool LLViewerCamera::sJitterActive = false;
 glm::vec2 LLViewerCamera::sJitterPixels(0.f);
 glm::vec2 LLViewerCamera::sJitterRenderSize(1.f);
@@ -404,7 +405,8 @@ void LLViewerCamera::setPerspective(bool for_selection,
         int pos_x = mZoomSubregion - (pos_y*llceil(mZoomFactor));
 
         glm::mat4 translate;
-        translate = glm::translate(glm::vec3(offset - (F32)pos_x * 2.f, offset - (F32)pos_y * 2.f, 0.f));
+        const float shift_x = offset - (F32)pos_x * 2.f;
+        translate = glm::translate(glm::vec3(sMirrorView ? -shift_x : shift_x, offset - (F32)pos_y * 2.f, 0.f));
         glm::mat4 scale;
         scale = glm::scale(glm::vec3(mZoomFactor, mZoomFactor, 1.f));
 
@@ -462,7 +464,7 @@ void LLViewerCamera::setPerspective(bool for_selection,
     }
 
     // if not picking and not doing a snapshot, cache various GL matrices
-    if (!for_selection && mZoomFactor == 1.f)
+    if (!for_selection && (mZoomFactor == 1.f || sMirrorView))       // (a mirror view's tile is drawn with its own camera: its matrix must be the current one; mirrorSnapshot puts the old one back)
     {
         // Save GL matrices for access elsewhere in code, especially project_world_to_screen
         set_current_modelview(modelview);

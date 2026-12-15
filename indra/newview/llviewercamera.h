@@ -104,6 +104,8 @@ public:
 
     // DLSS (RKVkDLSS): the next setPerspective for the main scene shifts the image by a sub-pixel amount. The jitter is in pixels of the render
     // resolution, +x towards higher columns and +y towards higher rows of the render targets (texel space, as DLSS wants it); setPerspective keeps the projection without the shift in sUnjitteredProjection.
+    // <FS> the planar mirror's reflected view is being made: in a tiled snapshot the glass tile reads that view flipped left to right, so its tile is the mirrored column (setPerspective)
+    static bool sMirrorView;
     static bool sJitterActive;
     static glm::vec2 sJitterPixels;
     static glm::vec2 sJitterRenderSize;

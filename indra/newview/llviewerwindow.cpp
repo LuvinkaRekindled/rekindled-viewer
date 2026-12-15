@@ -6961,11 +6961,12 @@ bool LLViewerWindow::mirrorSnapshot(const LLVector3& plane_point, const LLVector
 
     mWorldViewRectRaw.set(0, (S32)res_h, (S32)res_w, 0);
 
+    const bool swap_buffers = gDisplaySwapBuffers;      // <FS> (also made during a snapshot, which has it off)
     gDisplaySwapBuffers = false;
     gCubeSnapshot = true;
     display_cube_face();
     gCubeSnapshot = false;
-    gDisplaySwapBuffers = true;
+    gDisplaySwapBuffers = swap_buffers;
 
     if (!gPipeline.hasRenderDebugFeatureMask(LLPipeline::RENDER_DEBUG_FEATURE_UI))
     {

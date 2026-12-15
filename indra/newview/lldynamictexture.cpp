@@ -195,17 +195,34 @@ bool LLViewerDynamicTexture::updateAllInstances()
     LLRenderTarget& preview_target = gPipeline.mPreviewScreen; 
     // </FS:Beq>
     LLRenderTarget& bake_target = gPipeline.mBakeMap;
-    if (!preview_target.isComplete() || !bake_target.isComplete())
+    if (!bake_target.isComplete())
     {
         llassert(false);
         return false;
     }
-    llassert(preview_target.getWidth() >= LLPipeline::MAX_PREVIEW_WIDTH);
-    llassert(preview_target.getHeight() >= LLPipeline::MAX_PREVIEW_HEIGHT); // <FS:Beq/> make this consistent with other render targets
     llassert(bake_target.getWidth() >= (U32) LLAvatarAppearanceDefines::SCRATCH_TEX_WIDTH);
     llassert(bake_target.getHeight() >= (U32) LLAvatarAppearanceDefines::SCRATCH_TEX_HEIGHT);
 
-    RenderPassScope pass_208(preview_target, RenderPass::LoadOp::Clear);
+    // <FS> 2026-12-14: the preview target (2048 x 2048 with depth, 32 MB) was made with the screen buffers and held all the time. It is made while there is a preview to draw into it (upload and
+    // preview windows, appearance hints) and released a while after the last one has gone
+    bool have_previews = false;
+    for (S32 order = 0; order < ORDER_LAST; ++order)
+    {
+        have_previews = have_previews || !sInstances[order].empty();
+    }
+    static U32 calls_without = 0;
+    if (have_previews)
+    {
+        calls_without = 0;
+        if (!preview_target.isComplete() && !preview_target.allocate(LLPipeline::MAX_PREVIEW_WIDTH, LLPipeline::MAX_PREVIEW_HEIGHT, TexelFormat::RGBA8, true))
+        {
+            have_previews = false;
+        }
+    }
+    else if (preview_target.isComplete() && ++calls_without > 600)
+    {
+        preview_target.release();
+    }
 
     RKShaderProgram::unbind();
     LLVertexBuffer::unbind();
@@ -252,14 +269,17 @@ bool LLViewerDynamicTexture::updateAllInstances()
         };
 
     // ORDER_FIRST is unused, ORDER_MIDDLE is various ui preview
-    for(S32 order = 0; order < ORDER_LAST; ++order)
+    if (have_previews)
     {
-        for (LLViewerDynamicTexture* dynamicTexture : LLViewerDynamicTexture::sInstances[order])
+        RenderPassScope pass_208(preview_target, RenderPass::LoadOp::Clear);
+        for(S32 order = 0; order < ORDER_LAST; ++order)
         {
-            update_func(dynamicTexture, preview_target, LLPipeline::MAX_PREVIEW_WIDTH, LLPipeline::MAX_PREVIEW_WIDTH);
+            for (LLViewerDynamicTexture* dynamicTexture : LLViewerDynamicTexture::sInstances[order])
+            {
+                update_func(dynamicTexture, preview_target, LLPipeline::MAX_PREVIEW_WIDTH, LLPipeline::MAX_PREVIEW_WIDTH);
+            }
         }
     }
-    pass_208.end();
 
     // ORDER_LAST is baked skin preview, ORDER_RESET resets appearance parameters and does not render.
     {

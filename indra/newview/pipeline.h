@@ -188,6 +188,8 @@ public:
     bool applyNeuralRenderRimLift(LLRenderTarget* nr, LLRenderTarget* src, LLRenderTarget* dst);
     // <FS> DLSS-NR: what the frame should do now: 0 nothing, 1 evaluate and show, 2 only while a snapshot renders, 3 evaluate but show the normal picture (the launcher's test flag)
     static S32 neuralRenderMode();
+    bool ensureNeuralTargets();     // <FS> mNROutput and the three with it, made in a frame that runs the neural renderer
+    void releaseNeuralTargets();
     S32 mNRReleaseFrames = 0;       // <FS> DLSS-NR: frames left to tell the worker to release the feature after the mode went off    // <FS> DLSS-NR: the rim lift (nrRimLiftF.glsl) of nr against its input src into dst; false: nothing was done    // upscales src (render size) into dst (window size) through the mirror; false: nothing was done
     static bool sDLSS;
     static F32 farDistanceScale();      // the factor the far avatar rules (tiers, impostor distance, fringe pass) apply to a distance: 1 at the normal field of view, less when the camera zooms in (a zoomed in avatar is looked at closely whatever its distance)
@@ -986,6 +988,9 @@ public:
     // mMirrorViewRT and enlarged into this target, at the main view's size, which is what the glass reads (the glass shaders find a pixel by the size of the texture)
     LLRenderTarget mMirrorUpscaled;
     static U32 mirrorViewDivisor();
+    // <FS> the planar mirror's view (mMirrorViewRT, and mMirrorUpscaled below full size): made when a mirror first needs it at the main view's present size, released when there has been none for a while
+    bool ensureMirrorView();
+    void releaseMirrorView();
     void upscaleMirrorView();
 
     // currently used render target pack

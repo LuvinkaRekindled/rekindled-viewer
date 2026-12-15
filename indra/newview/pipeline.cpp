@@ -950,6 +950,50 @@ LLPipeline::eFBOStatus LLPipeline::doAllocateScreenBuffer(U32 resX, U32 resY)
     return ret;
 }
 
+// <FS> 2026-12-14: the planar mirror's view was made with the screen buffers and held whenever mirrors were on (about 90 MB at 2558x1341 with FSR at 67 percent); now it is made when a mirror needs it
+bool LLPipeline::ensureMirrorView()
+{
+    if (!RenderMirrors || !rk_mirror_planar() || !mMainRT.width || !mMainRT.height)
+    {
+        return false;
+    }
+    const U32 div = mirrorViewDivisor();
+    const U32 w = std::max(64u, mMainRT.width / div), h = std::max(64u, mMainRT.height / div);
+    if (mMirrorViewRT.screen.isComplete() && mMirrorViewRT.width == w && mMirrorViewRT.height == h && (div == 1 || mMirrorUpscaled.isComplete()))
+    {
+        return true;
+    }
+    releaseMirrorView();
+    RenderTargetPack* const prev_rt = mRT;
+    const bool was_cube = gCubeSnapshot;
+    gCubeSnapshot = true;       // (made as it was with the screen buffers, inside their probe block: no motion attachments, none of the main view's other targets)
+    mRT = &mMirrorViewRT;
+    bool made = allocateScreenBufferInternal(w, h);     // (scales by the render resolution like the main target)
+    mRT = prev_rt;
+    gCubeSnapshot = was_cube;
+    if (made && div > 1)
+    {
+        made = mMirrorUpscaled.allocate(mMainRT.screen.getWidth(), mMainRT.screen.getHeight(), TexelFormat::RGBA16F);
+    }
+    if (!made)
+    {
+        releaseMirrorView();
+    }
+    return made;
+}
+
+void LLPipeline::releaseMirrorView()
+{
+    mMirrorViewRT.screen.release();
+    mMirrorViewRT.deferredScreen.release();
+    mMirrorViewRT.deferredLight.release();
+    for (U32 i = 0; i < 4; ++i)
+    {
+        mMirrorViewRT.shadow[i].release();
+    }
+    mMirrorUpscaled.release();
+}
+
 bool LLPipeline::allocateScreenBufferInternal(U32 resX, U32 resY)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_DISPLAY;
@@ -977,13 +1021,7 @@ bool LLPipeline::allocateScreenBufferInternal(U32 resX, U32 resY)
             mHeroProbeManager.initReflectionMaps();
             res = mHeroProbeManager.mProbeResolution;  // We also scale the hero probe RT to the probe res since we don't super sample it.
             mRT = &mHeroProbeRT;
-            allocateScreenBufferInternal(res, res);
-            if (rk_mirror_planar())
-            {   // <FS> the planar mirror's reflected view: the main view's own size (allocateScreenBufferInternal scales it by the render resolution like the main target)
-                mRT = &mMirrorViewRT;
-                const U32 mirror_div = mirrorViewDivisor();
-                allocateScreenBufferInternal(std::max(64u, resX / mirror_div), std::max(64u, resY / mirror_div));
-            }
+            allocateScreenBufferInternal(res, res);     // (the planar mirror's view is not made here: ensureMirrorView makes it when a mirror needs it)
         }
 
         mRT = &mMainRT;
@@ -1138,19 +1176,6 @@ bool LLPipeline::allocateScreenBufferInternal(U32 resX, U32 resY)
         //water reflection texture (always needed as scratch space whether or not transparent water is enabled)
         mWaterDis.allocate(resX, resY, screenFormat, true);
 
-        // <FS> the planar mirror's view at less than full size is enlarged into this one (see mMirrorUpscaled)
-        if (RenderMirrors && rk_mirror_planar() && mirrorViewDivisor() > 1)
-        {
-            if (!mMirrorUpscaled.allocate(resX, resY, TexelFormat::RGBA16F))
-            {
-                mMirrorUpscaled.release();
-            }
-        }
-        else
-        {
-            mMirrorUpscaled.release();
-        }
-
         if(RenderScreenSpaceReflections)
         {
             LL_PROFILE_ZONE_NAMED_CATEGORY_DISPLAY("SSRBuffer"); // <FS:Beq/> improve Tracy scoping 
@@ -1175,21 +1200,7 @@ bool LLPipeline::allocateScreenBufferInternal(U32 resX, U32 resY)
             }
             mReactiveHave = false;
             if (!mUpscaledMap.allocate(window_res_x, window_res_y, TexelFormat::RGBA8)) return false;
-            // <FS> DLSS-NR (doc/vulkan/PLAN-dlss-nr.md step two): the neural renderer's output, window size
-            if (neuralRenderMode() != 0 && RKVkBridge::neuralRenderAvailable())
-            {
-                if (!mNROutput.allocate(window_res_x, window_res_y, TexelFormat::RGBA16F)) return false;
-                if (!mNROutputRender.allocate(resX, resY, TexelFormat::RGBA16F)) return false;
-                if (!mNRLift.allocate(window_res_x, window_res_y, TexelFormat::RGBA16F)) return false;
-                if (!mNRLiftRender.allocate(resX, resY, TexelFormat::RGBA16F)) return false;
-            }
-            else
-            {
-                mNROutput.release();
-                mNROutputRender.release();
-                mNRLift.release();
-                mNRLiftRender.release();
-            }
+            // <FS> (the neural renderer's targets are not made here: ensureNeuralTargets makes them in a frame that runs it, renderFinalize releases them when the mode is off or snapshots only)
         }
         else
         {
@@ -1230,10 +1241,7 @@ bool LLPipeline::allocateScreenBufferInternal(U32 resX, U32 resY)
         mDownResMap.allocate(1024, 1024, TexelFormat::RGBA8);
         }// <FS:Beq/> create an independent preview screen target
 
-        // <FS:Beq> create an independent preview screen target
-        {LL_PROFILE_ZONE_NAMED_CATEGORY_DISPLAY("PreviewScreenBuffer");
-        mPreviewScreen.allocate(MAX_PREVIEW_WIDTH, MAX_PREVIEW_HEIGHT, TexelFormat::RGBA8, true); 
-        } // </FS:Beq>
+        // <FS> (mPreviewScreen is not made here: LLViewerDynamicTexture::updateAllInstances makes it while there is a preview to draw)
         {LL_PROFILE_ZONE_NAMED_CATEGORY_DISPLAY("BakeMapBuffer");// <FS:Beq/> create an independent preview screen target
         mBakeMap.allocate(LLAvatarAppearanceDefines::SCRATCH_TEX_WIDTH, LLAvatarAppearanceDefines::SCRATCH_TEX_HEIGHT, TexelFormat::RGBA8);
         }// <FS:Beq/> create an independent preview screen target
@@ -1630,10 +1638,7 @@ void LLPipeline::releaseScreenBuffers()
     mHeroProbeRT.deferredScreen.release();
     mHeroProbeRT.deferredLight.release();
 
-    mMirrorViewRT.screen.release();
-    mMirrorViewRT.deferredScreen.release();
-    mMirrorViewRT.deferredLight.release();
-    mMirrorUpscaled.release();
+    releaseMirrorView();
 
     mPreviewScreen.release(); // <FS:Beq/> dedicated preview target
 }
@@ -22955,6 +22960,33 @@ S32 LLPipeline::neuralRenderMode()
     return llclamp((S32)mode, 0, 2);
 }
 
+// <FS> the neural renderer's targets: the window size (mUpscaledMap's) and the render size (the main screen's)
+bool LLPipeline::ensureNeuralTargets()
+{
+    const U32 ww = mUpscaledMap.getWidth(), wh = mUpscaledMap.getHeight();
+    const U32 rw = mMainRT.screen.getWidth(), rh = mMainRT.screen.getHeight();
+    if (mNROutput.isComplete() && mNRLiftRender.isComplete() && mNROutput.getWidth() == ww && mNROutput.getHeight() == wh && mNROutputRender.getWidth() == rw && mNROutputRender.getHeight() == rh)
+    {
+        return true;
+    }
+    releaseNeuralTargets();
+    const bool made = mNROutput.allocate(ww, wh, TexelFormat::RGBA16F) && mNRLift.allocate(ww, wh, TexelFormat::RGBA16F)
+                      && mNROutputRender.allocate(rw, rh, TexelFormat::RGBA16F) && mNRLiftRender.allocate(rw, rh, TexelFormat::RGBA16F);
+    if (!made)
+    {
+        releaseNeuralTargets();
+    }
+    return made;
+}
+
+void LLPipeline::releaseNeuralTargets()
+{
+    mNROutput.release();
+    mNROutputRender.release();
+    mNRLift.release();
+    mNRLiftRender.release();
+}
+
 bool LLPipeline::applyNeuralRender(LLRenderTarget* src, LLRenderTarget* dst)
 {
     if (!RKVkBridge::upscaleAvailable() || !RKVkBridge::neuralRenderAvailable() || !src || !dst || !mMotionMap.isComplete())
@@ -23952,6 +23984,16 @@ void LLPipeline::renderFinalize()
     const S32 nr_mode = neuralRenderMode();
     const bool nr_now = dlss && RKVkBridge::neuralRenderAvailable() && (nr_mode == 1 || nr_mode == 3 || (nr_mode == 2 && gSnapshot));
     const bool nr_show = nr_mode != 3;
+    // <FS> 2026-12-14: the four targets (80 MB at 2558x1341) were held whenever the mode was not off. They are made in a frame that runs the neural renderer and, with the mode off or snapshots
+    // only, released in the next live frame
+    if (nr_now)
+    {
+        ensureNeuralTargets();
+    }
+    else if (nr_mode != 1 && nr_mode != 3 && !gCubeSnapshot && !gSnapshot && mNROutput.isComplete())
+    {
+        releaseNeuralTargets();
+    }
     if (nr_now)
     {
         mNRReleaseFrames = 4;

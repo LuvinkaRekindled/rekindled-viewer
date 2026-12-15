@@ -71,7 +71,8 @@ public:
     // maintain reflection probes
     void update();
 
-    void renderProbes();
+    // <FS> for_snapshot: the planar mirror's view is drawn now whatever its update rate says (llviewerdisplay.cpp)
+    void renderProbes(bool for_snapshot = false);
 
     // debug display, called from llspatialpartition if reflection
     // probe debug display is active
@@ -151,6 +152,7 @@ private:
     bool mRenderingMirror = false;
     bool mViewRendered = false;
     U64 mMirrorLastFrame = 0;       // the frame the planar mirror view was rendered in last (RenderHeroProbeUpdateRate)
+    LLFrameTimer mMirrorSeen;       // <FS> since a mirror was last there: the planar view's buffers are released after MIRROR_VIEW_HOLD seconds without one
 
     std::vector<LLPointer<LLVOVolume>>                       mHeroVOList;
     LLPointer<LLVOVolume>                                 mNearestHero;

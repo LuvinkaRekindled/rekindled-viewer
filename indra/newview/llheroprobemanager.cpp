@@ -346,7 +346,10 @@ void LLHeroProbeManager::update()
     }
 }
 
-void LLHeroProbeManager::renderProbes()
+// <FS> how long the planar mirror's view is kept after the last mirror left the view (turning the camera away and back must not make it anew)
+static const F32 MIRROR_VIEW_HOLD = 30.f;
+
+void LLHeroProbeManager::renderProbes(bool for_snapshot)
 {
     ++sHero.mRenderCalls;
     mViewRendered = false;
@@ -417,7 +420,7 @@ void LLHeroProbeManager::renderProbes()
                 // the planar mirror: one reflected view (the size set by RenderHeroProbeResolution) every `rate + 1` frames, 6 at the most (RenderHeroProbeUpdateRate: 1 Ultra every 2nd frame, 2 High every 3rd, 3 Medium every 4th, 6 Low every 6th); the glass reads it
                 // (heroMipCount < 0) and keeps showing the last one in between; the cube is not rendered
                 const S32 mirror_interval = rate < 6 ? rate + 1 : 6;     // (the user 2026-11-12: even the best setting is every other frame)
-                if (mMirrorLastFrame == 0 || (U64)gFrameCount >= mMirrorLastFrame + (U64)mirror_interval)
+                if (for_snapshot || !gPipeline.mMirrorViewRT.screen.isComplete() || mMirrorLastFrame == 0 || (U64)gFrameCount >= mMirrorLastFrame + (U64)mirror_interval)
                 {
                     mMirrorLastFrame = (U64)gFrameCount;
                     updateMirrorView(dynamic, face_near);
@@ -444,10 +447,15 @@ void LLHeroProbeManager::renderProbes()
 
         mProbes[0]->mViewerObject = mNearestHero;
         mProbes[0]->autoAdjustOrigin();
+        mMirrorSeen.reset();
     }
     else
     {
         ++sHero.mNoMirror;
+        if (!for_snapshot && gPipeline.mMirrorViewRT.screen.isComplete() && mMirrorSeen.getElapsedTimeF32() > MIRROR_VIEW_HOLD)
+        {
+            gPipeline.releaseMirrorView();
+        }
     }
 }
 
@@ -591,8 +599,7 @@ void LLHeroProbeManager::updateMirrorView(bool is_dynamic, F32 near_clip)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_DISPLAY;
     LL_PROFILE_GPU_ZONE("mirror view");
-    LLRenderTarget& view_rt = gPipeline.mMirrorViewRT.screen;
-    if (!view_rt.isComplete())
+    if (!gPipeline.ensureMirrorView())      // <FS> made here, when a mirror first needs it
     {
         return;
     }
@@ -601,7 +608,9 @@ void LLHeroProbeManager::updateMirrorView(bool is_dynamic, F32 near_clip)
 
     gPipeline.mRT = &gPipeline.mMirrorViewRT;
     mViewRendered = true;
+    LLViewerCamera::sMirrorView = true;
     gViewerWindow->mirrorSnapshot(mMirrorPosition, mMirrorNormal, near_clip, is_dynamic);
+    LLViewerCamera::sMirrorView = false;
 
     gPipeline.mRT = &gPipeline.mMainRT;
     gPipeline.upscaleMirrorView();      // (a view rendered below the main view's size is enlarged for the glass; no-op at full size)
@@ -644,6 +653,13 @@ void LLHeroProbeManager::updateUniforms()
 
         mHeroData.heroSphere.set(oa.getF32ptr());
         mHeroData.heroSphere.mV[3] = mProbes[0]->mRadius;
+    }
+
+    // <FS> no planar view held (no mirror for a while): the glass takes nothing from it (a sphere of no size weighs nothing), it shows the ordinary reflection probes
+    if (rk_mirror_planar() && !gPipeline.mMirrorViewRT.screen.isComplete())
+    {
+        mHeroData.heroShape = 1;
+        mHeroData.heroSphere.set(0.f, 0.f, 0.f, 0.f);
     }
 
     llassert(mMipChain.size() <= size_t(S32_MAX));
@@ -690,7 +706,9 @@ void LLHeroProbeManager::initReflectionMaps()
 
         mReset = false;
         mReflectionProbeCount = count;
-        mProbeResolution      = gSavedSettings.getS32("RenderHeroProbeResolution");
+        // <FS> 2026-12-14: with the planar mirror the cube is never drawn into or sampled (heroMipCount is -1): it, its render target and mip chain and the cube face render targets are made small, so
+        // that whatever expects them still finds them (at 1024 they held about 170 MB). The reflected view takes its size from the setting itself (mirrorViewDivisor). The cube mirror (RK_VK_MIRROR_PLANAR=0) is as before.
+        mProbeResolution      = rk_mirror_planar() ? 64 : gSavedSettings.getS32("RenderHeroProbeResolution");
         mMaxProbeLOD = log2f((F32)mProbeResolution) - 1.f; // number of mips - 1
 
         mTexture = new LLCubeMapArray();

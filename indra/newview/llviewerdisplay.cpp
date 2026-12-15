@@ -939,6 +939,16 @@ void display(bool rebuild, F32 zoom_factor, int subfield, bool for_snapshot)
                 LLEnvironment::instance().update(&camera);
             }
         }
+        else if (gPipeline.RenderMirrors && rk_mirror_planar())
+        {   // <FS> 2026-12-14: a snapshot. The screen buffers may have been made anew for it (another size; without the interface the world view is taller), and the glass then read a view nothing had been
+            // drawn into: black. The reflected view is drawn now, for this snapshot's camera (this tile of it). The mirror is the one the last live frame chose.
+            gPipeline.mHeroProbeManager.renderProbes(true);
+            if (gPipeline.mHeroProbeManager.viewRenderedThisFrame())
+            {
+                display_update_camera();
+                LLEnvironment::instance().update(&camera);
+            }
+        }
 
         // *TODO: merge these two methods
         {
