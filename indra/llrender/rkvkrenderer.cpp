@@ -99,7 +99,7 @@ bool vk_ok(VkResult r, const char* what)
     return true;
 }
 
-const U32 RING_BYTES = 128u * 1024 * 1024;     // per frame in flight (a crowd of rigged avatars uploads tens of MB of skinning matrices per frame)
+const U32 RING_BYTES = 16u * 1024 * 1024;      // per frame in flight: the draws' loose uniform blocks only (rigged palettes have mPaletteRing). Measured 2026-12-14: busiest frame 1.21 MB (84 avatars, a 4096 snapshot); it was 128 MB
 const U32 DUMMY_UBO_BYTES = 64 * 1024;
 
 const U32 VERTEX_RING_BYTES = 8u * 1024 * 1024;
