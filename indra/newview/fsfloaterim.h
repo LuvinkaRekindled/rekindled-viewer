@@ -68,6 +68,7 @@ public:
 
     // LLView overrides
     bool postBuild() override;
+    void draw() override;      // <FS> the emoji button follows the chat box: greyed out while the box takes no text
     void setVisible(bool visible) override;
     bool getVisible();
     void setMinimized(bool b) override;

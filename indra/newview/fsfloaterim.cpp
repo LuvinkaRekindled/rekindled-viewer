@@ -2626,6 +2626,13 @@ void FSFloaterIM::onRecentEmojiPicked(const LLSD& value)
     }
 }
 
+// <FS> the picker puts its emoji into the chat box: with the box disabled (an IM that cannot take text, a moderator's mute, disconnected) the button took the click and showed nothing
+void FSFloaterIM::draw()
+{
+    mEmojiPickerToggleBtn->setEnabled(!mInputEditor->getReadOnly());
+    LLTransientDockableFloater::draw();
+}
+
 void FSFloaterIM::onEmojiPickerToggleBtnClicked()
 {
     if (!mEmojiPickerToggleBtn->getToggleState())
@@ -2633,7 +2640,8 @@ void FSFloaterIM::onEmojiPickerToggleBtnClicked()
         mInputEditor->hideEmojiHelper();
         mInputEditor->setFocus(true);
         mInputEditor->showEmojiHelper();
-        mEmojiPickerToggleBtn->setToggleState(true); // in case hideEmojiHelper closed a visible instance
+        // <FS> lit only if the picker did open for this box (hideEmojiHelper may have closed a visible instance; a box that takes no text opens none)
+        mEmojiPickerToggleBtn->setToggleState(LLEmojiHelper::instance().isActive(mInputEditor));
     }
     else
     {

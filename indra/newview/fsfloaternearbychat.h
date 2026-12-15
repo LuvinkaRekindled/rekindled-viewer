@@ -52,6 +52,7 @@ public:
     ~FSFloaterNearbyChat();
 
     bool postBuild() override;
+    void draw() override;      // <FS> the emoji button follows the chat box: greyed out while the box takes no text
 
     /** @param archive true - to save a message to the chat history log */
     void addMessage(const LLChat& message, bool archive = true, const LLSD& args = LLSD());
