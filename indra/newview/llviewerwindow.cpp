@@ -1031,9 +1031,11 @@ public:
         }
 
         // <FS:ND> Report amount of failed texture buffer allocations if any.
-        if (LLImageBase::getAllocationErrors())
+        // <FS> the count shown is of memory the system would not give (images over 4 MB; a smaller one ends the viewer). Stock showed getAllocationErrors(), which counts only images of an impossible size
+        // (a broken texture with no colour channels, say) and no failed memory at all: one bad asset read as running out of memory
+        if (const U64 failures = LLImageBase::getNonFatalAllocationFailureCount())
         {
-            addText(xpos, ypos, llformat("# textures discarded due to insufficient memory %ld", LLImageBase::getAllocationErrors()));
+            addText(xpos, ypos, llformat("# textures discarded due to insufficient memory %llu", failures));
         }
         // </FS:ND>
     }
