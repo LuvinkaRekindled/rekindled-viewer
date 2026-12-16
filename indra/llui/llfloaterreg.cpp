@@ -475,9 +475,15 @@ std::string LLFloaterReg::getBaseControlName(const std::string& name)
 std::string LLFloaterReg::declareVisibilityControl(const std::string& name)
 {
     std::string controlname = getVisibilityControlName(name);
-    LLFloater::getControlGroup()->declareBOOL(controlname, false,
-                                                 llformat("Window Visibility for %s", name.c_str()),
-                                                 LLControlVariable::PERSIST_NONDFT);
+    // <FS> only where there is none yet: declaring one again replaces its default. The move and camera floaters are shown by default (settings_per_account.xml);
+    // building the floater or its toolbar button made that default "hidden", so closing it matched the default, was not saved, and it was back on the next start
+    if (!LLFloater::getControlGroup()->controlExists(controlname))
+    {
+        LLFloater::getControlGroup()->declareBOOL(controlname, false,
+                                                     llformat("Window Visibility for %s", name.c_str()),
+                                                     LLControlVariable::PERSIST_NONDFT);
+    }
+    // </FS>
     return controlname;
 }
 
