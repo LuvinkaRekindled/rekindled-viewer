@@ -1384,7 +1384,7 @@
       reference="Green" />
   <color
       name="MoneyTrackerDecrease"
-      reference="Red" />
+      reference="Yellow" />
   <color
       name="UriQueryPartColor"
       reference="AnsaStorm_HtmlLink_QueryPart" />

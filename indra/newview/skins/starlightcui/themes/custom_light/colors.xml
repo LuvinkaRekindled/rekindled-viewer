@@ -1193,4 +1193,8 @@
   <color
     name="HighlightPanelBackground"
     reference="EmphasisColor_13" />
+  <!-- <RK> Light background: the outgoing amounts stay red -->
+  <color
+    name="MoneyTrackerDecrease"
+    reference="Red" />
 </colors>

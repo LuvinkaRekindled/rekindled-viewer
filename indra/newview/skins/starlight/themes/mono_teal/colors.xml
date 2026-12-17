@@ -1177,4 +1177,8 @@
   <color
      name="NotecardCursorColor"
      reference="TextCursorColor" />
+  <!-- <RK> Light background: the outgoing amounts stay red -->
+  <color
+    name="MoneyTrackerDecrease"
+    reference="Red" />
 </colors>
