@@ -1702,6 +1702,23 @@ void LLFloaterInventoryFinder::onTimeAgo()
     {
         mCheckSinceLogoff->setValue(false);
 
+        // <FS> LL-6737: the filter counts whole hours, so a fraction was cut to 0, which is no time limit at all (0.25 hours listed everything). A fraction now counts as a whole one, and the box shows it
+        for (LLSpinCtrl* spin : { mSpinSinceDays, mSpinSinceHours })
+        {
+            const F32 whole = ceilf(spin->get());
+            if (whole != spin->get())
+            {
+                const bool focused = spin->hasFocus();
+                spin->setFocus(false);      // (a focused spinner does not show a value set on it)
+                spin->set(whole);
+                if (focused)
+                {
+                    spin->setFocus(true);
+                }
+            }
+        }
+        // </FS>
+
         U32 days = (U32)mSpinSinceDays->get();
         U32 hours = (U32)mSpinSinceHours->get();
         if (hours >= 24)
