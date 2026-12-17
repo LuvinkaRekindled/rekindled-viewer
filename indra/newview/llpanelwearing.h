@@ -84,6 +84,7 @@ public:
     void onRemoveItem();
     void onEditAttachment();
     void onRemoveAttachment();
+    void onTouchAttachment();       // <FS> LL-6910: a temporary attachment </FS>
 
     void updateMenuItemsVisibility() {};
     LLToggleableMenu* getGearMenu();

@@ -47,6 +47,9 @@
 #include "llwearableitemslist.h"
 #include "llsdserialize.h"
 #include "llclipboard.h"
+#include "llselectmgr.h"
+#include "lltoolmgr.h"
+#include "llviewerobjectlist.h"
 // [RLVa:KB] - Checked: 2012-07-28 (RLVa-1.4.7)
 #include "rlvactions.h"
 #include "rlvcommon.h"
@@ -225,6 +228,7 @@ protected:
     {
         LLUICtrl::CommitCallbackRegistry::ScopedRegistrar registrar;
 
+        registrar.add("Wearing.TouchAttach", boost::bind(&LLPanelWearing::onTouchAttachment, mPanelWearing));      // <FS> LL-6910: the menu showed Touch with nothing behind it </FS>
         registrar.add("Wearing.EditItem", boost::bind(&LLPanelWearing::onEditAttachment, mPanelWearing));
         registrar.add("Wearing.Detach", boost::bind(&LLPanelWearing::onRemoveAttachment, mPanelWearing));
         LLContextMenu* menu = createFromFile("menu_wearing_tab.xml");
@@ -623,6 +627,32 @@ void LLPanelWearing::onEditAttachment()
         handle_object_edit();
     }
 }
+
+// <FS> LL-6910: temporary attachments are no inventory items, so handle_attachment_touch cannot find them: the object itself is touched, the same way
+void LLPanelWearing::onTouchAttachment()
+{
+    LLScrollListItem* item = mTempItemsList->getFirstSelected();
+    LLViewerObject* object = item ? gObjectList.findObject(item->getUUID()) : NULL;     // (looked up now: it may be gone since the list was made)
+    if (object && object->flagHandleTouch() && (!RlvActions::isRlvEnabled() || RlvActions::canTouch(object)))
+    {
+        LLSelectMgr::getInstance()->deselectAll();
+        LLObjectSelectionHandle selection = LLSelectMgr::getInstance()->selectObjectAndFamily(object);
+        if (!LLToolMgr::getInstance()->inBuildMode())
+        {
+            struct SetTransient : public LLSelectedNodeFunctor
+            {
+                bool apply(LLSelectNode* node)
+                {
+                    node->setTransient(true);
+                    return true;
+                }
+            } f;
+            selection->applyToNodes(&f);
+        }
+        handle_object_touch();
+    }
+}
+// </FS>
 
 void LLPanelWearing::onRemoveAttachment()
 {
