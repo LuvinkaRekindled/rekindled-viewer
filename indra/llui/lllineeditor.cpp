@@ -2760,6 +2760,20 @@ bool LLLineEditor::getPreeditLocation(S32 query_offset, LLCoordGL *coord, LLRect
     return true;
 }
 
+void LLLineEditor::getPreeditLocations(locations_t& locations) const
+{
+    // <FS> each position through getPreeditLocation(), which gives the coordinates this viewer's input method code expects (screen pixels). The preedit is a few characters long
+    S32 preedit_position, preedit_length;
+    getPreeditRange(&preedit_position, &preedit_length);
+    locations.assign(preedit_length + 1, Location());
+    for (S32 i = 0; i <= preedit_length; ++i)
+    {
+        Location& location = locations[i];
+        location.mValid = getPreeditLocation(i, &location.mCaret, &location.mBounds, &location.mControl);
+    }
+    // </FS>
+}
+
 void LLLineEditor::getPreeditRange(S32 *position, S32 *length) const
 {
     if (hasPreeditString())
