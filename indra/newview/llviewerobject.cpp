@@ -2196,7 +2196,7 @@ U32 LLViewerObject::processUpdateMessage(LLMessageSystem *mesgsys,
                                 {
                                     // If this will end up on an "add locked" attachment point then treat the attach as a user action
                                     LLNameValue* nvItem = getNVPair("AttachItemID");
-                                    if (nvItem)
+                                    if (nvItem && nvItem->getTypeEnum() == NVT_STRING)      // <FS> FIRE-37020: getString() ends the viewer on any other type </FS>
                                     {
                                         LLUUID idItem(nvItem->getString());
                                         // URGENT-RLVa: [RLVa-1.2.0] At the moment llAttachToAvatar always seems to *add*
@@ -7830,7 +7830,9 @@ const LLUUID &LLViewerObject::extractAttachmentItemID()
 {
     LLUUID item_id = LLUUID::null;
     LLNameValue* item_id_nv = getNVPair("AttachItemID");
-    if( item_id_nv )
+    // <FS> FIRE-37020: getString() ends the viewer on any type but a string, and this value comes from the server: a malformed one is ignored (no item id)
+    if( item_id_nv && item_id_nv->getTypeEnum() == NVT_STRING )
+    // </FS>
     {
         const char* s = item_id_nv->getString();
         if( s )
