@@ -103,6 +103,14 @@ namespace
     const std::string KEY_PARCELNAME("ParcelName");     // But changing these would also alter the Experience Log requirements.
     const std::string KEY_COUNT("Count");
 
+    // <RK> The fade for a sky change that comes from the agent's parcel or region (FIRE-34227)
+    LLSettingsBase::Seconds parcelTransition(LLSettingsBase::Seconds fade)
+    {
+        static LLCachedControl<bool> instant(gSavedSettings, "RKInstantParcelSky", false);
+        return instant ? LLEnvironment::TRANSITION_INSTANT : fade;
+    }
+    // </RK>
+
     const std::string LISTENER_NAME("LLEnvironmentSingleton");
     const std::string PUMP_EXPERIENCE("experience_permission");
 
@@ -1095,7 +1103,7 @@ void LLEnvironment::onRegionChange()
 //     if (gAgent.getRegionCapability("ExperienceQuery").empty())
 //     {
 //     // for now environmental experiences do not survive region crossings
-    clearExperienceEnvironment(LLUUID::null, TRANSITION_DEFAULT);
+    clearExperienceEnvironment(LLUUID::null, parcelTransition(TRANSITION_DEFAULT));
 //     }
 
     LLViewerRegion* cur_region = gAgent.getRegion();
@@ -1916,8 +1924,8 @@ void LLEnvironment::recordEnvironment(S32 parcel_id, LLEnvironment::EnvironmentI
             LL_WARNS("ENVIRONMENT") << "No DayCycle specified - setting default" << LL_ENDL;
             if (LLGridManager::getInstance()->isInSecondLife())
             {
-                setEnvironment(ENV_REGION, LLSettingsDay::GetDefaultAssetId(), TRANSITION_DEFAULT, envinfo->mEnvVersion);
-                updateEnvironment();
+                setEnvironment(ENV_REGION, LLSettingsDay::GetDefaultAssetId(), parcelTransition(TRANSITION_DEFAULT), envinfo->mEnvVersion);
+                updateEnvironment(parcelTransition(TRANSITION_DEFAULT));
             }
 // </FS:Beq>
         }
@@ -1926,8 +1934,8 @@ void LLEnvironment::recordEnvironment(S32 parcel_id, LLEnvironment::EnvironmentI
         {
             LL_WARNS("ENVIRONMENT") << "Invalid day cycle for region" << LL_ENDL;
             clearEnvironment(ENV_PARCEL);
-            setEnvironment(ENV_REGION, LLSettingsDay::GetDefaultAssetId(), TRANSITION_DEFAULT, envinfo->mEnvVersion);
-            updateEnvironment();
+            setEnvironment(ENV_REGION, LLSettingsDay::GetDefaultAssetId(), parcelTransition(TRANSITION_DEFAULT), envinfo->mEnvVersion);
+            updateEnvironment(parcelTransition(TRANSITION_DEFAULT));
         }
         else
         {
@@ -2037,7 +2045,7 @@ void LLEnvironment::requestParcel(S32 parcel_id, environment_apply_fn cb)
         {
             if (!cb)
             {
-                LLSettingsBase::Seconds transition = LLViewerParcelMgr::getInstance()->getTeleportInProgress() ? TRANSITION_FAST : TRANSITION_DEFAULT;
+                LLSettingsBase::Seconds transition = parcelTransition(LLViewerParcelMgr::getInstance()->getTeleportInProgress() ? TRANSITION_FAST : TRANSITION_DEFAULT);
                 cb = [this, transition](S32 pid, EnvironmentInfo::ptr_t envinfo)
                 {
                     clearEnvironment(ENV_PARCEL);
@@ -2057,7 +2065,7 @@ void LLEnvironment::requestParcel(S32 parcel_id, environment_apply_fn cb)
 
     if (!cb)
     {
-        LLSettingsBase::Seconds transition = LLViewerParcelMgr::getInstance()->getTeleportInProgress() ? TRANSITION_FAST : TRANSITION_DEFAULT;
+        LLSettingsBase::Seconds transition = parcelTransition(LLViewerParcelMgr::getInstance()->getTeleportInProgress() ? TRANSITION_FAST : TRANSITION_DEFAULT);
         cb = [this, transition](S32 pid, EnvironmentInfo::ptr_t envinfo) { recordEnvironment(pid, envinfo, transition); };
     }
 

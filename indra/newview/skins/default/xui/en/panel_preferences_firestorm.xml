@@ -218,6 +218,16 @@
          tool_tip="Interval in seconds over which manual environment changes will blend. Zero is instant."/>
         <check_box
          top_pad="5"
+         control_name="RKInstantParcelSky"
+         follows="left|top"
+         height="16"
+         name="RKInstantParcelSky"
+         label="Change the sky instantly between parcels and regions"
+         left="10"
+         width="500"
+         tool_tip="No fade when the sky or water changes because you moved to another parcel or region, or its owner changed it. Altitude and script changes still fade."/>
+        <check_box
+         top_pad="5"
          control_name="EnvironmentPersistAcrossLogin"
          follows="left|top"
          height="16"
