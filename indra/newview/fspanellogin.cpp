@@ -232,6 +232,16 @@ FSPanelLogin::FSPanelLogin(const LLRect &rect,
     LLComboBox* favorites_combo = getChild<LLComboBox>("start_location_combo");
     updateLocationSelectorsVisibility(); // separate so that it can be called from preferences
     favorites_combo->setFocusLostCallback(boost::bind(&FSPanelLogin::onLocationSLURL, this));
+    // <FS> FIRE-37200: a place is taken when it is picked (or Enter is pressed), not only when the list loses focus. Not the empty value of "<Type region name>": it would read as "last location"
+    // and put the list back before anything could be typed
+    favorites_combo->setCommitCallback([this](LLUICtrl* ctrl, const LLSD&)
+    {
+        if (!ctrl->getValue().asString().empty())
+        {
+            onLocationSLURL();
+        }
+    });
+    // </FS>
 
     LLComboBox* server_choice_combo = getChild<LLComboBox>("server_combo");
     server_choice_combo->setCommitCallback(boost::bind(&FSPanelLogin::onSelectServer, this));
