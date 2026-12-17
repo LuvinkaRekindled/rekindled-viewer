@@ -47,6 +47,7 @@ extern "C" {
 
 #include <pulse/mainloop.h>
 
+#include "apr_general.h"
 #include "apr_pools.h"
 #include "apr_dso.h"
 }
@@ -82,6 +83,9 @@ bool grab_pa_syms(std::string pulse_dso_name)
 #define LL_PA_SYM(REQUIRED, PASYM, RTN, ...) do{rv = apr_dso_sym((apr_dso_handle_sym_t*)&ll##PASYM, sSymPADSOHandle, #PASYM); if (rv != APR_SUCCESS) { if (REQUIRED) sym_error = true;} } while(0);
 
     //attempt to load the shared library
+    // <FS> this plugin has a copy of APR of its own and nothing else in it initialises it: a pool made without this crashes the plugin as it starts (the GStreamer plugin makes the call too)
+    apr_initialize();
+    // </FS>
     apr_pool_create(&sSymPADSOMemoryPool, NULL);
 
     if ( APR_SUCCESS == (rv = apr_dso_load(&sSymPADSOHandle,

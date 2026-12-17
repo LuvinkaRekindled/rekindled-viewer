@@ -8,7 +8,8 @@ include(LLCommon)
 include(LLWindow)
 include(Linking)
 include(PluginAPI)
-# include(MediaPluginBase)   # disable Linux volume catcher for the time being
+# <FS> the Linux volume catcher (PulseAudio). Without this include the plugin is built with dummy_volume_catcher.cpp and the media volume slider does nothing for web media on Linux. Does nothing on other platforms.
+include(MediaPluginBase)
 
 include(CEFPlugin)
 
