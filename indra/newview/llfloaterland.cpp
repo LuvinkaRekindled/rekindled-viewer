@@ -2663,12 +2663,15 @@ bool LLPanelLandAccess::postBuild()
     mPublicAccessCheck->setCommitCallback(onCommitPublicAccess, this);
     mGroupAccessCheck = getChild<LLUICtrl>("GroupCheck");
     mGroupAccessCheck->setCommitCallback(onCommitGroupCheck, this);
+    // <FS> LL-6879: each of these three gets its own callback. All three lines named the group check box, so the pass price and hours were only saved when something else was changed (and
+    // onCommitGroupCheck above was replaced)
     mTemporaryPassCombo = getChild<LLComboBox>("pass_combo");
-    mGroupAccessCheck->setCommitCallback(onCommitAny, this);
+    mTemporaryPassCombo->setCommitCallback(onCommitAny, this);
     mTemporaryPassPriceSpin = getChild<LLUICtrl>("PriceSpin");
-    mGroupAccessCheck->setCommitCallback(onCommitAny, this);
+    mTemporaryPassPriceSpin->setCommitCallback(onCommitAny, this);
     mTemporaryPassHourSpin = getChild<LLUICtrl>("HoursSpin");
-    mGroupAccessCheck->setCommitCallback(onCommitAny, this);
+    mTemporaryPassHourSpin->setCommitCallback(onCommitAny, this);
+    // </FS>
 
     mAllowText = getChild<LLUICtrl>("AllowedText");
     mBanText = getChild<LLUICtrl>("BanCheck");
