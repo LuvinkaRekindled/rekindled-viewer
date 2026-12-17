@@ -108,6 +108,20 @@ LLKeyboardSDL::LLKeyboardSDL()
         mInvTranslateKeyMap[iter->second] = iter->first;
     }
 
+    // <FS> FIRE-36450: the keypad's numbers (NumLock on) are the same keys as the number row, as on Windows. They were in no table that is read, so their key presses were dropped: no Ctrl+keypad, no
+    // bindings. Added after the inverse map is built, so that a number still translates back to the number row
+    mTranslateKeyMap[SDLK_KP_0] = '0';
+    mTranslateKeyMap[SDLK_KP_1] = '1';
+    mTranslateKeyMap[SDLK_KP_2] = '2';
+    mTranslateKeyMap[SDLK_KP_3] = '3';
+    mTranslateKeyMap[SDLK_KP_4] = '4';
+    mTranslateKeyMap[SDLK_KP_5] = '5';
+    mTranslateKeyMap[SDLK_KP_6] = '6';
+    mTranslateKeyMap[SDLK_KP_7] = '7';
+    mTranslateKeyMap[SDLK_KP_8] = '8';
+    mTranslateKeyMap[SDLK_KP_9] = '9';
+    // </FS>
+
     // numpad map
     mTranslateNumpadMap[SDLK_KP_0] = KEY_PAD_INS;
     mTranslateNumpadMap[SDLK_KP_1] = KEY_PAD_END;
@@ -194,6 +208,7 @@ static U32 adjustNativekeyFromUnhandledMask(const U32 key, const U32 mask)
             case SDLK_KP_2: rtn = SDLK_DOWN; break;
             case SDLK_KP_3: rtn = SDLK_PAGEDOWN; break;
             case SDLK_KP_4: rtn = SDLK_LEFT; break;
+            case SDLK_KP_5: rtn = SDLK_CLEAR; break;      // <FS> FIRE-36450: with NumLock off it is no "5" (nothing is bound to CLEAR, as on Windows) </FS>
             case SDLK_KP_6: rtn = SDLK_RIGHT; break;
             case SDLK_KP_7: rtn = SDLK_HOME; break;
             case SDLK_KP_8: rtn = SDLK_UP; break;
