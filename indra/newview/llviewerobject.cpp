@@ -1612,8 +1612,11 @@ U32 LLViewerObject::processUpdateMessage(LLMessageSystem *mesgsys,
                     else
                     {   // Extract number of prims
                         U8 generic_data[GENERIC_DATA_BUFFER_SIZE];
+                        // <FS> a longer field is cut to the buffer (the rest is ignored, see above). The size argument is the size the field must have, or 0 for any: with min(data_size, 16) there,
+                        // every field longer than 16 bytes was fatal ("variable Data is size 16128 but copying into buffer of size 16", the crash in crowded places, FIRE-37011)
                         mesgsys->getBinaryDataFast(_PREHASH_ObjectData, _PREHASH_Data,
-                            &generic_data[0], llmin(data_size, GENERIC_DATA_BUFFER_SIZE), block_num);
+                            &generic_data[0], 0, block_num, GENERIC_DATA_BUFFER_SIZE);
+                        // </FS>
                         // This is sample code to extract the number of prims
                         //    Future viewers should use it for their own purposes
                         if (!isAvatar())
