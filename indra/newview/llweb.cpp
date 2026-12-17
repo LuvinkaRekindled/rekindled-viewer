@@ -249,7 +249,9 @@ bool LLWeb::useExternalBrowser(const std::string &url)
 
         // <FS:Ansariel> FIRE-20796: Grid check status page ignores opening SL links in internal browser setting
         //boost::regex pattern = boost::regex("\\b(lindenlab.com|secondlife.com|secondlife.io)$", boost::regex::perl|boost::regex::icase);
-        boost::regex pattern = boost::regex("\\b(lindenlab.com|secondlife.com|secondlife.io|secondlifegrid.net|secondlife-status.statuspage.io)$", boost::regex::perl|boost::regex::icase);
+        // <FS> LL-6729: the whole name or a subdomain of it. "\b" also matched after a hyphen (evil-secondlife.com passed as ours), and the dots matched any character
+        boost::regex pattern = boost::regex("(^|\\.)(lindenlab\\.com|secondlife\\.com|secondlife\\.io|secondlifegrid\\.net|secondlife-status\\.statuspage\\.io)$", boost::regex::perl|boost::regex::icase);
+        // </FS>
         // </FS:Ansariel>
         boost::match_results<std::string::const_iterator> matches;
         return !(ll_regex_search(uri_string, matches, pattern));
