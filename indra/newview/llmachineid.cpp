@@ -111,7 +111,8 @@ void LLWMIMethods::initCOMObjects()
         NULL                         // Reserved
     );
 
-    if (FAILED(mHR))
+    // <FS> FIRE-37117: RPC_E_TOO_LATE says COM security is set already (the ATOK input method does it in every program it is loaded into): carry on, or there is no machine id and saved logins cannot be read </FS>
+    if (FAILED(mHR) && mHR != RPC_E_TOO_LATE)
     {
         LL_WARNS("AppInit") << "Failed to initialize security. Error code = 0x" << std::hex << mHR << LL_ENDL;
         CoUninitialize();
