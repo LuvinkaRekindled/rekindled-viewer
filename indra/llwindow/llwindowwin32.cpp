@@ -4339,10 +4339,14 @@ void LLWindowWin32::handleCompositionMessage(const LLImeCompositionSnapshot& sna
 
     if (needs_update)
     {
-        if (preedit_string.length() != 0 || result_string.length() != 0)
+        // <FS> also when both are empty and there is a preedit: its last character deleted (Backspace, Esc) stayed in the text. Not without one: resetPreedit() then deletes the selection
+        S32 shown_position = 0, shown_length = 0;
+        mPreeditor->getPreeditRange(&shown_position, &shown_length);
+        if (preedit_string.length() != 0 || result_string.length() != 0 || shown_length > 0)
         {
             mPreeditor->resetPreedit();
         }
+        // </FS>
 
         if (result_string.length() > 0)
         {
