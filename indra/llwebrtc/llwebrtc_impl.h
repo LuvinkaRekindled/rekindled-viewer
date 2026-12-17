@@ -435,7 +435,7 @@ public:
     float GetMicrophoneEnergy() { return audio_transport_.GetMicrophoneEnergy(); }
     void SetTuningMicGain(float gain) { audio_transport_.SetGain(gain); }
 
-    void  SetTuning(bool tuning, bool mute);
+    void  SetTuning(bool tuning, bool mute, bool voice_enabled);
 
 protected:
     ~LLWebRTCAudioDeviceModule() override = default;

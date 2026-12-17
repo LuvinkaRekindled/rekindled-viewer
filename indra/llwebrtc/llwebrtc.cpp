@@ -274,7 +274,7 @@ void LLCustomProcessor::Process(webrtc::AudioBuffer *audio)
 // LLWebRTCImpl implementation
 //
 
-void LLWebRTCAudioDeviceModule::SetTuning(bool tuning, bool mute)
+void LLWebRTCAudioDeviceModule::SetTuning(bool tuning, bool mute, bool voice_enabled)
 {
     tuning_ = tuning;
     if (tuning)
@@ -283,9 +283,14 @@ void LLWebRTCAudioDeviceModule::SetTuning(bool tuning, bool mute)
         // session-long) so the mic-level meter works, and stop rendering the
         // call while tuning.  The recording calls are no-ops if capture is
         // already active, so this won't cold-start it.
-        inner_->InitMicrophone();
-        inner_->InitRecording();
-        inner_->StartRecording();
+        // <FS> FIRE-34473: not with voice off. Opening the audio device settings opened the microphone and left it open; the level meter is not drawn with voice off anyway
+        if (voice_enabled)
+        {
+            inner_->InitMicrophone();
+            inner_->InitRecording();
+            inner_->StartRecording();
+        }
+        // </FS>
         StopPlayout(); // <FS> Rekindled: stops whichever playout is in use
     }
     // On exit, capture is deliberately left running (mute is handled by gain,
@@ -1239,7 +1244,7 @@ void LLWebRTCImpl::setTuningMode(bool enable)
     mWorkerThread->PostTask(
         [this]
         {
-            mDeviceModule->SetTuning(mTuningMode, mMute);
+            mDeviceModule->SetTuning(mTuningMode, mMute, mVoiceEnabled);
             if (!mTuningMode)
             {
                 // Restore playout after tuning, gated on there being a
