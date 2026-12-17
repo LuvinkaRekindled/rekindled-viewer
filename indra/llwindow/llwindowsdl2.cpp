@@ -2615,6 +2615,51 @@ std::vector<std::string> LLWindowSDL::getDynamicFallbackFontList()
         FcFontSetDestroy (fs);
     }
 
+    // <FS> Japanese, Chinese and Korean past the limit above. The list is ordered for the user's language, so on a system with many fonts (noto-fonts has one per script) the Asian ones came after the
+    // limit and their characters showed as boxes with the fonts installed (FIRE-31673). For each, the font the system would use for it is asked for by a sample character, and added if not there yet
+    struct Sample
+    {
+        const char* mLang;
+        FcChar32    mChar;
+    };
+    for (const Sample& sample : { Sample{ "ja", 0x65E5 }, Sample{ "zh-cn", 0x8BED }, Sample{ "zh-tw", 0x8A9E }, Sample{ "ko", 0xD55C } })
+    {
+        FcPattern* pattern = FcPatternCreate();
+        FcCharSet* wanted = FcCharSetCreate();
+        FcCharSetAddChar(wanted, sample.mChar);
+        FcPatternAddCharSet(pattern, FC_CHARSET, wanted);
+        FcPatternAddString(pattern, FC_LANG, (const FcChar8*)sample.mLang);
+        FcPatternAddBool(pattern, FC_SCALABLE, FcTrue);
+        FcConfigSubstitute(NULL, pattern, FcMatchPattern);
+        FcDefaultSubstitute(pattern);
+
+        FcResult result;
+        if (FcPattern* match = FcFontMatch(NULL, pattern, &result))
+        {
+            // (a match always comes back: only one that has the character is taken)
+            FcCharSet* has = NULL;
+            FcChar8* filename = NULL;
+            if (FcResultMatch == FcPatternGetCharSet(match, FC_CHARSET, 0, &has) && FcCharSetHasChar(has, sample.mChar)
+                && FcResultMatch == FcPatternGetString(match, FC_FILE, 0, &filename) && filename)
+            {
+                const std::string file((const char*)filename);
+                if (std::find(rtns.begin(), rtns.end(), file) == rtns.end())
+                {
+                    rtns.push_back(file);
+                    LL_INFOS() << "Added a font for " << sample.mLang << ": " << file << LL_ENDL;
+                }
+            }
+            else
+            {
+                LL_INFOS() << "No installed font for " << sample.mLang << " text" << LL_ENDL;
+            }
+            FcPatternDestroy(match);
+        }
+        FcCharSetDestroy(wanted);
+        FcPatternDestroy(pattern);
+    }
+    // </FS>
+
     LL_DEBUGS() << "Using font list: " << LL_ENDL;
     for (std::vector<std::string>::iterator it = rtns.begin();
          it != rtns.end();
