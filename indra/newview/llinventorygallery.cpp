@@ -1774,6 +1774,26 @@ void LLInventoryGallery::paste()
         return;
     }
 
+    // <FS> FIRE-36118: nothing is pasted if a destination is a folder on the clipboard, or inside one (the first destination moves and the next ones copy: the folders end up copied into each other).
+    // The destinations are the selected folders, and the shown folder when nothing or anything else is selected. Refused before anything is done, so cut folders stay cut
+    bool into_shown_folder = mSelectedItemIDs.empty();
+    for (const LLUUID& dest : mSelectedItemIDs)
+    {
+        if (!gInventory.getCategory(dest))
+        {
+            into_shown_folder = true;
+        }
+        else if (is_in_clipboard_folder(dest))
+        {
+            return;
+        }
+    }
+    if (into_shown_folder && is_in_clipboard_folder(mFolderID))
+    {
+        return;
+    }
+    // </FS>
+
     bool is_cut_mode = LLClipboard::instance().isCutMode();
     std::vector<LLUUID> objects;
     LLClipboard::instance().pasteFromClipboard(objects);

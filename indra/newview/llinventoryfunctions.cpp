@@ -506,6 +506,22 @@ void copy_inventory_category(LLInventoryModel* model,
     gInventory.createNewCategory(parent_id, LLFolderType::FT_NONE, cat->getName(), func, cat->getThumbnailUUID());
 }
 
+// <FS> see the header
+bool is_in_clipboard_folder(const LLUUID& folder_id)
+{
+    std::vector<LLUUID> objects;
+    LLClipboard::instance().pasteFromClipboard(objects);
+    for (const LLUUID& id : objects)
+    {
+        if (gInventory.getCategory(id) && (folder_id == id || gInventory.isObjectDescendentOf(folder_id, id)))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+// </FS>
+
 void copy_cb(const LLUUID& dest_folder, const LLUUID& root_id)
 {
     // Decrement the count in root_id since that one item won't be copied over

@@ -93,6 +93,10 @@ void copy_inventory_category(LLInventoryModel* model, LLViewerInventoryCategory*
 
 void copy_inventory_category_content(const LLUUID& new_cat_uuid, LLInventoryModel* model, LLViewerInventoryCategory* cat, const LLUUID& root_copy_id, bool move_no_copy_items);
 
+// <FS> true when the folder is on the clipboard itself, or inside a folder that is: pasting there would put a folder into itself (FIRE-36118)
+bool is_in_clipboard_folder(const LLUUID& folder_id);
+// </FS>
+
 // Generates a string containing the path to the object specified by id (not including the object name).
 void append_path(const LLUUID& id, std::string& path);
 

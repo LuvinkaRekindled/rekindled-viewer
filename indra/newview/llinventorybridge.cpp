@@ -2911,6 +2911,14 @@ bool LLFolderBridge::isClipboardPasteable() const
     if ( ! LLInvFVBridge::isClipboardPasteable() )
         return false;
 
+    // <FS> FIRE-36118: not into a folder that is on the clipboard, or inside one. Folders cut and pasted while still selected are each a paste target: the first takes the others and turns the clipboard
+    // from "cut" into "copy", and the next ones then copy the folders into each other without end
+    if (is_in_clipboard_folder(mUUID))
+    {
+        return false;
+    }
+    // </FS>
+
     // Don't allow pasting duplicates to the Calling Card/Friends subfolders, see bug EXT-1599
     if ( LLFriendCardsManager::instance().isCategoryInFriendFolder( getCategory() ) )
     {
