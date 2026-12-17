@@ -35,6 +35,7 @@
 #include <llmodelloader.h>
 #include "llvoavatarself.h"
 #include <lldaeloader.h> // for preProcessDAE
+#include "lluri.h"
 #include <llerror.h>
 
 /* dae headers*/
@@ -60,16 +61,25 @@ LLLocalMeshImportDAE::loadFile_return LLLocalMeshImportDAE::loadFile(const std::
     daeDatabase* collada_db             = nullptr;
     setLod(lod);
 
+    // <FS> FIRE-33787: Collada takes a URI, with spaces and non-ASCII escaped, as the mesh upload does (lldaeloader.cpp). The same string names the document below
+    const char* allowed =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        "abcdefghijklmnopqrstuvwxyz"
+        "0123456789"
+        "%-._~:\"|\\/";
+    const std::string uri_filename = LLURI::escape(filename, allowed);
+    // </FS>
+
     // open file and check if opened
     if (gSavedSettings.getBOOL("ImporterPreprocessDAE"))
     {
         LL_DEBUGS("LocalMesh") << "Performing dae preprocessing" << LL_ENDL;
-        collada_dom = collada_core.openFromMemory(filename, LLDAELoader::preprocessDAE(filename).c_str());
+        collada_dom = collada_core.openFromMemory(uri_filename, LLDAELoader::preprocessDAE(filename).c_str());
     }
     else
     {
         LL_INFOS() << "Skipping dae preprocessing" << LL_ENDL;
-        collada_dom = collada_core.open(filename);
+        collada_dom = collada_core.open(uri_filename);
     }
 
     if (!collada_dom)
@@ -78,7 +88,7 @@ LLLocalMeshImportDAE::loadFile_return LLLocalMeshImportDAE::loadFile(const std::
         return loadFile_return(false, mLoadingLog);
     }
 
-    collada_document = collada_core.getDoc(filename);
+    collada_document = collada_core.getDoc(uri_filename);
     if (!collada_document)
     {
         pushLog("DAE Importer", "Collada file contained no collada document.");

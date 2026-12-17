@@ -467,6 +467,26 @@ bool LLLocalMeshObject::getIsRiggedObject() const
 }
 
 
+// <FS> FIRE-33787: file names here are UTF-8. On Windows boost reads a std::string as the ANSI code page, so a folder with Japanese or accented letters was "not found"
+static boost::filesystem::path rk_path(const std::string& name)
+{
+#if LL_WINDOWS
+    return boost::filesystem::path(ll_convert<std::wstring>(name));
+#else
+    return boost::filesystem::path(name);
+#endif
+}
+
+static std::string rk_name(const boost::filesystem::path& path)
+{
+#if LL_WINDOWS
+    return ll_convert<std::string>(path.wstring());
+#else
+    return path.string();
+#endif
+}
+// </FS>
+
 /*==========================================*/
 /*  LLLocalMeshFile:  Single Unit           */
 /*  owns filenames [main and lods]          */
@@ -492,14 +512,14 @@ LLLocalMeshFile::LLLocalMeshFile(const std::string& filename, bool try_lods)
     mLoadedObjectList.clear();
     mSavedObjectBindings.clear();
 
-    mShortName = std::string(boost::filesystem::path(filename).stem().string());
+    mShortName = rk_name(rk_path(filename).stem());
     std::string stripSuffix(std::string);
     auto base_lod_filename {stripSuffix(mShortName)};
     pushLog("LLLocalMeshFile", "Initializing with base filename: " + base_lod_filename);
 
     // check if main filename exists, just in case
     boost::system::error_code ec;
-    if (!boost::filesystem::exists(filename, ec) || ec.failed())
+    if (!boost::filesystem::exists(rk_path(filename), ec) || ec.failed())
     {
         // filename provided doesn't exist, just stop.
         mLocalMeshFileStatus = LLLocalMeshFileStatus::STATUS_ERROR;
@@ -511,8 +531,8 @@ LLLocalMeshFile::LLLocalMeshFile(const std::string& filename, bool try_lods)
     mFilenames[LOCAL_LOD_HIGH] = filename;
 
     // check if we have a valid extension, can't switch with string can we?
-    auto path = boost::filesystem::path(filename);
-    if (std::string exten_str = path.extension().string(); boost::iequals(exten_str, ".dae"))
+    auto path = rk_path(filename);
+    if (std::string exten_str = rk_name(path.extension()); boost::iequals(exten_str, ".dae"))
     {
         mExtension = LLLocalMeshFileExtension::EXTEN_DAE;
         pushLog("LLLocalMeshFile", "Extension found: COLLADA");
@@ -886,7 +906,7 @@ void LLLocalMeshFile::discoverLodFilenames(const std::array<std::string, LOCAL_N
         return;
     }
 
-    const auto high_path = boost::filesystem::path(seed_filenames[LOCAL_LOD_HIGH]);
+    const auto high_path = rk_path(seed_filenames[LOCAL_LOD_HIGH]);
     const auto filepath = high_path.parent_path();
     const auto extension = high_path.extension();
 
@@ -894,12 +914,12 @@ void LLLocalMeshFile::discoverLodFilenames(const std::array<std::string, LOCAL_N
     for (S32 lod_iter = LOCAL_LOD_LOWEST; lod_iter < LOCAL_LOD_HIGH; ++lod_iter)
     {
         const auto lod_suffix = getLodSuffix(lod_iter);
-        const auto current_lod_filename = filepath / (mShortName + lod_suffix + extension.string());
+        const auto current_lod_filename = filepath / rk_path(mShortName + lod_suffix + rk_name(extension));
 
         boost::system::error_code ec;
         if (boost::filesystem::exists(current_lod_filename, ec) && !ec.failed())
         {
-            discovered_filenames[lod_iter] = current_lod_filename.string();
+            discovered_filenames[lod_iter] = rk_name(current_lod_filename);
         }
         else
         {
