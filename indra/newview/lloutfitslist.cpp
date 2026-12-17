@@ -792,6 +792,14 @@ void LLOutfitsList::onRefreshComplete(LLUICtrl* ctrl, LLOutfitAccordionCtrlTab* 
     {
         applyFilterToTab(tab->getFolderID(), tab, getFilterSubString());
     }
+    // <FS> FIRE-34199: the first report of a list comes before its rows do, and the tab was hidden for having no match and not looked at again (search text typed before the outfit list was built).
+    // Looked at again once matching rows are there; only a hidden tab, since applying the filter clears the tab's selection
+    else if (!tab->getVisible() && list->hasMatchedItems())
+    {
+        applyFilterToTab(tab->getFolderID(), tab, getFilterSubString());
+        arrange();
+    }
+    // </FS>
 }
 
 // virtual
