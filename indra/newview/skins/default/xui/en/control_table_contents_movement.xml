@@ -166,6 +166,17 @@
          value="Toggle Run" />
     </rows>
     <rows
+     name="toggle_auto_walk"
+     value="toggle_auto_walk">
+        <columns
+         column="lst_action"
+         font="SansSerif"
+         halign="left"
+         name="lst_action"
+         tool_tip="Tap once to walk forward, twice quickly to run. Tap again or press forward or back to stop"
+         value="Auto-walk (tap to start/stop)" />
+    </rows>
+    <rows
      name="toggle_fly"
      value="toggle_fly">
         <columns

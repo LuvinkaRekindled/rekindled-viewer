@@ -788,6 +788,69 @@ void LLAgent::moveAt(S32 direction, bool reset)
     }
 }
 
+// <RK> Tap to walk (FIRE-36966)
+void LLAgent::toggleAutoWalk()
+{
+    if (mAutoWalk)
+    {
+        stopAutoWalk();
+    }
+    else
+    {
+        mAutoWalk = true;
+        mAutoWalkStarting = true;
+    }
+}
+
+void LLAgent::runAutoWalk()
+{
+    mAutoWalkRun = true;
+    mDoubleTapRunMode = DOUBLETAP_NONE;     // so letting go of an earlier walk key does not end the run
+    setTempRun();
+}
+
+void LLAgent::stopAutoWalk()
+{
+    mAutoWalk = false;
+    if (mAutoWalkRun)
+    {
+        mAutoWalkRun = false;
+        clearTempRun();
+    }
+}
+
+void LLAgent::updateAutoWalk()
+{
+    if (!mAutoWalk)
+    {
+        return;
+    }
+
+    // Forward or back from anywhere else (keys, move buttons, joystick, both mouse buttons) ends it.
+    // A key still held from before the tap does not count, only one that goes down afterwards.
+    const bool other_input = (getControlFlags() & (AGENT_CONTROL_AT_POS | AGENT_CONTROL_AT_NEG |
+                                                   AGENT_CONTROL_NUDGE_AT_POS | AGENT_CONTROL_NUDGE_AT_NEG)) != 0;
+    const bool new_input = other_input && !mAutoWalkOtherInput && !mAutoWalkStarting;
+    mAutoWalkOtherInput = other_input;
+
+    if (new_input || mAutoPilot || mMovementKeysLocked || getTeleportState() != TELEPORT_NONE
+        || (getControlFlags() & AGENT_CONTROL_SIT_ON_GROUND)
+        || !isAgentAvatarValid() || gAgentAvatarp->isSitting()
+        || gAgentCamera.cameraCustomizeAvatar())
+    {
+        stopAutoWalk();
+        return;
+    }
+
+    if (!other_input)
+    {
+        // The camera goes back behind the avatar once, then it is free to look around
+        moveAt(1, mAutoWalkStarting);
+    }
+    mAutoWalkStarting = false;
+}
+// </RK>
+
 //-----------------------------------------------------------------------------
 // moveAtNudge()
 //-----------------------------------------------------------------------------

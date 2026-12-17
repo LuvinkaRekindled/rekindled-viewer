@@ -645,6 +645,14 @@ public:
     bool            isMovementLocked() const                { return mMovementKeysLocked; }
     void            setMovementLocked(bool set_locked)  { mMovementKeysLocked = set_locked; }
 
+    // <RK> Tap to walk (FIRE-36966): walks forward until tapped again or other forward or back input arrives
+    void            toggleAutoWalk();
+    bool            isAutoWalking() const               { return mAutoWalk; }
+    void            runAutoWalk();                      // a double tap: run until the walk stops
+    void            stopAutoWalk();
+    void            updateAutoWalk();                   // once a frame, before the agent update is sent
+    // </RK>
+
     //--------------------------------------------------------------------
     // Move the avatar's frame
     //--------------------------------------------------------------------
@@ -699,6 +707,12 @@ private:
     void*           mAutoPilotCallbackData;
     LLUUID          mLeaderID;
     bool            mMovementKeysLocked;
+    // <RK> Tap to walk
+    bool            mAutoWalk = false;
+    bool            mAutoWalkRun = false;           // running because of a double tap
+    bool            mAutoWalkStarting = false;      // tapped, not yet walked
+    bool            mAutoWalkOtherInput = false;    // forward or back came from elsewhere last frame
+    // </RK>
 
 /**                    Movement
  **                                                                            **

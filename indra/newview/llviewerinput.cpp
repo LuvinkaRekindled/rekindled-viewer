@@ -699,8 +699,30 @@ bool stop_moving( EKeystate s )
 
     // cancel autopilot
     gAgent.stopAutoPilot();
+    gAgent.stopAutoWalk(); // <RK/> Tap to walk
     return true;
 }
+
+// <RK> Tap to walk (FIRE-36966)
+bool toggle_auto_walk(EKeystate s)
+{
+    if (KEYSTATE_DOWN != s) return true;
+
+    // A second tap right after the first runs instead of stopping, as double-tapping a walk key does
+    static LLCachedControl<bool> double_tap_run(gSavedSettings, "AllowTapTapHoldRun");
+    static LLFrameTimer tap_timer;
+    if (double_tap_run && gAgent.isAutoWalking() && !gAgent.getRunning() && tap_timer.getElapsedTimeF32() < NUDGE_TIME)
+    {
+        gAgent.runAutoWalk();
+    }
+    else
+    {
+        gAgent.toggleAutoWalk();
+        tap_timer.reset();
+    }
+    return true;
+}
+// </RK>
 
 bool start_chat( EKeystate s )
 {
@@ -1090,6 +1112,7 @@ REGISTER_KEYBOARD_ACTION("run_backward", run_backward);
 REGISTER_KEYBOARD_ACTION("run_left", run_left);
 REGISTER_KEYBOARD_ACTION("run_right", run_right);
 REGISTER_KEYBOARD_ACTION("toggle_run", toggle_run);
+REGISTER_KEYBOARD_ACTION("toggle_auto_walk", toggle_auto_walk); // <RK/>
 REGISTER_KEYBOARD_ACTION("toggle_sit", toggle_sit);
 REGISTER_KEYBOARD_ACTION("toggle_pause_media", toggle_pause_media);
 REGISTER_KEYBOARD_ACTION("toggle_enable_media", toggle_enable_media);

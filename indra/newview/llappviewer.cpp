@@ -6357,6 +6357,8 @@ void LLAppViewer::idle()
             gAgent.autoPilot(&yaw);
         }
 
+        gAgent.updateAutoWalk();    // <RK/> Tap to walk
+
         { RK_CPU_ZONE("idle: send_agent_update"); send_agent_update(false); }
 
         // After calling send_agent_update() in the mainloop we always clear
