@@ -114,6 +114,10 @@
      Microphone toggle:
     </panel.string>
     <panel.string
+     name="textFSMicToggleOff">
+     Microphone off (own sound):
+    </panel.string>
+    <panel.string
      name="textFSMoneyChangeDown">
      Money balance decrease:
     </panel.string>

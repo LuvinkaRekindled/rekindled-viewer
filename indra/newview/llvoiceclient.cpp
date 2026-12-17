@@ -843,6 +843,14 @@ bool LLVoiceClient::getPTTIsToggle()
     return mPTTIsToggle;
 }
 
+// <RK> The microphone turning off can have its own sound (FIRE-35480)
+void make_mic_ui_sound(bool mic_on)
+{
+    static LLCachedControl<bool> own_off_sound(gSavedSettings, "PlayModeUISndMicToggleOff", false);
+    make_ui_sound(!mic_on && own_off_sound ? "UISndMicToggleOff" : "UISndMicToggle");
+}
+// </RK>
+
 void LLVoiceClient::inputUserControlState(bool down)
 {
     if(mPTTIsToggle)
@@ -855,14 +863,14 @@ void LLVoiceClient::inputUserControlState(bool down)
     else // set open-mic state as an absolute
     {
         setUserPTTState(down);
-        make_ui_sound("UISndMicToggle"); // <FS:PP> FIRE-33249 Mic toggle
+        make_mic_ui_sound(down); // <FS:PP> FIRE-33249 Mic toggle
     }
 }
 
 void LLVoiceClient::toggleUserPTTState(void)
 {
     setUserPTTState(!getUserPTTState());
-    make_ui_sound("UISndMicToggle"); // <FS:PP> FIRE-33249 Mic toggle
+    make_mic_ui_sound(getUserPTTState()); // <FS:PP> FIRE-33249 Mic toggle
 }
 
 

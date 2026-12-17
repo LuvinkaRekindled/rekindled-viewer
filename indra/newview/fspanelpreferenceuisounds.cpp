@@ -188,6 +188,7 @@ void FSPanelPreferenceUISounds::buildList()
             makeEntry("UISndFootsteps"),
             makeEntry("UISndTrackerBeacon"),
             makeEntry("UISndMicToggle"),
+            makeEntry("UISndMicToggleOff"), // <RK/> FIRE-35480
             makeEntry("UISndRestart"),
             makeEntry("UISndRestartOpenSim"),
         };

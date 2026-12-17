@@ -368,6 +368,9 @@ typedef enum e_voice_power_level
 } EVoicePowerLevel;
 // </FS:Ansariel> Centralized voice power level
 
+// <RK/> Plays the sound for the microphone turning on or off
+void make_mic_ui_sound(bool mic_on);
+
 class LLVoiceClient: public LLParamSingleton<LLVoiceClient>
 {
     LLSINGLETON(LLVoiceClient, LLPumpIO *pump);
