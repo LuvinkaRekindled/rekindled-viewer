@@ -2917,8 +2917,17 @@ LRESULT CALLBACK LLWindowWin32::mainWindowProc(HWND h_wnd, UINT u_msg, WPARAM w_
                         }
                         else
                         {
-                            window_imp->mRawMouseDelta.mX += (S32)round((F32)raw->data.mouse.lLastX * (F32)speed / DEFAULT_SPEED);
-                            window_imp->mRawMouseDelta.mY -= (S32)round((F32)raw->data.mouse.lLastY * (F32)speed / DEFAULT_SPEED);
+                            // <FS> FIRE-32106: what does not make a whole count is kept for the next move. Each move was rounded by itself, so at a pointer speed of 4 or less a slow mouse (one count a move)
+                            // was rounded to nothing every time and did not turn the camera
+                            static F32 rest_x = 0.f;
+                            static F32 rest_y = 0.f;
+                            const F32 x = (F32)raw->data.mouse.lLastX * (F32)speed / DEFAULT_SPEED + rest_x;
+                            const F32 y = (F32)raw->data.mouse.lLastY * (F32)speed / DEFAULT_SPEED + rest_y;
+                            rest_x = x - (F32)(S32)x;
+                            rest_y = y - (F32)(S32)y;
+                            window_imp->mRawMouseDelta.mX += (S32)x;
+                            window_imp->mRawMouseDelta.mY -= (S32)y;
+                            // </FS>
                         }
                         window_imp->mAbsoluteCursorPosition = false;
                     }
