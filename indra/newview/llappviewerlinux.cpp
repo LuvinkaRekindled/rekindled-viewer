@@ -301,7 +301,12 @@ static void DoMethodeCall (GDBusConnection       *connection,
     const gchar *slurl;
 
     g_variant_get (parameters, "(&s)", &slurl);
-    dispatchSLURL(slurl);
+    // <FS> LL-6536: answer the call, before the link is acted on. The caller takes an answer as "a viewer has it" and quits; unanswered, it waited for its time-out.
+    // The link is copied first: the parameters go with the invocation that the answer ends
+    const std::string url = slurl;
+    g_dbus_method_invocation_return_value(invocation, nullptr);
+    dispatchSLURL(url.c_str());
+    // </FS>
 }
 
 GDBusNodeInfo *gBusNodeInfo = nullptr;
@@ -386,19 +391,29 @@ bool LLAppViewerLinux::sendURLToOtherInstance(const std::string& url)
         return false;
     }
 
+    GError* error = nullptr;
     auto pRes  = g_dbus_proxy_call_sync(pProxy,
                                         "GoSLURL",
                                         pArgs,
                                         G_DBUS_CALL_FLAGS_NONE,
-                                        -1, nullptr, nullptr);
+                                        -1, nullptr, &error);
 
-
+    // <FS> LL-6536: true only when a viewer took the link; this one quits on true. It was true always, so with no viewer running a clicked link started one that quit at once.
+    // A time-out counts as taken: a viewer without the answer above (an older one) gets the link and says nothing
+    bool taken = pRes != nullptr;
+    if (error)
+    {
+        taken = g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT) || g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_NO_REPLY);
+        LL_INFOS() << "Link hand-over to another viewer: " << error->message << LL_ENDL;
+        g_error_free(error);
+    }
+    // </FS>
 
     if( pRes )
         g_variant_unref( pRes );
     g_object_unref( pProxy );
     g_object_unref( pBus );
-    return true;
+    return taken;
 }
 
 #else // LL_GLIB
