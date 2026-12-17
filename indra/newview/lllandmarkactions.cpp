@@ -347,6 +347,11 @@ void LLLandmarkActions::getSLURLfromPosGlobalAndLocal(const LLVector3d& global_p
     tmp_global_pos.mdV[VX] -= region_pos.mV[VX];
     tmp_global_pos.mdV[VY] -= region_pos.mV[VY];
     tmp_global_pos.mdV[VZ] -= region_pos.mV[VZ];
+    // <FS> FIRE-36983: this is the region's corner, a whole number of metres. A landmark's global position is added up in single precision (lllandmark.cpp), so it can come out a centimetre short, and the
+    // truncation below then names the region to the west or south
+    tmp_global_pos.mdV[VX] = floor(tmp_global_pos.mdV[VX] + 0.5);
+    tmp_global_pos.mdV[VY] = floor(tmp_global_pos.mdV[VY] + 0.5);
+    // </FS>
 
     bool gotSimName = LLWorldMap::getInstance()->simNameFromPosGlobal(tmp_global_pos, sim_name);
     if (gotSimName)
