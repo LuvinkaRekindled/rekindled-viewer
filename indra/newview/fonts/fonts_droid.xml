@@ -15,6 +15,7 @@
       <file load_collection="true">Cambria.ttc</file>
       <file>malgun.ttf</file>
       <file>micross.ttf</file>
+      <file>seguihis.ttf</file>   <!-- <FS> FIRE-19513: ancient scripts (hieroglyphs, Gothic), boxes without it </FS> -->
     </os>
     <os name="Mac">
       <file>ヒラギノ角ゴシック W3.ttc</file>
