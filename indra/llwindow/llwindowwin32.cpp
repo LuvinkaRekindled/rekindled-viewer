@@ -886,6 +886,7 @@ LLWindowWin32::LLWindowWin32(LLWindowCallbacks* callbacks,
     // Initialize (boot strap) the Language text input management,
     // based on the system's (or user's) default settings.
     allowLanguageTextInput(NULL, false);
+    mTextInputPossible = true;      // <FS> FIRE-32743: a new window has its input method hooked up </FS>
     updateWindowTheme();
     setCustomIcon();
 }
@@ -3776,6 +3777,7 @@ void LLWindowWin32::allowLanguageTextInput(LLPreeditor *preeditor, bool b)
 
     if (sLanguageTextInputAllowed)
     {
+        setTextInputPossible(true);      // <FS> FIRE-32743: hooked up again first, or the status restored below would go nowhere </FS>
         mWindowThread->post([=]()
         {
             // Allowing: Restore the previous IME status, so that the user has a feeling that the previous
@@ -3817,6 +3819,30 @@ void LLWindowWin32::allowLanguageTextInput(LLPreeditor *preeditor, bool b)
         });
     }
 }
+
+// <FS> FIRE-32743: the input method was only turned off as a text box lost the keyboard. Turned on afterwards (in the world, or carried in from another program) it took every key and the avatar
+// could not be moved. While nothing has the keyboard the window now has no input context at all, so it cannot be turned on there; the default one comes back, as it was, with the focus
+void LLWindowWin32::setTextInputPossible(bool possible)
+{
+    if (possible == mTextInputPossible || !LLWinImm::isAvailable())
+    {
+        return;
+    }
+    mTextInputPossible = possible;
+    mWindowThread->post([=]()
+    {
+        // (on the thread that owns the window)
+        if (possible)
+        {
+            ImmAssociateContextEx(mWindowHandle, NULL, IACE_DEFAULT);
+        }
+        else
+        {
+            ImmAssociateContext(mWindowHandle, NULL);
+        }
+    });
+}
+// </FS>
 
 void LLWindowWin32::fillCandidateForm(const LLCoordGL& caret, const LLRect& bounds,
         CANDIDATEFORM *form)

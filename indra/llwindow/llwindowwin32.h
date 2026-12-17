@@ -118,6 +118,7 @@ public:
     void setLanguageTextInput( const LLCoordGL & pos ) override;
     void updateLanguageTextInputArea() override;
     void interruptLanguageTextInput() override;
+    void setTextInputPossible(bool possible) override;      // <FS> FIRE-32743 </FS>
     void spawnWebBrowser(const std::string& escaped_url, bool async) override;
     void openFile(const std::string& file_name) override;
 
@@ -248,6 +249,7 @@ protected:
     LLRect          mLanguageTextInputAreaGL;
 
     LLPreeditor     *mPreeditor;
+    bool            mTextInputPossible = true;      // <FS> FIRE-32743: false while the input method is unhooked from the window </FS>
 
     LLDragDropWin32* mDragDrop;
 

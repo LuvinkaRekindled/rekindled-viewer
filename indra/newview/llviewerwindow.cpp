@@ -3822,6 +3822,13 @@ void LLViewerWindow::updateUI()
 
     static std::string last_handle_msg;
 
+    // <FS> FIRE-32743: text boxes, web pages and media on an object all take the keyboard focus; with none, keys move the avatar and no input method may hold them
+    if (mWindow)
+    {
+        mWindow->setTextInputPossible(gFocusMgr.getKeyboardFocus() != NULL);
+    }
+    // </FS>
+
     // <FS:Ansariel> We don't show the hints anyway, so needless to check here
     //if (gLoggedInTime.getStarted())
     //{

@@ -184,6 +184,7 @@ public:
     virtual void setLanguageTextInput( const LLCoordGL & pos ) {};
     virtual void updateLanguageTextInputArea() {}
     virtual void interruptLanguageTextInput() {}
+    virtual void setTextInputPossible(bool possible) {}      // <FS> FIRE-32743: false while nothing has the keyboard, so that keys go to the avatar and not to an input method </FS>
     virtual void spawnWebBrowser(const std::string& escaped_url, bool async) {};
     virtual void openFile(const std::string& file_name) {};
 
