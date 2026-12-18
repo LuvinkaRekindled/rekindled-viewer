@@ -2812,7 +2812,21 @@ void buildScene(const F32* view, TextureSlotFn slot_of, TexturePrefetchFn prefet
             sj.mMode = 2;
             sj.mModel[0] = sj.mModel[5] = sj.mModel[10] = 1.f;
         }
-        job.mUpdate = !grew && !ib_changed && !force_build && b.mRefits < rebuild_after_refits && b.mAs != VK_NULL_HANDLE && sDbg.mNoRefit != 1 && sDbg.mNoRefit != 3;
+        // A refit (an update build) is only allowed over data whose state is known (Vulkan spec, vkCmdBuildAccelerationStructuresKHR, VUID 03663 / 03664 / 03768): no triangle may turn from active to inactive
+        // or back (a NaN X coordinate makes a triangle inactive: "any transition requires a full rebuild"), and every index must be what it was at the last build. The CPU can look at that only where it holds a
+        // copy of the buffers (vi.mCpu / ii.mCpu: the data check below then runs at every refit and leaves out what fails); a structure over data it cannot see is built again instead, so that no refit can
+        // hit a vertex or index that changed meaning. (A skinned copy is made by the compute pass, whose guard keeps every vertex a number: those stay refits.) 2026-12-18: the NVIDIA crash dump of a device lost named the driver's own
+        // "AS Build or Refit" routine faulting on an address that no buffer of ours holds.
+        const bool data_known = skin_copy || (check_on && vi.mCpu && ii.mCpu);
+        if (!data_known && !grew && !ib_changed && !force_build && b.mAs != VK_NULL_HANDLE && sDbg.mNoRefit != 1 && sDbg.mNoRefit != 3 && b.mRefits < rebuild_after_refits)
+        {
+            static U64 unchecked_rebuilds = 0;
+            if (++unchecked_rebuilds <= 10 || unchecked_rebuilds % 1000 == 0)
+            {
+                LL_INFOS("VkRt") << "structure of vb " << g.mKey.mVb << " ib " << g.mKey.mIb << " kind " << g.mKey.mKind << " is built again, not refitted: the CPU cannot see its vertex or index data (" << unchecked_rebuilds << " so far)" << LL_ENDL;
+            }
+        }
+        job.mUpdate = data_known && !grew && !ib_changed && !force_build && b.mRefits < rebuild_after_refits && b.mAs != VK_NULL_HANDLE && sDbg.mNoRefit != 1 && sDbg.mNoRefit != 3;
         job.mVbVersion = vi.mVersion;
         job.mIbVersion = ii.mVersion;
         std::sort(want.begin(), want.end());
