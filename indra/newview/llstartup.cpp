@@ -88,6 +88,8 @@
 #include "lluserrelations.h"
 #include "llversioninfo.h"
 #include "llviewercontrol.h"
+#include "rkspeech.h"
+#include "rkspeechchat.h"
 #include "llviewerhelp.h"
 #include "llxorcipher.h"    // saved password, MAC address
 #include "llwindow.h"
@@ -1303,6 +1305,22 @@ bool idle_startup()
 
     if (STATE_LOGIN_SHOW == LLStartUp::getStartupState())
     {
+        // <RK> Speech for screen readers: started before the first control takes focus
+        static bool sSpeechStarted = false;
+        if (!sSpeechStarted)
+        {
+            sSpeechStarted = true;
+            RKSpeech::instance().setMode(gSavedSettings.getS32("RKScreenReaderSpeech"));
+            RKSpeechChat::installLinkResolver();
+            RKSpeech::instance().setEchoMode(gSavedSettings.getS32("RKScreenReaderEcho"));
+            gSavedSettings.getControl("RKScreenReaderEcho")->getSignal()->connect(
+                [](LLControlVariable*, const LLSD& new_val, const LLSD&) { RKSpeech::instance().setEchoMode(new_val.asInteger()); });
+            RKSpeech::instance().announce();
+            gSavedSettings.getControl("RKScreenReaderSpeech")->getSignal()->connect(
+                [](LLControlVariable*, const LLSD& new_val, const LLSD&) { RKSpeech::instance().setMode(new_val.asInteger()); });
+        }
+        // </RK>
+
         LL_DEBUGS("AppInit") << "Initializing Window, show_connect_box = "
                              << show_connect_box << LL_ENDL;
 

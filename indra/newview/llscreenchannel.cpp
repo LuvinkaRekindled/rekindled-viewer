@@ -32,6 +32,7 @@
 #include "llscreenchannel.h"
 
 #include "lltoastpanel.h"
+#include "rkspeechchat.h"
 #include "llviewercontrol.h"
 #include "llviewerwindow.h"
 #include "llfloaterreg.h"
@@ -341,6 +342,7 @@ void LLScreenChannel::addToast(const LLToast::Params& p)
         }
         updateShowToastsState();
         redrawToasts();
+        RKSpeechChat::sayNotification(p.notification);  // <RK/> for a screen reader
     }
     else // store_toast
     {

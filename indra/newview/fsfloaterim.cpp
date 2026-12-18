@@ -30,6 +30,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "fsfloaterim.h"
+#include "rkspeechchat.h"
 
 #include "fschathistory.h"
 #include "fschatoptionsmenu.h"
@@ -1661,6 +1662,10 @@ void FSFloaterIM::updateMessages()
 
             static const LLStyle::Params input_append_params = LLStyle::Params();
             mChatHistory->appendMessage(chat, chat_args, input_append_params);
+            if (!is_history)
+            {
+                RKSpeechChat::sayChat(chat);    // <RK/> for a screen reader
+            }
             mLastMessageIndex = msg["index"].asInteger();
 
             // if it is a notification - next message is a notification history log, so skip it

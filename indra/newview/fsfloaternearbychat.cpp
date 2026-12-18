@@ -31,6 +31,7 @@
 #include "llviewerprecompiledheaders.h"
 
 #include "fsfloaternearbychat.h"
+#include "rkspeechchat.h"
 
 #include "chatbar_as_cmdline.h"
 #include "fschathistory.h"
@@ -301,6 +302,7 @@ void FSFloaterNearbyChat::addMessage(const LLChat& chat,bool archive,const LLSD 
     if (!chat.mMuted)
     {
         mChatHistory->appendMessage(chat, chat_args, input_append_params);
+        RKSpeechChat::sayChat(chat);    // <RK/> for a screen reader
     }
 
     if (archive)
