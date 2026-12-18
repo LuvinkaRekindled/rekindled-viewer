@@ -1107,6 +1107,22 @@ void LLOutfitGalleryItem::setOutfitWorn(bool value)
     mOutfitNameText->setReadOnlyColor((mFavorite && use_color()) ? sDefaultFavoriteColor : sDefaultTextColor);
 }
 
+// <RK> What a screen reader is told about an outfit in the gallery: its name, that it is an outfit, and its state
+std::string LLOutfitGalleryItem::speechDescription() const
+{
+    std::string text = mOutfitName + ", outfit";
+    if (mWorn)
+    {
+        text += ", worn";
+    }
+    if (mFavorite)
+    {
+        text += ", favorite";
+    }
+    return text;
+}
+// </RK>
+
 void LLOutfitGalleryItem::setSelected(bool value)
 {
     mSelected = value;

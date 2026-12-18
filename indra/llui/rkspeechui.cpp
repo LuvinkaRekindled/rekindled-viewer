@@ -23,6 +23,7 @@
 
 #include "rkspeech.h"
 
+#include "llaccordionctrltab.h"
 #include "llbutton.h"
 #include "llcheckboxctrl.h"
 #include "llcombobox.h"
@@ -33,6 +34,7 @@
 #include "llpanel.h"
 #include "llfolderview.h"
 #include "llfolderviewitem.h"
+#include "llfolderviewmodel.h"
 #include "lllineeditor.h"
 #include "llmenugl.h"
 #include "llradiogroup.h"
@@ -194,7 +196,17 @@ namespace
     {
         std::vector<std::string> parts;
         parts.push_back(trimmed(wstring_to_utf8str(item->getLabel())));
-        if (dynamic_cast<LLFolderViewFolder*>(item))
+        // what kind of thing it is: the inventory says (notecard, texture, outfit folder ...), else a folder is a folder
+        const bool is_folder = dynamic_cast<LLFolderViewFolder*>(item) != nullptr;
+        if (RKSpeechDescribable* describable = dynamic_cast<RKSpeechDescribable*>(item->getViewModelItem()))
+        {
+            parts.push_back(describable->speechDescription());
+        }
+        else if (is_folder)
+        {
+            parts.push_back("folder");
+        }
+        if (is_folder)
         {
             parts.push_back(item->isOpen() ? "expanded" : "collapsed");
         }
@@ -295,6 +307,11 @@ namespace
             return std::string();
         }
         v = wholeControl(v);
+        // a view that knows how to say what it is (an outfit in the gallery, a list row ...)
+        if (RKSpeechDescribable* describable = dynamic_cast<RKSpeechDescribable*>(v))
+        {
+            return describable->speechDescription();
+        }
 
         std::vector<std::string> parts;
         if (LLFloater* floater = dynamic_cast<LLFloater*>(v))
@@ -405,6 +422,13 @@ namespace
             parts.push_back(labelFor(list));
             parts.push_back(llformat("list, %d items", list->getItemCount()));
             parts.push_back(selectedRowText(list));
+        }
+        else if (LLAccordionCtrlTab* section = dynamic_cast<LLAccordionCtrlTab*>(v))
+        {
+            // a collapsible section; in the outfit list each outfit is one, with its name as the title
+            parts.push_back(trimmed(section->getTitle()));
+            parts.push_back("section");
+            parts.push_back(section->isExpanded() ? "expanded" : "collapsed");
         }
         else if (LLFlatListView* flat = dynamic_cast<LLFlatListView*>(v))
         {
@@ -956,7 +980,7 @@ namespace RKSpeechUI
             const bool row = dynamic_cast<RKSpeechDescribable*>(v) != nullptr;
             if (!row && !dynamic_cast<LLButton*>(v) && !dynamic_cast<LLCheckBoxCtrl*>(v) && !dynamic_cast<LLRadioGroup*>(v) &&
                 !dynamic_cast<LLComboBox*>(v) && !dynamic_cast<LLSearchEditor*>(v) && !dynamic_cast<LLLineEditor*>(v) &&
-                !dynamic_cast<LLSliderCtrl*>(v) && !dynamic_cast<LLSpinCtrl*>(v))
+                !dynamic_cast<LLSliderCtrl*>(v) && !dynamic_cast<LLSpinCtrl*>(v) && !dynamic_cast<LLAccordionCtrlTab*>(v))
             {
                 continue;
             }
@@ -989,9 +1013,35 @@ namespace RKSpeechUI
         }
     }
 
+    namespace
+    {
+        // Keyboard focus is in the tree, or on the panel that holds it (an inventory panel takes the focus for its tree)
+        bool focusInOrAround(LLView* view)
+        {
+            LLView* focus = dynamic_cast<LLView*>(gFocusMgr.getKeyboardFocus());
+            if (!focus)
+            {
+                return false;
+            }
+            if (focus == view || focus->hasAncestor(view))
+            {
+                return true;
+            }
+            LLView* parent = view->getParent();
+            for (int level = 0; parent && level < 2; ++level, parent = parent->getParent())
+            {
+                if (parent == focus)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
     void folderSelected(LLFolderView* root, LLFolderViewItem* item)
     {
-        if (!root || !item || !RKSpeech::instance().isActive() || !gFocusMgr.childHasKeyboardFocus(root))
+        if (!root || !item || !RKSpeech::instance().isActive() || !focusInOrAround(root))
         {
             return;
         }
@@ -1011,7 +1061,7 @@ namespace RKSpeechUI
             return;
         }
         LLFolderView* root = folder->getRoot();
-        if (!root || !gFocusMgr.childHasKeyboardFocus(root))
+        if (!root || !focusInOrAround(root))
         {
             return;
         }

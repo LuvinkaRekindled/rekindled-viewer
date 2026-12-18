@@ -32,11 +32,14 @@
 #include "llinventory.h"
 #include "llwearabletype.h"
 #include "lltooldraganddrop.h"
+#include "rkspeechui.h"
 
 class LLFolderViewModelItemInventory
     :   public LLFolderViewModelItemCommon
+    ,   public RKSpeechDescribable     // <RK/> what kind of item this is, for a screen reader
 {
 public:
+    std::string speechDescription() const override;
     LLFolderViewModelItemInventory(class LLFolderViewModelInventory& root_view_model);
     virtual const LLUUID& getUUID() const = 0;
     virtual const LLUUID& getThumbnailUUID() const = 0;

@@ -467,6 +467,11 @@ bool LLFolderView::setSelection(LLFolderViewItem* selection, bool openitem,
 
     llassert(mSelectedItems.size() <= 1);
 
+    if (selection)
+    {
+        RKSpeechUI::folderSelected(this, selection);    // <RK/> for a screen reader: a click or an arrow key lands here, not in changeSelection
+    }
+
     return rv;
 }
 

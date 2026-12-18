@@ -34,6 +34,7 @@
 #include "lloutfitslist.h"
 #include "llpanelappearancetab.h"
 #include "llviewertexture.h"
+#include "rkspeechui.h"
 
 #include <vector>
 
@@ -223,9 +224,10 @@ private:
     bool hasDefaultImage();
 };
 
-class LLOutfitGalleryItem : public LLPanel
+class LLOutfitGalleryItem : public LLPanel, public RKSpeechDescribable    // <RK/> the name and state, for a screen reader
 {
 public:
+    std::string speechDescription() const override;
     struct Params : public LLInitParam::Block<Params, LLPanel::Params>
     {};
 

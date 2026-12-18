@@ -4105,7 +4105,8 @@ void LLViewerWindow::updateUI()
     // <RK> speech for a screen reader: after the mouse rests on a control or list row, say what it is. Not while a menu is open
     // (the menu says its own items), not while something holds the mouse (dragging).
     static LLCachedControl<bool> speech_hover(gSavedSettings, "RKScreenReaderHover", true);
-    if (speech_hover && RKSpeech::instance().isActive() && mMouseInWindow && !mouse_captor
+    // A modal dialog (quit, confirmations) holds the mouse while it is open: its buttons still speak. Dragging something does not.
+    if (speech_hover && RKSpeech::instance().isActive() && mMouseInWindow && (!mouse_captor || dynamic_cast<LLModalDialog*>(captor_view))
         && !(LLMenuGL::sMenuContainer && LLMenuGL::sMenuContainer->hasVisibleMenu()))
     {
         std::vector<LLView*> under_mouse;

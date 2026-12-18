@@ -147,6 +147,68 @@ bool LLFolderViewModelInventory::isFolderComplete(LLFolderViewFolder* folder)
 }
 
 //virtual
+// <RK> What kind of thing this is, for a screen reader: a folder (and which kind), or the type of item
+std::string LLFolderViewModelItemInventory::speechDescription() const
+{
+    std::string kind;
+    switch (getInventoryType())
+    {
+    case LLInventoryType::IT_CATEGORY:
+    case LLInventoryType::IT_ROOT_CATEGORY:
+        switch (getPreferredType())
+        {
+        case LLFolderType::FT_ROOT_INVENTORY:       kind = "inventory root"; break;
+        case LLFolderType::FT_TRASH:                kind = "trash folder"; break;
+        case LLFolderType::FT_CURRENT_OUTFIT:       kind = "current outfit folder"; break;
+        case LLFolderType::FT_OUTFIT:               kind = "outfit folder"; break;
+        case LLFolderType::FT_MY_OUTFITS:           kind = "outfits folder"; break;
+        case LLFolderType::FT_LOST_AND_FOUND:       kind = "lost and found folder"; break;
+        case LLFolderType::FT_FAVORITE:             kind = "favorites folder"; break;
+        case LLFolderType::FT_INBOX:                kind = "received items folder"; break;
+        case LLFolderType::FT_MARKETPLACE_LISTINGS: kind = "marketplace listings folder"; break;
+        default:                                    kind = "folder"; break;
+        }
+        break;
+    case LLInventoryType::IT_TEXTURE:       kind = "texture"; break;
+    case LLInventoryType::IT_SOUND:         kind = "sound"; break;
+    case LLInventoryType::IT_CALLINGCARD:   kind = "calling card"; break;
+    case LLInventoryType::IT_LANDMARK:      kind = "landmark"; break;
+    case LLInventoryType::IT_OBJECT:        kind = "object"; break;
+    case LLInventoryType::IT_NOTECARD:      kind = "notecard"; break;
+    case LLInventoryType::IT_LSL:           kind = "script"; break;
+    case LLInventoryType::IT_SNAPSHOT:      kind = "snapshot"; break;
+    case LLInventoryType::IT_ATTACHMENT:    kind = "attachment"; break;
+    case LLInventoryType::IT_ANIMATION:     kind = "animation"; break;
+    case LLInventoryType::IT_GESTURE:       kind = "gesture"; break;
+    case LLInventoryType::IT_MESH:          kind = "mesh"; break;
+    case LLInventoryType::IT_SETTINGS:      kind = "environment setting"; break;
+    case LLInventoryType::IT_MATERIAL:      kind = "material"; break;
+    case LLInventoryType::IT_GLTF:
+    case LLInventoryType::IT_GLTF_BIN:      kind = "glTF"; break;
+    case LLInventoryType::IT_WEARABLE:
+    {
+        kind = "wearable";
+        if (LLWearableType::instanceExists())
+        {
+            std::string label = LLWearableType::instance().getTypeLabel(getWearableType());
+            LLStringUtil::toLower(label);
+            if (!label.empty())
+            {
+                kind += ", " + label;
+            }
+        }
+        break;
+    }
+    default:                                kind = "item"; break;
+    }
+    if (isItemInTrash())
+    {
+        kind += ", in trash";
+    }
+    return kind;
+}
+// </RK>
+
 void LLFolderViewModelItemInventory::addChild(LLFolderViewModelItem* child)
 {
     LLFolderViewModelItemInventory* model_child = static_cast<LLFolderViewModelItemInventory*>(child);
