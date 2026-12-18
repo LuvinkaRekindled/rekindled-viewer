@@ -220,6 +220,33 @@ bool LLToolPie::handleRightMouseDown(S32 x, S32 y, MASK mask)
     return false;
 }
 
+// <RK> The menu of an avatar from the keyboard (for a screen reader user, who cannot point). It builds the pick a right click on the avatar's name tag would have made: the avatar itself, not one of its
+// attachments, so the menu, the selection and the RLV checks are the ones of a click. The menu opens where the avatar is on screen, or in the middle of the view when that cannot be told (behind the camera).
+bool LLToolPie::openMenuForAvatar(const LLUUID& avatar_id)
+{
+    LLViewerObject* avatar = gObjectList.findObject(avatar_id);
+    if (!avatar || !avatar->isAvatar())
+    {
+        return false;
+    }
+    LLPickInfo pick;
+    pick.mPickType = LLPickInfo::PICK_OBJECT;
+    pick.mObjectID = avatar_id;
+    pick.mPosGlobal = avatar->getPositionGlobal();
+    pick.mKeyMask = MASK_NONE;
+    LLCoordGL point(gViewerWindow->getWorldViewWidthScaled() / 2, gViewerWindow->getWorldViewHeightScaled() / 2);
+    LLCoordGL projected;
+    if (LLViewerCamera::getInstance()->projectPosAgentToScreen(avatar->getRenderPosition() + LLVector3(0.f, 0.f, 1.f), projected, true))
+    {
+        point = projected;
+    }
+    pick.mMousePt = point;
+    pick.mPickPt = point;
+    mPick = pick;
+    return handleRightClickPick();
+}
+// </RK>
+
 bool LLToolPie::handleRightMouseUp(S32 x, S32 y, MASK mask)
 {
     LLToolMgr::getInstance()->clearTransientTool();

@@ -27,6 +27,7 @@
 #include "llchat.h"
 #include "llnotifications.h"
 #include "llparcel.h"
+#include "lltoolpie.h"
 #include "lltrans.h"
 #include "llurlmatch.h"
 #include "llurlregistry.h"
@@ -282,45 +283,60 @@ void RKSpeechChat::sayWhereAmI()
     RKSpeechUI::say(text, true);
 }
 
-void RKSpeechChat::sayNearby()
+namespace
 {
-    struct Entry
+    struct NearbyPerson
     {
+        LLUUID id;
         F32 distance;
         std::string name;
         std::string direction;
     };
 
-    const F32 range = std::max(gSavedSettings.getF32("NearMeRange"), 1.f);
-    uuid_vec_t ids;
-    std::vector<LLVector3d> positions;
-    const LLVector3d here = gAgent.getPositionGlobal();
-    LLWorld::getInstance()->getAvatars(&ids, &positions, here, range);
-
-    const bool hide_names = RlvActions::isRlvEnabled() && !RlvActions::canShowName(RlvActions::SNC_DEFAULT);
-    std::vector<Entry> entries;
-    for (size_t i = 0; i < ids.size() && i < positions.size(); ++i)
+    // The people close by, nearest first (not yourself); the same list for "who is nearby" and for stepping through them
+    std::vector<NearbyPerson> nearbyPeople(F32& range)
     {
-        if (ids[i] == gAgent.getID())
+        range = std::max(gSavedSettings.getF32("NearMeRange"), 1.f);
+        uuid_vec_t ids;
+        std::vector<LLVector3d> positions;
+        const LLVector3d here = gAgent.getPositionGlobal();
+        LLWorld::getInstance()->getAvatars(&ids, &positions, here, range);
+
+        const bool hide_names = RlvActions::isRlvEnabled() && !RlvActions::canShowName(RlvActions::SNC_DEFAULT);
+        std::vector<NearbyPerson> entries;
+        for (size_t i = 0; i < ids.size() && i < positions.size(); ++i)
         {
-            continue;
-        }
-        const LLVector3d delta = positions[i] - here;
-        Entry entry;
-        entry.distance = (F32)delta.length();
-        entry.name = "someone";
-        if (!hide_names)
-        {
-            LLAvatarName av_name;
-            if (LLAvatarNameCache::get(ids[i], &av_name))
+            if (ids[i] == gAgent.getID())
             {
-                entry.name = av_name.getDisplayName();
+                continue;
             }
+            const LLVector3d delta = positions[i] - here;
+            NearbyPerson entry;
+            entry.id = ids[i];
+            entry.distance = (F32)delta.length();
+            entry.name = "someone";
+            if (!hide_names)
+            {
+                LLAvatarName av_name;
+                if (LLAvatarNameCache::get(ids[i], &av_name))
+                {
+                    entry.name = av_name.getDisplayName();
+                }
+            }
+            entry.direction = compassName(headingDegrees((F32)delta.mdV[VX], (F32)delta.mdV[VY]));
+            entries.push_back(entry);
         }
-        entry.direction = compassName(headingDegrees((F32)delta.mdV[VX], (F32)delta.mdV[VY]));
-        entries.push_back(entry);
+        std::sort(entries.begin(), entries.end(), [](const NearbyPerson& a, const NearbyPerson& b) { return a.distance < b.distance; });
+        return entries;
     }
-    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.distance < b.distance; });
+
+    LLUUID sTarget;     // the person the target keys last stopped on; nobody = yourself
+}
+
+void RKSpeechChat::sayNearby()
+{
+    F32 range = 0.f;
+    const std::vector<NearbyPerson> entries = nearbyPeople(range);
 
     if (entries.empty())
     {
@@ -339,4 +355,59 @@ void RKSpeechChat::sayNearby()
         text += llformat("; and %d more", (S32)(entries.size() - shown));
     }
     RKSpeechUI::say(text, true);
+}
+
+void RKSpeechChat::stepTarget(bool forward)
+{
+    F32 range = 0.f;
+    const std::vector<NearbyPerson> entries = nearbyPeople(range);
+    if (entries.empty())
+    {
+        sTarget.setNull();
+        RKSpeechUI::say(llformat("nobody within %d meters", (S32)range), true);
+        return;
+    }
+    const S32 count = (S32)entries.size();
+    S32 current = -1;
+    for (S32 i = 0; i < count; ++i)
+    {
+        if (entries[i].id == sTarget)
+        {
+            current = i;
+            break;
+        }
+    }
+    // from nobody (or someone who left): forward starts at the nearest, back at the farthest
+    S32 next = (current < 0) ? (forward ? 0 : count - 1) : (current + (forward ? 1 : count - 1)) % count;
+    sTarget = entries[next].id;
+    const NearbyPerson& person = entries[next];
+    RKSpeechUI::say(person.name + llformat(", %d meters ", (S32)person.distance) + person.direction + llformat(", %d of %d", next + 1, count), true);
+}
+
+void RKSpeechChat::openTargetMenu()
+{
+    // the person the target keys stopped on, if they are still close by; otherwise yourself
+    LLUUID id = gAgent.getID();
+    std::string who = "yourself";
+    if (sTarget.notNull())
+    {
+        F32 range = 0.f;
+        for (const NearbyPerson& person : nearbyPeople(range))
+        {
+            if (person.id == sTarget)
+            {
+                id = person.id;
+                who = person.name;
+                break;
+            }
+        }
+        if (id == gAgent.getID())
+        {
+            sTarget.setNull();
+        }
+    }
+    if (LLToolPie::getInstance()->openMenuForAvatar(id))
+    {
+        RKSpeechUI::say("for " + who, false);       // after the menu's own "pie menu"
+    }
 }

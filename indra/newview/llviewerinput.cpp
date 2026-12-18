@@ -1030,6 +1030,19 @@ bool speech_nearby(EKeystate s)
     if (KEYSTATE_DOWN == s) RKSpeechChat::sayNearby();
     return true;
 }
+
+// Step to the next / previous person close by (the Menu key then opens their menu)
+bool speech_target_next(EKeystate s)
+{
+    if (KEYSTATE_DOWN == s) RKSpeechChat::stepTarget(true);
+    return true;
+}
+
+bool speech_target_previous(EKeystate s)
+{
+    if (KEYSTATE_DOWN == s) RKSpeechChat::stepTarget(false);
+    return true;
+}
 // </RK>
 
 bool voice_follow_key(EKeystate s)
@@ -1171,6 +1184,8 @@ REGISTER_KEYBOARD_GLOBAL_ACTION("speech_stop", speech_stop);   // <RK/>
 REGISTER_KEYBOARD_GLOBAL_ACTION("speech_read_chat", speech_read_chat);   // <RK/>
 REGISTER_KEYBOARD_GLOBAL_ACTION("speech_where_am_i", speech_where_am_i);   // <RK/>
 REGISTER_KEYBOARD_GLOBAL_ACTION("speech_nearby", speech_nearby);   // <RK/>
+REGISTER_KEYBOARD_GLOBAL_ACTION("speech_target_next", speech_target_next);   // <RK/>
+REGISTER_KEYBOARD_GLOBAL_ACTION("speech_target_previous", speech_target_previous);   // <RK/>
 REGISTER_KEYBOARD_GLOBAL_ACTION("voice_follow_key", voice_follow_key);
 REGISTER_KEYBOARD_ACTION(script_mouse_handler_name, script_trigger_lbutton);
 #undef REGISTER_KEYBOARD_ACTION

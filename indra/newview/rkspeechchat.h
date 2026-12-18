@@ -43,6 +43,12 @@ namespace RKSpeechChat
     void sayWhereAmI();
     void sayNearby();
 
+    // Pie menus without a mouse. stepTarget moves to the next (or previous) person close by, nearest first, and says
+    // their name, distance and direction; past the last it starts again. openTargetMenu opens the right-click menu of
+    // the person it stopped on, as a click on their name tag would, or your own when there is nobody (or they left).
+    void stepTarget(bool forward);
+    void openTargetMenu();
+
     // Lets spoken text say who or where a Second Life link is, as the viewer shows it, instead of "link".
     void installLinkResolver();
 

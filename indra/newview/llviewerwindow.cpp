@@ -101,6 +101,7 @@
 #include "llconsole.h"
 #include "llviewercontrol.h"
 #include "rkspeech.h"
+#include "rkspeechchat.h"
 #include "rkspeechui.h"
 #include "llcylinder.h"
 #include "lldebugview.h"
@@ -1715,7 +1716,16 @@ bool LLViewerWindow::handleTranslatedKeyDown(KEY key,  MASK mask, bool repeated)
     }
 
     // remaps, handles ignored cases and returns back to viewer window.
-    return gViewerInput.handleKey(key, mask, repeated);
+    const bool handled = gViewerInput.handleKey(key, mask, repeated);
+
+    // <RK> In the world, with nothing in the interface wanting the key: the Menu key (Shift+F10) opens the menu of the person the target keys stopped on, or your own, while speech is on
+    if (!handled && !repeated && key == KEY_CONTEXT_MENU && mask == MASK_NONE && !gFocusMgr.getKeyboardFocus() && RKSpeech::instance().isActive())
+    {
+        RKSpeechChat::openTargetMenu();
+        return true;
+    }
+    // </RK>
+    return handled;
 }
 
 bool LLViewerWindow::handleTranslatedKeyUp(KEY key,  MASK mask)

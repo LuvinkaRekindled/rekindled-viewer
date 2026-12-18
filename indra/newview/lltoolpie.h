@@ -74,6 +74,9 @@ public:
     bool                walkToClickedLocation();
     bool                teleportToClickedLocation();
     void                stopClickToWalk();
+    // <RK> The right-click menu of an avatar (or of yourself) from the keyboard, as a right click on the avatar's name tag would open it
+    bool                openMenuForAvatar(const LLUUID& avatar_id);
+    // </RK>
 
     static void         selectionPropertiesReceived();
 
