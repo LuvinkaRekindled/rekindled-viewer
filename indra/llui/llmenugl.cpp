@@ -3897,6 +3897,13 @@ bool LLMenuHolderGL::handleKey(KEY key, MASK mask, bool called_from_parent)
 
     if (pMenu)
     {
+        // <RK> the pie menu steers with the arrow keys and chooses with Enter
+        if (pMenu->handleNavigationKey(key, mask))
+        {
+            return true;
+        }
+        // </RK>
+
         //eat TAB key - EXT-7000
         if (key == KEY_TAB && mask == MASK_NONE)
         {

@@ -31,6 +31,7 @@
 #include "pieslice.h"
 #include "pieseparator.h"
 #include "rkspeechui.h"
+#include <chrono>
 #include "llviewercontrol.h"
 #include "llviewerwindow.h"
 
@@ -116,6 +117,19 @@ void PieMenu::removeChild(LLView* child)
 
 bool PieMenu::handleHover(S32 x, S32 y, MASK mask)
 {
+    // <RK> a slice chosen with the keys stays chosen until the mouse really moves
+    mHoverX = x;
+    mHoverY = y;
+    if (mKeyboard)
+    {
+        if (std::abs(x - mKeyMouseX) + std::abs(y - mKeyMouseY) <= 10)
+        {
+            return true;
+        }
+        mKeyboard = false;
+    }
+    // </RK>
+
     // initialize pie scale factor for popup effect
     F32 factor = getScaleFactor();
 
@@ -160,7 +174,13 @@ void PieMenu::show(S32 x, S32 y, LLView* spawning_view)
 
     // play a sound
     make_ui_sound("UISndPieMenuAppear");
-    RKSpeechUI::say("pie menu", true);  // <RK/> for a screen reader
+    // <RK> for a screen reader: the keys are told once per run
+    static bool sKeysTold = false;
+    RKSpeechUI::say(sKeysTold ? "pie menu" : "pie menu. Arrow keys choose a slice, Enter selects it, Backspace goes back, Escape closes", true);
+    sKeysTold = true;
+    mKeyboard = false;
+    mKeyBack.clear();
+    // </RK>
 
     LL_DEBUGS("Pie") << "PieMenu::show(): " << x << " " << y << LL_ENDL;
 
@@ -236,6 +256,8 @@ void PieMenu::hide()
     LL_DEBUGS("Pie") << "Clearing selections" << LL_ENDL;
 
     mCurrentSegment = -1;
+    mKeyboard = false;      // <RK/>
+    mKeyBack.clear();       // <RK/>
     mSlices = &mMySlices;
 #if PIE_POPUP_EFFECT
     // safety in case the timer was still running
@@ -312,6 +334,11 @@ void PieMenu::draw()
 
     // clear current slice pointer
     mSlice = nullptr;
+
+    for (bool& selectable : mSelectable)
+    {
+        selectable = false;     // <RK/> filled in below, for the keys
+    }
 
     // current slice number is 0
     S32 num{ 0 };
@@ -439,6 +466,13 @@ void PieMenu::draw()
                 }
             }
 
+            // <RK> remember what can be chosen with the keys
+            if (isSliceOrSubmenu && item->getEnabled() && !label.empty() && num < PIE_MAX_SLICES)
+            {
+                mSelectable[num] = true;
+            }
+            // </RK>
+
             // if it's a slice or submenu, the mouse pointer is over the same segment as our counter and the item is enabled
             if (isSliceOrSubmenu && (mCurrentSegment == num) && item->getEnabled())
             {
@@ -565,6 +599,7 @@ bool PieMenu::handleMouseButtonUp(S32 x, S32 y, MASK mask)
                 // if so, remember we clicked the menu already at least once
                 mFirstClick = false;
                 // swap out the list of items for the ones in the submenu
+                mKeyBack.push_back(mSlices);    // <RK/> so Backspace can come back
                 mSlices = &currentSubmenu->mMySlices;
                 // reset enable update checks for slices
                 for (auto slice : *mSlices)
@@ -597,6 +632,146 @@ bool PieMenu::handleMouseButtonUp(S32 x, S32 y, MASK mask)
     // give control back to the system
     return LLView::handleMouseUp(x, y, mask);
 }
+
+// <RK> Choosing with the keyboard, for people who cannot aim with the mouse
+void PieMenu::activateKeySlice()
+{
+    // Enter arrives twice, as a key and then as a character; the second one must not act on the submenu just entered
+    static std::chrono::steady_clock::time_point sLastActivated;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - sLastActivated < std::chrono::milliseconds(300))
+    {
+        return;
+    }
+    sLastActivated = now;
+
+    if (!mSlice || mCurrentSegment < 0)
+    {
+        RKSpeechUI::say("nothing chosen", true);
+        return;
+    }
+    if (PieSlice* currentSlice = dynamic_cast<PieSlice*>(mSlice))
+    {
+        make_ui_sound("UISndClickRelease");
+        currentSlice->onCommit();
+        if (hasMouseCapture())
+        {
+            gFocusMgr.setMouseCapture(nullptr);
+        }
+        setVisible(false);
+    }
+    else if (PieMenu* currentSubmenu = dynamic_cast<PieMenu*>(mSlice))
+    {
+        const std::string label = currentSubmenu->getLabel();
+        mFirstClick = false;
+        mKeyBack.push_back(mSlices);
+        mSlices = &currentSubmenu->mMySlices;
+        for (auto slice : *mSlices)
+        {
+            if (auto resetSlice = dynamic_cast<PieSlice*>(slice); resetSlice)
+            {
+                resetSlice->resetUpdateEnabledCheck();
+            }
+        }
+        mCurrentSegment = -1;
+        mSlice = nullptr;
+        mOldSlice = nullptr;    // so the first slice chosen in the submenu is spoken
+        make_ui_sound("UISndPieMenuAppear");
+        RKSpeechUI::say(label + " menu", true);
+    }
+}
+
+bool PieMenu::handleNavigationKey(KEY key, MASK mask)
+{
+    if (!getVisible() || (mask != MASK_NONE && mask != MASK_SHIFT))
+    {
+        return false;
+    }
+
+    // the slices that can be chosen, in the order they are drawn
+    S32 selectable[PIE_MAX_SLICES];
+    S32 count = 0;
+    S32 position = -1;
+    for (S32 i = 0; i < PIE_MAX_SLICES; ++i)
+    {
+        if (mSelectable[i])
+        {
+            if (i == mCurrentSegment)
+            {
+                position = count;
+            }
+            selectable[count++] = i;
+        }
+    }
+
+    auto choose = [&](S32 new_position)
+    {
+        if (count == 0)
+        {
+            RKSpeechUI::say("nothing to choose", true);
+            return;
+        }
+        mCurrentSegment = selectable[(new_position % count + count) % count];
+        mKeyboard = true;
+        mKeyMouseX = mHoverX;
+        mKeyMouseY = mHoverY;
+        mFirstClick = false;
+        mOldSlice = nullptr;    // say the slice even when it is the one that was chosen before
+    };
+
+    switch (key)
+    {
+    case KEY_DOWN:
+    case KEY_RIGHT:
+        choose(position + 1);
+        return true;
+    case KEY_TAB:
+        choose(mask == MASK_SHIFT ? (position < 0 ? -1 : position - 1) : position + 1);
+        return true;
+    case KEY_UP:
+    case KEY_LEFT:
+        choose(position < 0 ? -1 : position - 1);
+        return true;
+    case KEY_HOME:
+        choose(0);
+        return true;
+    case KEY_END:
+        choose(-1);
+        return true;
+    case KEY_RETURN:
+    case ' ':
+        activateKeySlice();
+        return true;
+    case KEY_BACKSPACE:
+        if (mKeyBack.empty())
+        {
+            RKSpeechUI::say("top of the menu", true);
+        }
+        else
+        {
+            mSlices = mKeyBack.back();
+            mKeyBack.pop_back();
+            mCurrentSegment = -1;
+            mSlice = nullptr;
+            mOldSlice = nullptr;
+            mKeyboard = true;
+            mKeyMouseX = mHoverX;
+            mKeyMouseY = mHoverY;
+            RKSpeechUI::say("back", true);
+        }
+        return true;
+    case KEY_ESCAPE:
+        if (hasMouseCapture())
+        {
+            gFocusMgr.setMouseCapture(nullptr);
+        }
+        setVisible(false);
+        return true;
+    default:
+        return false;
+    }
+}
+// </RK>
 
 F32 PieMenu::getScaleFactor()
 {

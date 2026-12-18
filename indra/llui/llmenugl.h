@@ -498,6 +498,10 @@ public:
     virtual bool isOpen();
 
     virtual void needsArrange() { mNeedsArrange = true; } // <FS:Ansariel> Made virtual
+
+    // <RK> A menu that is not made of menu items (the pie menu) takes the navigation keys itself while it is the open menu
+    virtual bool handleNavigationKey(KEY key, MASK mask) { return false; }
+    // </RK>
     // Shape this menu to fit the current state of the children, and
     // adjust the child rects to fit. This is called automatically
     // when you add items. *FIX: We may need to deal with visibility

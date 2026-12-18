@@ -72,6 +72,10 @@ public:
     void removeChild(LLView* child) override;
 
     bool handleHover(S32 x, S32 y, MASK mask) override;
+    // <RK> Arrow keys step through the slices that can be chosen, Enter chooses (or opens a submenu), Backspace goes back,
+    // Escape closes. Any mouse movement gives the choice back to the mouse.
+    bool handleNavigationKey(KEY key, MASK mask) override;
+    // </RK>
     bool handleMouseUp(S32 x, S32 y, MASK mask) override;
     bool handleRightMouseUp(S32 x, S32 y, MASK mask) override;
 
@@ -118,6 +122,17 @@ protected:
     F32 getScaleFactor();
 
     S32 mCurrentSegment;
+
+    // <RK> keyboard choosing: set by the arrow keys, left when the mouse moves
+    bool mKeyboard = false;
+    S32 mHoverX = 0;                            // where the mouse was last seen
+    S32 mHoverY = 0;
+    S32 mKeyMouseX = 0;                         // where it was when a key last chose a slice
+    S32 mKeyMouseY = 0;
+    bool mSelectable[PIE_MAX_SLICES] = {};      // which slices could be chosen when it was last drawn
+    std::vector<slice_list_t*> mKeyBack;        // the slice lists above this submenu, for Backspace
+    void activateKeySlice();
+    // </RK>
 };
 
 #endif // PIEMENU_H

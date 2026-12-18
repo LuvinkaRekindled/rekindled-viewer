@@ -1682,6 +1682,14 @@ bool LLViewerWindow::handleTranslatedKeyDown(KEY key,  MASK mask, bool repeated)
     // Never affects event processing.
     gViewerInput.handleGlobalBindsKeyDown(key, mask);
 
+    // <RK> Shift+F10 is the Menu key for keyboards without one, while speech is on: it opens a list row's right-click menu
+    if (key == KEY_F10 && mask == MASK_SHIFT && RKSpeech::instance().isActive())
+    {
+        key = KEY_CONTEXT_MENU;
+        mask = MASK_NONE;
+    }
+    // </RK>
+
     RKSpeechUI::keyPressed(key, mask);  // <RK/> typing echo for the system voice: Backspace, Delete and the arrows
 
     if (gAwayTimer.getElapsedTimeF32() > LLAgent::MIN_AFK_TIME)

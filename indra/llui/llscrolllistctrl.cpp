@@ -2593,6 +2593,23 @@ bool LLScrollListCtrl::handleKeyHere(KEY key,MASK mask )
 {
     bool handled = false;
 
+    // <RK> The Menu key (Shift+F10 when speech is on) opens the right-click menu of the selected row, as a click on it would
+    if (key == KEY_CONTEXT_MENU && mask == MASK_NONE && mCanSelect)
+    {
+        if (LLScrollListItem* selected = getFirstSelected())
+        {
+            const S32 index = getItemIndex(selected);
+            if (index >= 0)
+            {
+                mNeedsScroll = true;
+                const S32 y = getRowOffsetFromIndex(index) + mLineHeight / 2;
+                handleRightMouseDown(mItemListRect.getCenterX(), y, MASK_NONE);
+                return true;
+            }
+        }
+    }
+    // </RK>
+
     // not called from parent means we have keyboard focus or a child does
     if (mCanSelect)
     {

@@ -780,6 +780,23 @@ bool LLFlatListView::handleKeyHere(KEY key, MASK mask)
             }
             break;
         }
+        // <RK> The Menu key (Shift+F10 when speech is on) opens the right-click menu of the selected row, as a click on it would
+        case KEY_CONTEXT_MENU:
+        {
+            if (mSelectedItemPairs.size() && mask == MASK_NONE)
+            {
+                ensureSelectedVisible();
+                LLPanel* row = mSelectedItemPairs.back()->first;
+                const LLRect local = row->getLocalRect();
+                S32 x = 0;
+                S32 y = 0;
+                row->localPointToOtherView(local.getCenterX(), local.getCenterY(), &x, &y, this);
+                handleRightMouseDown(x, y, MASK_NONE);
+                handled = true;
+            }
+            break;
+        }
+        // </RK>
         default:
             break;
     }
