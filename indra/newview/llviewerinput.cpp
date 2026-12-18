@@ -54,6 +54,7 @@
 #include "llfloaterwebcontent.h"
 #include "fsfloatersearch.h"
 #include "llvoiceclient.h"
+#include "rkspeech.h"
 
 //
 // Constants
@@ -985,6 +986,25 @@ bool toggle_voice(EKeystate s)
     return true;
 }
 
+// <RK> Speech for a screen reader on and off. Works with any window focused and while speech is off, so it can always be turned back on.
+bool toggle_speech(EKeystate s)
+{
+    if (KEYSTATE_DOWN != s) return true;
+    RKSpeech& speech = RKSpeech::instance();
+    if (speech.isActive())
+    {
+        speech.speak("Speech off", true);   // it is said before the thread lets go of the reader
+        gSavedSettings.setS32("RKScreenReaderSpeech", RKSpeech::MODE_OFF);
+    }
+    else
+    {
+        gSavedSettings.setS32("RKScreenReaderSpeech", RKSpeech::MODE_ALWAYS);  // the reader if one is running, else the system voice
+        speech.speak("Speech on", true);
+    }
+    return true;
+}
+// </RK>
+
 bool voice_follow_key(EKeystate s)
 {
     if (KEYSTATE_DOWN == s)
@@ -1119,6 +1139,7 @@ REGISTER_KEYBOARD_ACTION("toggle_enable_media", toggle_enable_media);
 REGISTER_KEYBOARD_ACTION("teleport_to", teleport_to);
 REGISTER_KEYBOARD_ACTION("walk_to", walk_to);
 REGISTER_KEYBOARD_GLOBAL_ACTION("toggle_voice", toggle_voice);
+REGISTER_KEYBOARD_GLOBAL_ACTION("toggle_speech", toggle_speech);   // <RK/>
 REGISTER_KEYBOARD_GLOBAL_ACTION("voice_follow_key", voice_follow_key);
 REGISTER_KEYBOARD_ACTION(script_mouse_handler_name, script_trigger_lbutton);
 #undef REGISTER_KEYBOARD_ACTION

@@ -530,6 +530,25 @@ public:
     void                    needsReflow(S32 index = 0);
 
     S32                     getLength() const { return static_cast<S32>(getWText().length()); }
+
+    // <RK> the selection, for a screen reader: false when nothing is selected
+    bool getSelectionRange(S32& start, S32& end) const
+    {
+        start = llmin(mSelectionStart, mSelectionEnd);
+        end = llmax(mSelectionStart, mSelectionEnd);
+        return start != end;
+    }
+    LLWString getSelectedWText() const
+    {
+        S32 start, end;
+        const S32 length = getLength();
+        if (!getSelectionRange(start, end) || start < 0 || start >= length)
+        {
+            return LLWString();
+        }
+        return getWText().substr(start, llmin(end, length) - start);
+    }
+    // </RK>
     S32                     getLineCount() const { return static_cast<S32>(mLineInfoList.size()); }
     S32                     removeFirstLine(); // returns removed length
 

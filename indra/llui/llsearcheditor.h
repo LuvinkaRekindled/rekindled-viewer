@@ -80,6 +80,7 @@ public:
 
     void setText(const LLStringExplicit &new_text) { mSearchEditor->setText(new_text); }
     const std::string& getText() const      { return mSearchEditor->getText(); }
+    std::string getLabel() const            { return mSearchEditor ? mSearchEditor->getLabel() : std::string(); }  // <RK/> the grey prompt, for a screen reader
 
     // LLUICtrl interface
     virtual void    setValue(const LLSD& value );

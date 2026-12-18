@@ -30,6 +30,7 @@
 #include "lltextbox.h"
 
 #include "llflatlistview.h"
+#include "rkspeechui.h"
 
 static const LLDefaultChildRegistry::Register<LLFlatListView> flat_list_view("flat_list_view");
 
@@ -884,6 +885,11 @@ bool LLFlatListView::selectItemPair(item_pair_t* item_pair, bool select)
     if (mCommitOnSelectionChange)
     {
         onCommit();
+    }
+
+    if (select)
+    {
+        RKSpeechUI::flatListSelected(this, item);   // <RK/> for a screen reader, when the list has keyboard focus
     }
 
     // Stretch selected item rect to ensure it won't be clipped

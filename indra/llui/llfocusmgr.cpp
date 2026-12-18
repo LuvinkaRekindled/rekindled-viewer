@@ -28,6 +28,7 @@
 
 #include "llfocusmgr.h"
 #include "lluictrl.h"
+#include "rkspeechui.h"
 #include "v4color.h"
 
 const F32 FOCUS_FADE_TIME = 0.3f;
@@ -300,6 +301,10 @@ void LLFocusMgr::setKeyboardFocus(LLFocusableElement* new_focus, bool lock, bool
             LLView* focused_view = dynamic_cast<LLView*>(mKeyboardFocus);
             mImpl->mFocusHistory[focus_subtree->getHandle()] = focused_view ? focused_view->getHandle() : LLHandle<LLView>();
         }
+
+        // <RK> say what has focus now, for a screen reader
+        RKSpeechUI::focusChanged(dynamic_cast<LLView*>(mKeyboardFocus));
+        // </RK>
     }
 
     if (lock)

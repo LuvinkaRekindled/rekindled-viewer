@@ -31,6 +31,7 @@
 #include "llapp.h"
 #include "llfolderviewitem.h"
 #include "llfolderview.h"
+#include "rkspeechui.h"
 #include "llfolderviewmodel.h"
 #include "llcallbacklist.h"
 #include "llcriticaldamp.h"
@@ -2245,7 +2246,12 @@ void LLFolderViewFolder::setOpen(bool openitem)
     }
     else
     {
+        const bool was_open = isOpen();
         setOpenArrangeRecursively(openitem);
+        if (was_open != isOpen())
+        {
+            RKSpeechUI::folderOpened(this);     // <RK/> for a screen reader, when the tree has keyboard focus
+        }
     }
 }
 

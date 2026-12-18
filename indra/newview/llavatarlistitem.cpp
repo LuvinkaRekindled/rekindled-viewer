@@ -574,6 +574,30 @@ std::string LLAvatarListItem::getAvatarName() const
     return mAvatarName->getValue();
 }
 
+// <RK> What a screen reader is told about this row: the name, whether they are online when that is known, and when we last spoke
+std::string LLAvatarListItem::speechDescription() const
+{
+    std::string text = getAvatarName();
+    if (mOnlineStatus == E_ONLINE)
+    {
+        text += ", online";
+    }
+    else if (mOnlineStatus == E_OFFLINE)
+    {
+        text += ", offline";
+    }
+    if (mLastInteractionTime && mLastInteractionTime->getVisible())
+    {
+        const std::string last = mLastInteractionTime->getText();
+        if (!last.empty())
+        {
+            text += ", " + last;
+        }
+    }
+    return text;
+}
+// </RK>
+
 std::string LLAvatarListItem::getAvatarToolTip() const
 {
     return mAvatarName->getToolTip();

@@ -27,6 +27,7 @@
 #include "linden_common.h"
 
 #include "llfolderview.h"
+#include "rkspeechui.h"
 #include "llfolderviewmodel.h"
 #include "llcallbacklist.h"
 #include "llclipboard.h" // *TODO: remove this once hack below gone.
@@ -507,6 +508,11 @@ bool LLFolderView::changeSelection(LLFolderViewItem* selection, bool selected)
     rv = LLFolderViewFolder::changeSelection(selection, selected);
 
     mSignalSelectCallback = SIGNAL_KEYBOARD_FOCUS;
+
+    if (selected)
+    {
+        RKSpeechUI::folderSelected(this, selection);    // <RK/> for a screen reader, when the tree has keyboard focus
+    }
 
     return rv;
 }

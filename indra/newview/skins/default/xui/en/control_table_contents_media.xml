@@ -54,6 +54,17 @@
          value="Toggle Voice" />
     </rows>
     <rows
+     name="toggle_speech"
+     value="toggle_speech">
+        <columns
+         column="lst_action"
+         font="SansSerif"
+         halign="left"
+         name="lst_action"
+         tool_tip="Turns the screen reader speech on or off. It works in every window, and when speech is off."
+         value="Toggle Screen Reader Speech" />
+    </rows>
+    <rows
      name="start_chat"
      value="start_chat">
         <columns

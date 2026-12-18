@@ -27,6 +27,7 @@
 #include "linden_common.h"
 
 #include "lltabcontainer.h"
+#include "rkspeechui.h"
 #include "llviewereventrecorder.h"
 #include "llfocusmgr.h"
 #include "lllocalcliprect.h"
@@ -1691,6 +1692,12 @@ bool LLTabContainer::selectTab(S32 which)
         if (result && mCommitSignal)
         {
             (*mCommitSignal)(this, cbdata);
+        }
+        if (result && gFocusMgr.childHasKeyboardFocus(this) && selected_tuple->mButton)
+        {
+            // <RK> for a screen reader
+            RKSpeechUI::tabSelected(selected_tuple->mButton->getLabelUnselected() + ", tab " + llformat("%d of %d", which + 1, getTabCount()) + ", selected");
+            // </RK>
         }
     }
 

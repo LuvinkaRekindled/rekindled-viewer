@@ -73,6 +73,7 @@ set(llui_SOURCE_FILES
     llscrollingpanellist.cpp
     llscrolllistcell.cpp
     llscrolllistcolumn.cpp
+    rkspeechui.cpp
     llscrolllistctrl.cpp
     llscrolllistitem.cpp
     llsearcheditor.cpp
@@ -196,6 +197,7 @@ set(llui_HEADER_FILES
     llscrollingpanellist.h
     llscrolllistcell.h
     llscrolllistcolumn.h
+    rkspeechui.h
     llscrolllistctrl.h
     llscrolllistitem.h
     llsliderctrl.h

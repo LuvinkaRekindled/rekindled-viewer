@@ -41,6 +41,8 @@
 #include "llmenugl.h"
 
 #include "rkdevicecaps.h"
+#include "rkspeech.h"
+#include "rkspeechui.h"
 #include "llmath.h"
 #include "llrender.h"
 #include "llfocusmgr.h"
@@ -431,12 +433,20 @@ void LLMenuItemGL::onCommit( void )
         getMenu()->clearHoverItem();
     }
 
-    if (mHighlight != highlight)
+    const bool changed = (mHighlight != highlight);
+    if (changed)
     {
         dirtyRect();
     }
 
     mHighlight = highlight;
+
+    // <RK> say the item, for a screen reader
+    if (changed && highlight)
+    {
+        RKSpeechUI::menuItemHighlighted(this);
+    }
+    // </RK>
 }
 
 
@@ -3519,7 +3529,9 @@ bool LLMenuBarGL::handleAcceleratorKey(KEY key, MASK mask)
 bool LLMenuBarGL::handleKeyHere(KEY key, MASK mask)
 {
     static LLUICachedControl<bool> use_altkey_for_menus ("UseAltKeyForMenus", 0);
-    if(key == KEY_ALT && !gKeyboard->getKeyRepeated(key) && use_altkey_for_menus)
+    // <RK> with speech on the menus are always reachable with Alt, whatever the saved setting says
+    if(key == KEY_ALT && !gKeyboard->getKeyRepeated(key) && (use_altkey_for_menus || RKSpeech::instance().isActive()))
+    // </RK>
     {
         mAltKeyTrigger = true;
     }

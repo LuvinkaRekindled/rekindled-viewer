@@ -35,6 +35,7 @@
 #include "llstyle.h"
 
 #include "llcallingcard.h" // for LLFriendObserver
+#include "rkspeechui.h" // <RK/> for RKSpeechDescribable
 
 class LLAvatarIconCtrl;
 class LLOutputMonitorCtrl;
@@ -43,7 +44,7 @@ class LLIconCtrl;
 class LLUICtrl;
 enum class ContactSetType; // <FS:PP> FIRE-32748 Colorize Friends List with Contact Sets
 
-class LLAvatarListItem : public LLPanel, public LLFriendObserver
+class LLAvatarListItem : public LLPanel, public LLFriendObserver, public RKSpeechDescribable
 {
 public:
     struct Params : public LLInitParam::Block<Params, LLPanel::Params>
@@ -128,6 +129,7 @@ public:
     const LLUUID& getAvatarId() const;
     std::string getAvatarName() const;
     std::string getUserName() const { return mUserName; }
+    std::string speechDescription() const override;     // <RK/> name and, when known, online or offline, for a screen reader
     std::string getAvatarToolTip() const;
     bool getShowingBothNames() const;
 

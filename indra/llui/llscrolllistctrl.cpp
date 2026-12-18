@@ -29,6 +29,8 @@
 
 #include "llscrolllistctrl.h"
 
+#include "rkspeechui.h"
+
 #include <algorithm>
 
 #include "llstl.h"
@@ -3053,6 +3055,8 @@ void LLScrollListCtrl::selectItem(LLScrollListItem* itemp, S32 cell, bool select
         }
         mLastSelected = itemp;
         mSelectionChanged = true;
+
+        RKSpeechUI::listSelected(this);     // <RK/> for a screen reader, when the list has keyboard focus
     }
 }
 

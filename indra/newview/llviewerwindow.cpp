@@ -100,6 +100,8 @@
 #include "llchicletbar.h"
 #include "llconsole.h"
 #include "llviewercontrol.h"
+#include "rkspeech.h"
+#include "rkspeechui.h"
 #include "llcylinder.h"
 #include "lldebugview.h"
 #include "lldir.h"
@@ -1679,6 +1681,8 @@ bool LLViewerWindow::handleTranslatedKeyDown(KEY key,  MASK mask, bool repeated)
     // Handle non-consuming global keybindings, like voice
     // Never affects event processing.
     gViewerInput.handleGlobalBindsKeyDown(key, mask);
+
+    RKSpeechUI::keyPressed(key, mask);  // <RK/> typing echo for the system voice: Backspace, Delete and the arrows
 
     if (gAwayTimer.getElapsedTimeF32() > LLAgent::MIN_AFK_TIME)
     {
@@ -3602,7 +3606,9 @@ bool LLViewerWindow::handleUnicodeChar(llwchar uni_char, MASK mask)
     LLFocusableElement* keyboard_focus = gFocusMgr.getKeyboardFocus();
     if( keyboard_focus )
     {
-        if (keyboard_focus->handleUnicodeChar(uni_char, false))
+        const bool handled = keyboard_focus->handleUnicodeChar(uni_char, false);
+        RKSpeechUI::typedChar((unsigned int)uni_char);  // <RK/> typing echo for the system voice
+        if (handled)
         {
             return true;
         }
@@ -4095,6 +4101,28 @@ void LLViewerWindow::updateUI()
 
     // store resulting hover set for next frame
     swap(mMouseHoverViews, mouse_hover_set);
+
+    // <RK> speech for a screen reader: after the mouse rests on a control or list row, say what it is. Not while a menu is open
+    // (the menu says its own items), not while something holds the mouse (dragging).
+    static LLCachedControl<bool> speech_hover(gSavedSettings, "RKScreenReaderHover", true);
+    if (speech_hover && RKSpeech::instance().isActive() && mMouseInWindow && !mouse_captor
+        && !(LLMenuGL::sMenuContainer && LLMenuGL::sMenuContainer->hasVisibleMenu()))
+    {
+        std::vector<LLView*> under_mouse;
+        for (const LLHandle<LLView>& handle : mMouseHoverViews)
+        {
+            if (LLView* viewp = handle.get())
+            {
+                under_mouse.push_back(viewp);
+            }
+        }
+        RKSpeechUI::hoverTick(under_mouse);
+    }
+    if (RKSpeech::instance().isActive())
+    {
+        RKSpeechUI::selectionTick();    // reads text that was just selected, once the selection stops
+    }
+    // </RK>
 
     // only handle hover events when UI is enabled
     if (gPipeline.hasRenderDebugFeatureMask(LLPipeline::RENDER_DEBUG_FEATURE_UI))

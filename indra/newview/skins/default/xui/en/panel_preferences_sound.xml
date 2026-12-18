@@ -1649,5 +1649,109 @@ Hover your mouse cursor over UUID field to show its default value.
 
     </panel>
 
+    <!-- <RK> Screen reader -->
+    <panel
+     top_pad="5"
+     bottom="-1"
+     left="1"
+     right="-1"
+     follows="all"
+     label="Screen reader"
+     name="Screen reader tab">
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="10"
+         left="10"
+         height="60"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_explanation">
+            The viewer can speak what is on screen: the window and control that has focus, menus, lists, chat and instant messages, and selected text. It speaks to a screen reader (NVDA on Windows, Orca on Linux) or, when you ask for it, to the voice that comes with your system. Press F9 at any time to turn speech on or off. To change that key, use Preferences, Controls, Toggle Screen Reader Speech.
+        </text>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="12"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_speech_label">
+            Speech:
+        </text>
+        <combo_box
+         control_name="RKScreenReaderSpeech"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderSpeech"
+         tool_tip="When the viewer speaks. It takes effect at once.">
+            <combo_box.item
+             label="Off"
+             name="speech_off"
+             value="0" />
+            <combo_box.item
+             label="Automatic: speak when a screen reader is running"
+             name="speech_auto"
+             value="1" />
+            <combo_box.item
+             label="Always: use the system voice when there is no screen reader"
+             name="speech_always"
+             value="2" />
+        </combo_box>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="12"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_echo_label">
+            Typing echo:
+        </text>
+        <combo_box
+         control_name="RKScreenReaderEcho"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderEcho"
+         tool_tip="Say each letter and word as you type it. A screen reader usually does this by itself.">
+            <combo_box.item
+             label="Never"
+             name="echo_never"
+             value="0" />
+            <combo_box.item
+             label="Automatic: only with the system voice, when no screen reader is running"
+             name="echo_auto"
+             value="1" />
+            <combo_box.item
+             label="Always"
+             name="echo_always"
+             value="2" />
+        </combo_box>
+
+        <check_box
+         control_name="RKScreenReaderHover"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="10"
+         top_pad="14"
+         width="480"
+         label="Say what the mouse rests on"
+         name="RKScreenReaderHover"
+         tool_tip="After the mouse rests on a button, list row or other control for a moment, say what it is." />
+
+    </panel>
+
 </tab_container>
 </panel>

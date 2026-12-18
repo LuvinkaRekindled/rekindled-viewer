@@ -30,6 +30,7 @@
 #include "piemenu.h"
 #include "pieslice.h"
 #include "pieseparator.h"
+#include "rkspeechui.h"
 #include "llviewercontrol.h"
 #include "llviewerwindow.h"
 
@@ -159,6 +160,7 @@ void PieMenu::show(S32 x, S32 y, LLView* spawning_view)
 
     // play a sound
     make_ui_sound("UISndPieMenuAppear");
+    RKSpeechUI::say("pie menu", true);  // <RK/> for a screen reader
 
     LL_DEBUGS("Pie") << "PieMenu::show(): " << x << " " << y << LL_ENDL;
 
@@ -448,6 +450,13 @@ void PieMenu::draw()
                     // get the appropriate UI sound and play it
                     std::string soundName = llformat("UISndPieMenuSliceHighlight%d", num);
                     make_ui_sound(soundName.c_str());
+
+                    // <RK> say the slice, for a screen reader
+                    if (!label.empty())
+                    {
+                        RKSpeechUI::say(dynamic_cast<PieMenu*>(item) ? label + ", menu" : label, true);
+                    }
+                    // </RK>
 
                     // remember which slice we highlighted last, so we only play the sound once
                     mOldSlice = mSlice;

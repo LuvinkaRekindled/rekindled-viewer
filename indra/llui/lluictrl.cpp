@@ -29,6 +29,7 @@
 
 #define LLUICTRL_CPP
 #include "lluictrl.h"
+#include "rkspeechui.h"
 #include "llviewereventrecorder.h"
 #include "llfocusmgr.h"
 #include "llpanel.h"
@@ -447,6 +448,8 @@ void LLUICtrl::onCommit()
         }
         (*mCommitSignal)(this, getValue());
     }
+
+    RKSpeechUI::committed(this);    // <RK/> for a screen reader
 }
 
 //virtual

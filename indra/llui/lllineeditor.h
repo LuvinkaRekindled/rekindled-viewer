@@ -256,12 +256,31 @@ public:
     void            setPassDelete(bool b)           { mPassDelete = b; }
     void            setAllowEmoji(bool b)           { mAllowEmoji = b; }
     void            setDrawAsterixes(bool b);
+    bool            getDrawAsterixes() const        { return mDrawAsterixes; }  // <RK/> a password field: speech never reads it
 
     // get the cursor position of the beginning/end of the prev/next word in the text
     S32             prevWordPos(S32 cursorPos) const;
     S32             nextWordPos(S32 cursorPos) const;
 
     bool            hasSelection() const { return (mSelectionStart != mSelectionEnd); }
+    // <RK> the selection, for a screen reader
+    bool getSelectionRange(S32& start, S32& end) const
+    {
+        start = llmin(mSelectionStart, mSelectionEnd);
+        end = llmax(mSelectionStart, mSelectionEnd);
+        return start != end;
+    }
+    LLWString getSelectedWText() const
+    {
+        S32 start, end;
+        const LLWString& all = getWText();
+        if (!getSelectionRange(start, end) || start < 0 || start >= (S32)all.length())
+        {
+            return LLWString();
+        }
+        return all.substr(start, llmin(end, (S32)all.length()) - start);
+    }
+    // </RK>
     void            startSelection();
     void            endSelection();
     void            extendSelection(S32 new_cursor_pos);
