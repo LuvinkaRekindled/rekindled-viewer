@@ -527,6 +527,15 @@ private:
     std::mutex mArenaMutex;
     std::vector<ArenaBlock*> mArenaBlocks;                   // stable addresses; ArenaRef::mBlock indexes it (a destroyed block leaves a null)
     ArenaStats mArenaCounters;
+    // the last arena blocks that were destroyed (under mArenaMutex): the loss report says when a faulting address lies inside one of them (the logs never said when a block went)
+    struct DestroyedArenaBlock
+    {
+        unsigned long long mAddress = 0, mSize = 0, mCreatedFrame = 0, mDestroyedFrame = 0;
+        bool mAccel = false, mHost = false, mDedicated = false, mShared = false;
+    };
+    static constexpr U32 kDestroyedBlocks = 64;
+    DestroyedArenaBlock mDestroyedBlocks[kDestroyedBlocks];
+    U64 mDestroyedBlocksTotal = 0;
 };
 
 // How the swapchain presents (setting RKVkPresentMode with the Vertical Sync preference; the environment variable RK_VK_PRESENT overrides both).

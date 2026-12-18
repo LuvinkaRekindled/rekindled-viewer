@@ -1849,6 +1849,30 @@ void Context::reportCheckpoints(const char* when)
                                     LL_WARNS("Vulkan") << "    which is " << dedicated << LL_ENDL;
                                 }
                             }
+                            if (lock.owns_lock())
+                            {
+                                // a block that was destroyed lately (the last 64): is the address inside one?
+                                const U64 remembered = std::min<U64>(mDestroyedBlocksTotal, kDestroyedBlocks);
+                                bool inside = false;
+                                U64 oldest_frame = ~0ull;
+                                for (U64 k = 0; k < remembered; ++k)
+                                {
+                                    const DestroyedArenaBlock& d = mDestroyedBlocks[k];
+                                    oldest_frame = std::min<U64>(oldest_frame, d.mDestroyedFrame);
+                                    if (at + 1 > d.mAddress && at < d.mAddress + d.mSize + 0x1000)
+                                    {
+                                        inside = true;
+                                        LL_WARNS("Vulkan") << "    which is inside an arena block that was DESTROYED " << (mFrameNumber - d.mDestroyedFrame) << " frames before this report (frame " << d.mDestroyedFrame << "): "
+                                                           << (d.mAccel ? "accel" : (d.mHost ? "host" : (d.mShared ? "shared" : "device"))) << (d.mDedicated ? " dedicated" : "") << ", " << (d.mSize >> 20) << " MB at 0x" << std::hex << d.mAddress << std::dec
+                                                           << ", made in frame " << d.mCreatedFrame << " (lived " << (d.mDestroyedFrame - d.mCreatedFrame) << " frames)" << LL_ENDL;
+                                    }
+                                }
+                                if (!inside)
+                                {
+                                    LL_WARNS("Vulkan") << "    no block among the last " << remembered << " destroyed arena blocks holds it (" << mDestroyedBlocksTotal << " destroyed in all"
+                                                       << (remembered ? ", the oldest remembered in frame " + std::to_string(oldest_frame) : std::string()) << ")" << LL_ENDL;
+                                }
+                            }
                             for (const auto& describer : mAddressDescribers)
                             {
                                 const std::string what = describer ? describer(at) : std::string();
@@ -3077,6 +3101,17 @@ void Context::arenaDestroyBlock(ArenaBlock* block)
         if (slot == block) slot = nullptr;
     }
     flight(FL_MISC, 2ull, (unsigned long long)block->mAddress, (unsigned long long)block->mSize, ((unsigned long long)(block->mAccel ? 1 : 0) << 2) | ((unsigned long long)(block->mHost ? 1 : 0) << 1) | (block->mDedicated ? 1ull : 0ull));
+    {
+        DestroyedArenaBlock& d = mDestroyedBlocks[mDestroyedBlocksTotal++ % kDestroyedBlocks];
+        d.mAddress = (unsigned long long)block->mAddress;
+        d.mSize = (unsigned long long)block->mSize;
+        d.mCreatedFrame = block->mCreatedFrame;
+        d.mDestroyedFrame = mFrameNumber;
+        d.mAccel = block->mAccel;
+        d.mHost = block->mHost;
+        d.mDedicated = block->mDedicated;
+        d.mShared = block->mShared;
+    }
     vmaDestroyVirtualBlock(block->mVirtual);
     vmaDestroyBuffer(mAllocator, block->mBuffer, block->mAllocation);
     ++mArenaCounters.mBlocksReleased;
