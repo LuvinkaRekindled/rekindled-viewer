@@ -262,6 +262,7 @@
 
 // includes for idle() idleShutdown()
 #include "llviewercontrol.h"
+#include "rkspeech.h"
 #include <filesystem>
 #include <fstream>
 #include "lleventnotifier.h"
@@ -2274,6 +2275,7 @@ bool LLAppViewer::cleanup()
     LLVOAvatar::sPalJobsJoin();     // <FS> the palette jobs read avatars: done before anything goes (release sweep 2026-12-05, 2.10: display(), which joins them, is not run when exiting)
     RKShaderProgram::dumpProgramCensus(); // <FS> RK_VK_PROGRAM_CENSUS=1 (shader cleanup, stage 4): what the run loaded and bound, while the programs are still there
     RKVkBridge::stopAsync(); // <FS> the Vulkan mirror thread must be done before anything is torn down
+    RKSpeech::instance().shutdown(); // <RK> the speech thread for screen readers
 
 #if LL_VELOPACK
     // Apply any pending Velopack update before shutdown

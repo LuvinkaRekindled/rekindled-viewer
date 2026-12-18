@@ -22981,6 +22981,39 @@ Change of this parameter will affect the layout of buttons in notification toast
     <key>Value</key>
     <real>0.0</real>
   </map>
+  <key>RKScreenReaderSpeech</key>
+  <map>
+    <key>Comment</key>
+    <string>Speak for a screen reader: 0 never, 1 automatic (when a screen reader is found), 2 always (with the system voice if there is no screen reader). Takes effect at once.</string>
+    <key>Persist</key>
+    <integer>1</integer>
+    <key>Type</key>
+    <string>S32</string>
+    <key>Value</key>
+    <integer>1</integer>
+  </map>
+  <key>RKScreenReaderEcho</key>
+  <map>
+    <key>Comment</key>
+    <string>Say what is typed: 0 never, 1 automatic (only when the viewer speaks with the system voice and no screen reader is running, since a screen reader echoes typing itself), 2 always.</string>
+    <key>Persist</key>
+    <integer>1</integer>
+    <key>Type</key>
+    <string>S32</string>
+    <key>Value</key>
+    <integer>1</integer>
+  </map>
+  <key>RKScreenReaderHover</key>
+  <map>
+    <key>Comment</key>
+    <string>With screen reader speech on, say what a control or list row is after the mouse rests on it for a moment.</string>
+    <key>Persist</key>
+    <integer>1</integer>
+    <key>Type</key>
+    <string>Boolean</string>
+    <key>Value</key>
+    <integer>1</integer>
+  </map>
   <key>RKInstantParcelSky</key>
   <map>
     <key>Comment</key>

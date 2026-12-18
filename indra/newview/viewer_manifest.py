@@ -105,6 +105,7 @@ class ViewerManifest(LLManifest,FSViewerManifest):
                 self.path("rekindled-licenses.txt")
                 self.path("apache-2.0.txt")
                 self.path("glslang-license.txt")
+                self.path("nvda-controller-license.txt")    # <RK> the licence of the NVDA library below
 
                 # include the entire shaders directory recursively
                 self.path("shaders")
@@ -687,6 +688,9 @@ class Windows_x86_64_Manifest(ViewerManifest):
             if self.args['openal'].lower() == 'on':
                 # Get openal dll
                 self.path("OpenAL32.dll")
+
+            # <RK> NVDA's controller client: how the viewer speaks to the NVDA screen reader (loaded only when NVDA runs)
+            self.path_optional("nvdaControllerClient.dll")
 
             # For textures
             self.path_optional("openjp2.dll")

@@ -87,6 +87,7 @@ set(llcommon_SOURCE_FILES
     llsdserialize_xml.cpp
     llsdutil.cpp
     llsingleton.cpp
+    rkspeech.cpp
     llstacktrace.cpp
     llstreamqueue.cpp
     llstreamtools.cpp
@@ -223,6 +224,7 @@ set(llcommon_HEADER_FILES
     llsdutil.h
     llsimplehash.h
     llsingleton.h
+    rkspeech.h
     llstacktrace.h
     llstl.h
     llstreamqueue.h
