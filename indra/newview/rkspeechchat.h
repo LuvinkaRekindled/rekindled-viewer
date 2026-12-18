@@ -36,6 +36,13 @@ namespace RKSpeechChat
     // an answer (it has buttons) interrupts what is being said; a plain tip waits its turn.
     void sayNotification(LLNotificationPtr notification);
 
+    // The key actions. readBack says the newest line that was spoken (chat, IM or notice), and each press within a few
+    // seconds goes one line further back. sayWhereAmI says the region, parcel, position and the way you face.
+    // sayNearby names the people close by with their distance and direction, nearest first.
+    void readBack();
+    void sayWhereAmI();
+    void sayNearby();
+
     // Lets spoken text say who or where a Second Life link is, as the viewer shows it, instead of "link".
     void installLinkResolver();
 

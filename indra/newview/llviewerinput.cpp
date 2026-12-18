@@ -55,6 +55,7 @@
 #include "fsfloatersearch.h"
 #include "llvoiceclient.h"
 #include "rkspeech.h"
+#include "rkspeechchat.h"
 
 //
 // Constants
@@ -1005,6 +1006,32 @@ bool toggle_speech(EKeystate s)
 }
 // </RK>
 
+// <RK> Speech keys: stop talking, read the last chat lines again, say where I am, say who is nearby
+bool speech_stop(EKeystate s)
+{
+    if (KEYSTATE_DOWN == s) RKSpeech::instance().stop();
+    return true;
+}
+
+bool speech_read_chat(EKeystate s)
+{
+    if (KEYSTATE_DOWN == s) RKSpeechChat::readBack();
+    return true;
+}
+
+bool speech_where_am_i(EKeystate s)
+{
+    if (KEYSTATE_DOWN == s) RKSpeechChat::sayWhereAmI();
+    return true;
+}
+
+bool speech_nearby(EKeystate s)
+{
+    if (KEYSTATE_DOWN == s) RKSpeechChat::sayNearby();
+    return true;
+}
+// </RK>
+
 bool voice_follow_key(EKeystate s)
 {
     if (KEYSTATE_DOWN == s)
@@ -1140,6 +1167,10 @@ REGISTER_KEYBOARD_ACTION("teleport_to", teleport_to);
 REGISTER_KEYBOARD_ACTION("walk_to", walk_to);
 REGISTER_KEYBOARD_GLOBAL_ACTION("toggle_voice", toggle_voice);
 REGISTER_KEYBOARD_GLOBAL_ACTION("toggle_speech", toggle_speech);   // <RK/>
+REGISTER_KEYBOARD_GLOBAL_ACTION("speech_stop", speech_stop);   // <RK/>
+REGISTER_KEYBOARD_GLOBAL_ACTION("speech_read_chat", speech_read_chat);   // <RK/>
+REGISTER_KEYBOARD_GLOBAL_ACTION("speech_where_am_i", speech_where_am_i);   // <RK/>
+REGISTER_KEYBOARD_GLOBAL_ACTION("speech_nearby", speech_nearby);   // <RK/>
 REGISTER_KEYBOARD_GLOBAL_ACTION("voice_follow_key", voice_follow_key);
 REGISTER_KEYBOARD_ACTION(script_mouse_handler_name, script_trigger_lbutton);
 #undef REGISTER_KEYBOARD_ACTION

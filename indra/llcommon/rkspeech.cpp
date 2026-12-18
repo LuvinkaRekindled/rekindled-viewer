@@ -580,6 +580,25 @@ void RKSpeech::speak(const std::string& utf8, bool interrupt)
     mImpl->mCv.notify_all();
 }
 
+void RKSpeech::stop()
+{
+    if (!isActive())
+    {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lock(mImpl->mMutex);
+        if (mImpl->mQuit)
+        {
+            return;
+        }
+        mImpl->mQueue.clear();
+        mImpl->mProtectUntil = Clock::time_point();
+        mImpl->mQueue.push_back({ " ", true });     // an empty sentence that cuts off what is being said
+    }
+    mImpl->mCv.notify_all();
+}
+
 void RKSpeech::announce()
 {
     if (!isActive())

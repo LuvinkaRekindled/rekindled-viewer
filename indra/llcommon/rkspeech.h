@@ -63,6 +63,9 @@ public:
     // interrupt: drop what is still waiting and cut off what is being said (unless it is the start-up greeting).
     void speak(const std::string& utf8, bool interrupt);
 
+    // Stops talking at once and drops everything waiting, including the start-up greeting.
+    void stop();
+
     // Says that speech is on. The greeting is not cut off for the next few seconds.
     void announce();
 

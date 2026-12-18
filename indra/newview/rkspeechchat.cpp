@@ -22,14 +22,59 @@
 #include "rkspeechchat.h"
 
 #include "llagent.h"
+#include "llavatarname.h"
+#include "llavatarnamecache.h"
 #include "llchat.h"
 #include "llnotifications.h"
+#include "llparcel.h"
 #include "lltrans.h"
 #include "llurlmatch.h"
 #include "llurlregistry.h"
+#include "llviewercontrol.h"
+#include "llviewerparcelmgr.h"
+#include "llviewerregion.h"
+#include "llvoavatarself.h"
+#include "llworld.h"
 #include "rkspeech.h"
 #include "rkspeechui.h"
 #include "rlvactions.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <deque>
+#include <vector>
+
+namespace
+{
+    // The last lines that were spoken, for the "read it again" key
+    std::deque<std::string> sHistory;
+
+    void remember(const std::string& line)
+    {
+        sHistory.push_back(line);
+        if (sHistory.size() > 40)
+        {
+            sHistory.pop_front();
+        }
+    }
+
+    // 8 compass points for a direction in degrees clockwise from north
+    std::string compassName(F32 degrees)
+    {
+        static const char* names[] = { "north", "north east", "east", "south east", "south", "south west", "west", "north west" };
+        while (degrees < 0.f)
+        {
+            degrees += 360.f;
+        }
+        return names[((S32)std::floor(degrees / 45.f + 0.5f)) % 8];
+    }
+
+    F32 headingDegrees(F32 east, F32 north)
+    {
+        return std::atan2(east, north) * 180.f / F_PI;
+    }
+}
 
 void RKSpeechChat::installLinkResolver()
 {
@@ -99,6 +144,7 @@ void RKSpeechChat::sayNotification(LLNotificationPtr notification)
     {
         line += ". Buttons: " + buttons;
     }
+    remember(line);
     RKSpeechUI::notification(line, button_count > 0);
 }
 
@@ -161,5 +207,136 @@ void RKSpeechChat::sayChat(const LLChat& chat)
     {
         line = name + (emote ? " " : ": ") + text;
     }
+    remember(line);
     RKSpeechUI::say(line, false);
+}
+
+void RKSpeechChat::readBack()
+{
+    static S32 sBack = 0;
+    static std::chrono::steady_clock::time_point sLast;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - sLast > std::chrono::seconds(6))
+    {
+        sBack = 0;      // a new start: the newest line first
+    }
+    sLast = now;
+
+    const S32 count = (S32)sHistory.size();
+    if (count == 0)
+    {
+        RKSpeechUI::say("nothing to read yet", true);
+    }
+    else if (sBack >= count)
+    {
+        RKSpeechUI::say("that is the oldest line", true);
+    }
+    else
+    {
+        RKSpeechUI::say(sHistory[count - 1 - sBack], true);
+        ++sBack;
+    }
+}
+
+void RKSpeechChat::sayWhereAmI()
+{
+    LLViewerRegion* region = gAgent.getRegion();
+    if (!region || !isAgentAvatarValid())
+    {
+        RKSpeechUI::say("not in a region yet", true);
+        return;
+    }
+    if (RlvActions::isRlvEnabled() && !RlvActions::canShowLocation())
+    {
+        RKSpeechUI::say("location hidden", true);
+        return;
+    }
+
+    std::vector<std::string> parts;
+    parts.push_back(region->getName());
+    if (LLParcel* parcel = LLViewerParcelMgr::getInstance()->getAgentParcel())
+    {
+        if (!parcel->getName().empty())
+        {
+            parts.push_back("parcel " + parcel->getName());
+        }
+    }
+    const LLVector3 pos = region->getPosRegionFromGlobal(gAgent.getPositionGlobal());
+    parts.push_back(llformat("at %d, %d, altitude %d", (S32)pos.mV[VX], (S32)pos.mV[VY], (S32)pos.mV[VZ]));
+    const LLVector3 at = gAgent.getFrameAgent().getAtAxis();
+    parts.push_back("facing " + compassName(headingDegrees(at.mV[VX], at.mV[VY])));
+    if (gAgent.getFlying())
+    {
+        parts.push_back("flying");
+    }
+    if (gAgentAvatarp->isSitting())
+    {
+        parts.push_back("sitting");
+    }
+
+    std::string text;
+    for (const std::string& part : parts)
+    {
+        text += (text.empty() ? "" : ", ") + part;
+    }
+    RKSpeechUI::say(text, true);
+}
+
+void RKSpeechChat::sayNearby()
+{
+    struct Entry
+    {
+        F32 distance;
+        std::string name;
+        std::string direction;
+    };
+
+    const F32 range = std::max(gSavedSettings.getF32("NearMeRange"), 1.f);
+    uuid_vec_t ids;
+    std::vector<LLVector3d> positions;
+    const LLVector3d here = gAgent.getPositionGlobal();
+    LLWorld::getInstance()->getAvatars(&ids, &positions, here, range);
+
+    const bool hide_names = RlvActions::isRlvEnabled() && !RlvActions::canShowName(RlvActions::SNC_DEFAULT);
+    std::vector<Entry> entries;
+    for (size_t i = 0; i < ids.size() && i < positions.size(); ++i)
+    {
+        if (ids[i] == gAgent.getID())
+        {
+            continue;
+        }
+        const LLVector3d delta = positions[i] - here;
+        Entry entry;
+        entry.distance = (F32)delta.length();
+        entry.name = "someone";
+        if (!hide_names)
+        {
+            LLAvatarName av_name;
+            if (LLAvatarNameCache::get(ids[i], &av_name))
+            {
+                entry.name = av_name.getDisplayName();
+            }
+        }
+        entry.direction = compassName(headingDegrees((F32)delta.mdV[VX], (F32)delta.mdV[VY]));
+        entries.push_back(entry);
+    }
+    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.distance < b.distance; });
+
+    if (entries.empty())
+    {
+        RKSpeechUI::say(llformat("nobody within %d meters", (S32)range), true);
+        return;
+    }
+    std::string text = (entries.size() == 1) ? "1 person" : llformat("%d people", (S32)entries.size());
+    text += llformat(" within %d meters: ", (S32)range);
+    const size_t shown = std::min<size_t>(entries.size(), 8);
+    for (size_t i = 0; i < shown; ++i)
+    {
+        text += (i ? "; " : "") + entries[i].name + llformat(", %d meters ", (S32)entries[i].distance) + entries[i].direction;
+    }
+    if (entries.size() > shown)
+    {
+        text += llformat("; and %d more", (S32)(entries.size() - shown));
+    }
+    RKSpeechUI::say(text, true);
 }

@@ -2,6 +2,10 @@
 <keys xml_version="1">
   <first_person>
     <binding key="F9" mask="NONE" command="toggle_speech"/>
+    <binding key="F6" mask="NONE" command="speech_read_chat"/>
+    <binding key="F7" mask="NONE" command="speech_where_am_i"/>
+    <binding key="F11" mask="NONE" command="speech_nearby"/>
+    <binding key="F12" mask="NONE" command="speech_stop"/>
     <binding key="A" mask="NONE" command="slide_left"/>
     <binding key="D" mask="NONE" command="slide_right"/>
     <binding key="W" mask="NONE" command="push_forward"/>
@@ -28,6 +32,10 @@
   </first_person>
   <third_person>
     <binding key="F9" mask="NONE" command="toggle_speech"/>
+    <binding key="F6" mask="NONE" command="speech_read_chat"/>
+    <binding key="F7" mask="NONE" command="speech_where_am_i"/>
+    <binding key="F11" mask="NONE" command="speech_nearby"/>
+    <binding key="F12" mask="NONE" command="speech_stop"/>
     <binding key="A" mask="NONE" command="turn_left"/>
     <binding key="D" mask="NONE" command="turn_right"/>
     <binding key="A" mask="SHIFT" command="slide_left"/>
@@ -96,6 +104,10 @@
   </third_person>
   <sitting>
     <binding key="F9" mask="NONE" command="toggle_speech"/>
+    <binding key="F6" mask="NONE" command="speech_read_chat"/>
+    <binding key="F7" mask="NONE" command="speech_where_am_i"/>
+    <binding key="F11" mask="NONE" command="speech_nearby"/>
+    <binding key="F12" mask="NONE" command="speech_stop"/>
     <binding key="A" mask="ALT" command="spin_around_cw"/>
     <binding key="D" mask="ALT" command="spin_around_ccw"/>
     <binding key="W" mask="ALT" command="move_forward"/>
@@ -175,6 +187,10 @@
   </sitting>
   <edit_avatar>
     <binding key="F9" mask="NONE" command="toggle_speech"/>
+    <binding key="F6" mask="NONE" command="speech_read_chat"/>
+    <binding key="F7" mask="NONE" command="speech_where_am_i"/>
+    <binding key="F11" mask="NONE" command="speech_nearby"/>
+    <binding key="F12" mask="NONE" command="speech_stop"/>
     <!--Avatar editing camera controls-->
     <binding key="A" mask="NONE" command="edit_avatar_spin_cw"/>
     <binding key="D" mask="NONE" command="edit_avatar_spin_ccw"/>

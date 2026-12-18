@@ -65,6 +65,50 @@
          value="Toggle Screen Reader Speech" />
     </rows>
     <rows
+     name="speech_read_chat"
+     value="speech_read_chat">
+        <columns
+         column="lst_action"
+         font="SansSerif"
+         halign="left"
+         name="lst_action"
+         tool_tip="Says the newest chat line, IM or notice again; press again within a few seconds for the one before"
+         value="Read Last Chat Line (screen reader)" />
+    </rows>
+    <rows
+     name="speech_where_am_i"
+     value="speech_where_am_i">
+        <columns
+         column="lst_action"
+         font="SansSerif"
+         halign="left"
+         name="lst_action"
+         tool_tip="Says the region, parcel, position and the way you face"
+         value="Say Where I Am (screen reader)" />
+    </rows>
+    <rows
+     name="speech_nearby"
+     value="speech_nearby">
+        <columns
+         column="lst_action"
+         font="SansSerif"
+         halign="left"
+         name="lst_action"
+         tool_tip="Says the people close by with their distance and direction, nearest first"
+         value="Say Who Is Nearby (screen reader)" />
+    </rows>
+    <rows
+     name="speech_stop"
+     value="speech_stop">
+        <columns
+         column="lst_action"
+         font="SansSerif"
+         halign="left"
+         name="lst_action"
+         tool_tip="Stops what is being said and clears what is waiting"
+         value="Stop Speaking (screen reader)" />
+    </rows>
+    <rows
      name="start_chat"
      value="start_chat">
         <columns
