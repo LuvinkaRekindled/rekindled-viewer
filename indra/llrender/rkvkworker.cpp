@@ -6908,6 +6908,11 @@ static void res_retain_alpha(const RKVkBridge::ShadowPacketsHeader& h, const U8*
     }
 }
 
+// alpha entries of a held fragment that became ready (kind 19) while their buffers could not be used at that moment (res_pair_ready false): nothing else holds such an entry later (res_enter only runs when the fragment
+// comes into range, and the events of changed buffers act on held entries only), so its leaves stayed out of the ray scene until the fragment left and came back or the texture changed again (2026-12-18: the plaza
+// trees, shadows back after a texture refresh). res_ray_membership holds them as soon as the buffers are usable. Pairs of { fragment id, entry index }.
+static std::vector<std::pair<U32, size_t>> sResAlphaRetry;
+
 // kind 19: entries whose textures changed name or readiness: { entry index, 4 names, ready }
 static void res_tex_update(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
 {
@@ -6955,6 +6960,10 @@ static void res_tex_update(const RKVkBridge::ShadowPacketsHeader& h, const U8* b
             {
                 res_alpha_hold(f, index);
             }
+        }
+        else if (!f.mAlphaHeld[index])
+        {
+            sResAlphaRetry.push_back({ h.mFragment, (size_t)index });
         }
     }
 }
@@ -8003,6 +8012,38 @@ static void res_ray_membership(U64 frame)
         held += item.mHeld ? 1 : 0;
     }
     sRes.mHeldNow = held;
+    // the alpha entries of held fragments that became ready while their buffers were not usable (res_tex_update): held as soon as the buffers are
+    if (!sResAlphaRetry.empty())
+    {
+        static U64 retried = 0;
+        std::vector<std::pair<U32, size_t>> keep;
+        for (const std::pair<U32, size_t>& r : sResAlphaRetry)
+        {
+            auto fit = sRes.mFrags.find(r.first);
+            if (fit == sRes.mFrags.end())
+            {
+                continue;
+            }
+            ResFrag& f = fit->second;
+            if (r.second >= f.mAlpha.size() || f.mAlphaHeld[r.second] || (f.mAlpha[r.second].mFlags & RKVkBridge::ALPHA_NOT_READY) || !f.mInCull || !sRes.mCull[f.mCullIndex].mHeld)
+            {
+                continue;       // held already, not wanted any more, or the fragment is out of range (res_enter holds it when it comes back)
+            }
+            if (res_pair_ready(f.mPairs[f.mAlphaPairOf[r.second]]))
+            {
+                res_alpha_hold(f, r.second);
+                if (++retried <= 20 || retried % 1000 == 0)
+                {
+                    RK_DIAG("VkScene") << "an alpha entry of a held fragment was held late, when its buffers became usable (" << retried << " so far)" << LL_ENDL;
+                }
+            }
+            else
+            {
+                keep.push_back(r);
+            }
+        }
+        sResAlphaRetry.swap(keep);
+    }
     // the alpha test reads the vertex data of a held alpha caster while the lighting traces, and the hit shading that of a held opaque caster with a material: its buffers count as in use this frame
     // (a CPU rewrite of a host-written range renames it first)
     const bool materials = Rt::materialsOn();
