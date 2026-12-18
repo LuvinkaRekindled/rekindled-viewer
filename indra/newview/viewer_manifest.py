@@ -689,8 +689,16 @@ class Windows_x86_64_Manifest(ViewerManifest):
                 # Get openal dll
                 self.path("OpenAL32.dll")
 
-            # <RK> NVDA's controller client: how the viewer speaks to the NVDA screen reader (loaded only when NVDA runs)
-            self.path_optional("nvdaControllerClient.dll")
+            # <RK> NVDA's controller client: how the viewer speaks to the NVDA screen reader. COMPLETELY OPTIONAL: nothing links against it (the viewer loads it by name at run time, only when NVDA runs), the
+            # Windows voice needs no library, and a package without it simply has no NVDA speech. It is not in git; to ship it, put the folder that holds nvdaControllerClient.dll (the x64 folder of
+            # NV Access's controllerClient zip, LGPL 2.1) in the environment variable NVDA_CONTROLLER_DIR before building the installer. Without the variable the shared libs staging directory is
+            # tried, and when the file is in neither place it is skipped.
+            nvda_dir = os.environ.get('NVDA_CONTROLLER_DIR', '')
+            if nvda_dir and os.path.isfile(os.path.join(nvda_dir, "nvdaControllerClient.dll")):
+                with self.prefix(src=nvda_dir):
+                    self.path("nvdaControllerClient.dll")
+            else:
+                self.path_optional("nvdaControllerClient.dll")
 
             # For textures
             self.path_optional("openjp2.dll")
