@@ -84,12 +84,12 @@
   <p>If you would rather not load it, clear the setting <code>RKRekindledStartPage</code> in the viewer's Debug Settings. The login screen then shows the grid's own page instead.</p>
 
   <h3 id="sending-logs">Sending logs</h3>
-  <p>The log sender is a separate script, not part of the viewer, for reporting a problem. It does nothing until you run it and type Y. It then uploads your viewer's logs, crash notes and settings to sl-op.com. They include your avatar name, your computer and graphics card details and places you visited. Network addresses, your computer user name and your saved login are removed first, and no crash dumps are sent. We use them only to find problems and do not share them. To limit abuse the server also keeps a one-way hash of the sending address and the date. Ask us, quoting the code the script showed you, and we will delete your logs.</p>
+  <p>The log sender is a separate script, not part of the viewer, for reporting a problem. It does nothing until you run it and type Y. It then uploads your viewer's logs, crash notes and settings to sl-op.com. They include your avatar name, your computer and graphics card details and places you visited. Network addresses, your computer user name and your saved login are removed first, and no memory dumps of the viewer are sent. If the graphics driver wrote a report of a crash (a file called gpu-fault-frame followed by a number, usually under a megabyte of shader and memory address details, no avatar or personal data), the script lists it and sends it as it is. We use them only to find problems and do not share them. To limit abuse the server also keeps a one-way hash of the sending address and the date. Ask us, quoting the code the script showed you, and we will delete your logs.</p>
 
   <h3>Nothing else</h3>
   <ul>
     <li><strong>No usage statistics or analytics</strong> are sent to us.</li>
-    <li><strong>No crash reports</strong> are sent to us. Crash reporting is not built into Rekindled. If the viewer crashes, any crash dump stays in the logs folder on your computer.</li>
+    <li><strong>No crash reports</strong> are sent to us. Crash reporting is not built into Rekindled. If the viewer crashes, any crash dump stays in the logs folder on your computer. The one exception is the graphics driver's crash report, which the log sender lists and sends only when you run it and confirm.</li>
     <li><strong>No update check.</strong> The viewer does not look for updates. New releases are on our downloads page.</li>
     <li><strong>No Firestorm project servers.</strong> Rekindled switches off the Firestorm data service (client tags and agent lists), the download of its grid list and its grid status query. Links you click yourself, such as help pages and release notes, open in your browser as in Firestorm.</li>
   </ul>
@@ -120,7 +120,7 @@
     <li><strong>Logs:</strong> <code>Rekindled.log</code> records the account name you logged in as, the addresses of the region servers, a machine identifier, and the performance report above including your MAC address. Look through a log before you share it with anyone.</li>
     <li><strong>Chat and instant message logs:</strong> kept on your computer according to your Privacy preferences.</li>
     <li><strong>On first run:</strong> on Windows, if you have used Firestorm before, Rekindled copies the Firestorm settings folder (except its logs) into its own. A login saved in Firestorm comes with it.</li>
-    <li><strong>Crash dumps:</strong> stored in the logs folder, never sent anywhere.</li>
+    <li><strong>Crash dumps:</strong> stored in the logs folder, never sent anywhere, except the graphics driver's crash report when you run the log sender and confirm.</li>
   </ul>
   <p>You can delete these folders at any time.</p>
 
