@@ -82,6 +82,10 @@ public:
     // does all the hard work of bringing the menu on the screen
     void draw() override;
 
+    // <RK> Set while a menu is opened from the keyboard (LLToolPie::openMenuAt): no mouse button is down, so the first click is over at once and the pie shrinks from its popup size to its normal one
+    static bool sOpenedByKeyboard;
+    // </RK>
+
     // showing/hiding the menu
     void show(S32 x, S32 y, LLView* spawning_view = nullptr);
     void hide();

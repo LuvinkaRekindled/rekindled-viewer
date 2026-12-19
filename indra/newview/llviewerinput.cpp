@@ -1043,6 +1043,19 @@ bool speech_target_previous(EKeystate s)
     if (KEYSTATE_DOWN == s) RKSpeechChat::stepTarget(false);
     return true;
 }
+
+// Step to the next / previous object close by that does something when clicked
+bool speech_object_next(EKeystate s)
+{
+    if (KEYSTATE_DOWN == s) RKSpeechChat::stepObject(true);
+    return true;
+}
+
+bool speech_object_previous(EKeystate s)
+{
+    if (KEYSTATE_DOWN == s) RKSpeechChat::stepObject(false);
+    return true;
+}
 // </RK>
 
 bool voice_follow_key(EKeystate s)
@@ -1184,8 +1197,13 @@ REGISTER_KEYBOARD_GLOBAL_ACTION("speech_stop", speech_stop);   // <RK/>
 REGISTER_KEYBOARD_GLOBAL_ACTION("speech_read_chat", speech_read_chat);   // <RK/>
 REGISTER_KEYBOARD_GLOBAL_ACTION("speech_where_am_i", speech_where_am_i);   // <RK/>
 REGISTER_KEYBOARD_GLOBAL_ACTION("speech_nearby", speech_nearby);   // <RK/>
-REGISTER_KEYBOARD_GLOBAL_ACTION("speech_target_next", speech_target_next);   // <RK/>
-REGISTER_KEYBOARD_GLOBAL_ACTION("speech_target_previous", speech_target_previous);   // <RK/>
+// <RK> The stepping keys are NOT global: their default keys, - and =, type characters, and a global binding would fire while typing a hyphen in a text field.
+// A plain binding is used only when nothing in the interface handled the key.
+REGISTER_KEYBOARD_ACTION("speech_target_next", speech_target_next);
+REGISTER_KEYBOARD_ACTION("speech_target_previous", speech_target_previous);
+REGISTER_KEYBOARD_ACTION("speech_object_next", speech_object_next);
+REGISTER_KEYBOARD_ACTION("speech_object_previous", speech_object_previous);
+// </RK>
 REGISTER_KEYBOARD_GLOBAL_ACTION("voice_follow_key", voice_follow_key);
 REGISTER_KEYBOARD_ACTION(script_mouse_handler_name, script_trigger_lbutton);
 #undef REGISTER_KEYBOARD_ACTION

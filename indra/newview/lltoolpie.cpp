@@ -229,21 +229,44 @@ bool LLToolPie::openMenuForAvatar(const LLUUID& avatar_id)
     {
         return false;
     }
+    return openMenuAt(avatar, avatar->getRenderPosition() + LLVector3(0.f, 0.f, 1.f));
+}
+
+// The same for an object (a linkset: its root), opened at the given point, which the caller makes the centre of the whole object
+bool LLToolPie::openMenuForObject(const LLUUID& object_id, const LLVector3& center_agent)
+{
+    LLViewerObject* object = gObjectList.findObject(object_id);
+    if (!object || object->isDead() || object->isAvatar())
+    {
+        return false;
+    }
+    return openMenuAt(object->getRootEdit(), center_agent);
+}
+
+bool LLToolPie::openMenuAt(LLViewerObject* object, const LLVector3& point_agent)
+{
+    if (!object)
+    {
+        return false;
+    }
     LLPickInfo pick;
     pick.mPickType = LLPickInfo::PICK_OBJECT;
-    pick.mObjectID = avatar_id;
-    pick.mPosGlobal = avatar->getPositionGlobal();
+    pick.mObjectID = object->getID();
+    pick.mPosGlobal = object->getPositionGlobal();
     pick.mKeyMask = MASK_NONE;
     LLCoordGL point(gViewerWindow->getWorldViewWidthScaled() / 2, gViewerWindow->getWorldViewHeightScaled() / 2);
     LLCoordGL projected;
-    if (LLViewerCamera::getInstance()->projectPosAgentToScreen(avatar->getRenderPosition() + LLVector3(0.f, 0.f, 1.f), projected, true))
+    if (LLViewerCamera::getInstance()->projectPosAgentToScreen(point_agent, projected, true))
     {
         point = projected;
     }
     pick.mMousePt = point;
     pick.mPickPt = point;
     mPick = pick;
-    return handleRightClickPick();
+    PieMenu::sOpenedByKeyboard = true;      // the pie takes it as "no mouse button is down" (its popup size then shrinks at once)
+    const bool opened = handleRightClickPick();
+    PieMenu::sOpenedByKeyboard = false;
+    return opened;
 }
 // </RK>
 

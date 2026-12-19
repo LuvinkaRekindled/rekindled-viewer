@@ -6,6 +6,10 @@
     <binding key="F7" mask="NONE" command="speech_where_am_i"/>
     <binding key="F11" mask="NONE" command="speech_nearby"/>
     <binding key="F12" mask="NONE" command="speech_stop"/>
+    <binding key="-" mask="NONE" command="speech_target_previous"/>
+    <binding key="=" mask="NONE" command="speech_target_next"/>
+    <binding key="-" mask="SHIFT" command="speech_object_previous"/>
+    <binding key="=" mask="SHIFT" command="speech_object_next"/>
     <binding key="A" mask="NONE" command="slide_left"/>
     <binding key="D" mask="NONE" command="slide_right"/>
     <binding key="W" mask="NONE" command="push_forward"/>
@@ -36,6 +40,10 @@
     <binding key="F7" mask="NONE" command="speech_where_am_i"/>
     <binding key="F11" mask="NONE" command="speech_nearby"/>
     <binding key="F12" mask="NONE" command="speech_stop"/>
+    <binding key="-" mask="NONE" command="speech_target_previous"/>
+    <binding key="=" mask="NONE" command="speech_target_next"/>
+    <binding key="-" mask="SHIFT" command="speech_object_previous"/>
+    <binding key="=" mask="SHIFT" command="speech_object_next"/>
     <binding key="A" mask="NONE" command="turn_left"/>
     <binding key="D" mask="NONE" command="turn_right"/>
     <binding key="A" mask="SHIFT" command="slide_left"/>
@@ -108,6 +116,10 @@
     <binding key="F7" mask="NONE" command="speech_where_am_i"/>
     <binding key="F11" mask="NONE" command="speech_nearby"/>
     <binding key="F12" mask="NONE" command="speech_stop"/>
+    <binding key="-" mask="NONE" command="speech_target_previous"/>
+    <binding key="=" mask="NONE" command="speech_target_next"/>
+    <binding key="-" mask="SHIFT" command="speech_object_previous"/>
+    <binding key="=" mask="SHIFT" command="speech_object_next"/>
     <binding key="A" mask="ALT" command="spin_around_cw"/>
     <binding key="D" mask="ALT" command="spin_around_ccw"/>
     <binding key="W" mask="ALT" command="move_forward"/>
@@ -191,6 +203,10 @@
     <binding key="F7" mask="NONE" command="speech_where_am_i"/>
     <binding key="F11" mask="NONE" command="speech_nearby"/>
     <binding key="F12" mask="NONE" command="speech_stop"/>
+    <binding key="-" mask="NONE" command="speech_target_previous"/>
+    <binding key="=" mask="NONE" command="speech_target_next"/>
+    <binding key="-" mask="SHIFT" command="speech_object_previous"/>
+    <binding key="=" mask="SHIFT" command="speech_object_next"/>
     <!--Avatar editing camera controls-->
     <binding key="A" mask="NONE" command="edit_avatar_spin_cw"/>
     <binding key="D" mask="NONE" command="edit_avatar_spin_ccw"/>

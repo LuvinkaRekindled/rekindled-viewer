@@ -72,7 +72,7 @@
          font="SansSerif"
          halign="left"
          name="lst_action"
-         tool_tip="Says the newest chat line, IM or notice again; press again within a few seconds for the one before"
+         tool_tip="Says the newest line of the conversation that has the focus (an IM or group tab, or nearby chat) again; with none focused, the newest chat line or notice. Press again within a few seconds for the one before. Only read for decides whether notices are included."
          value="Read Last Chat Line (screen reader)" />
     </rows>
     <rows
@@ -118,6 +118,28 @@
          name="lst_action"
          tool_tip="Moves to the previous person close by and says their name, distance and direction"
          value="Previous Nearby Person (screen reader)" />
+    </rows>
+    <rows
+     name="speech_object_next"
+     value="speech_object_next">
+        <columns
+         column="lst_action"
+         font="SansSerif"
+         halign="left"
+         name="lst_action"
+         tool_tip="Moves to the next object close by that does something when clicked (touch, sit, pay, buy, open), nearest first, and says its distance, direction and what a click does, then its name. The Menu key (or Shift+F10) then opens its menu at the middle of the object."
+         value="Next Nearby Object (screen reader)" />
+    </rows>
+    <rows
+     name="speech_object_previous"
+     value="speech_object_previous">
+        <columns
+         column="lst_action"
+         font="SansSerif"
+         halign="left"
+         name="lst_action"
+         tool_tip="Moves to the previous object close by that does something when clicked"
+         value="Previous Nearby Object (screen reader)" />
     </rows>
     <rows
      name="speech_stop"

@@ -1664,7 +1664,7 @@ void FSFloaterIM::updateMessages()
             mChatHistory->appendMessage(chat, chat_args, input_append_params);
             if (!is_history)
             {
-                RKSpeechChat::sayChat(chat);    // <RK/> for a screen reader
+                RKSpeechChat::sayChat(chat, mSessionID);    // <RK/> for a screen reader
             }
             mLastMessageIndex = msg["index"].asInteger();
 

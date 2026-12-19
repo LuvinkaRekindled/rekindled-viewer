@@ -76,6 +76,7 @@ public:
     void                stopClickToWalk();
     // <RK> The right-click menu of an avatar (or of yourself) from the keyboard, as a right click on the avatar's name tag would open it
     bool                openMenuForAvatar(const LLUUID& avatar_id);
+    bool                openMenuForObject(const LLUUID& object_id, const LLVector3& center_agent);
     // </RK>
 
     static void         selectionPropertiesReceived();
@@ -90,6 +91,7 @@ private:
     bool outsideSlop        (S32 x, S32 y, S32 start_x, S32 start_y);
     bool handleLeftClickPick();
     bool handleRightClickPick();
+    bool openMenuAt(LLViewerObject* object, const LLVector3& point_agent);     // <RK/> opens its menu as a right click on it at that point would
     bool useClickAction     (MASK mask, LLViewerObject* object,LLViewerObject* parent);
 
     void showVisualContextMenuEffect();

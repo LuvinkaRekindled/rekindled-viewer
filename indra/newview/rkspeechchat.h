@@ -23,6 +23,7 @@
 #include <string>
 
 #include "llnotificationptr.h"
+#include "lluuid.h"
 
 class LLChat;
 
@@ -30,7 +31,8 @@ namespace RKSpeechChat
 {
     // A line that was just added to nearby chat or to an IM window. Speaks "Name: text" (queued behind what is
     // being said), unless it is your own, from a saved log, or muted. Does nothing when speech is off.
-    void sayChat(const LLChat& chat);
+    // session: the IM or group conversation the line belongs to (null for nearby chat), so the read-back key can follow the tab you are in.
+    void sayChat(const LLChat& chat, const LLUUID& session = LLUUID::null);
 
     // A notification that was just shown as a toast or a dialog: what it says, and its buttons. One that asks for
     // an answer (it has buttons) interrupts what is being said; a plain tip waits its turn.
@@ -47,7 +49,15 @@ namespace RKSpeechChat
     // their name, distance and direction; past the last it starts again. openTargetMenu opens the right-click menu of
     // the person it stopped on, as a click on their name tag would, or your own when there is nobody (or they left).
     void stepTarget(bool forward);
+    // The same for objects that do something when clicked (touch, sit, pay, buy, open ...): stepObject says the distance,
+    // direction and what a click does, then the name when the simulator has told it. The menu of an object opens at the
+    // middle of the whole object.
+    void stepObject(bool forward);
     void openTargetMenu();
+
+    // The simulator's answer to a request for an object's properties carries its name; the selection code hands every
+    // name to this, so the object keys have it whichever object the mouse is over.
+    void rememberObjectName(const LLUUID& id, const std::string& name);
 
     // Lets spoken text say who or where a Second Life link is, as the viewer shows it, instead of "link".
     void installLinkResolver();
