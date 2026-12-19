@@ -53,6 +53,8 @@ std::shared_ptr<const RKVkBridge::ConsumerList> RKVkBridge::consumerListRead() {
 bool RKVkBridge::viewRequest(U32, U32, const CullParams&) { return false; }
 std::shared_ptr<const RKVkBridge::ViewSet> RKVkBridge::viewSetRead(U32) { return nullptr; }
 void RKVkBridge::viewSetPublish(std::shared_ptr<const ViewSet>) {}
+std::shared_ptr<std::atomic<U8>> RKVkBridge::alphaResStateMake(U32) { return std::make_shared<std::atomic<U8>>((U8)0); }
+void RKVkBridge::alphaResResult(U32, bool) {}
 void RKVkBridge::shadowPackets(const ShadowPacketsHeader&, const void*, size_t) {}
 bool RKVkBridge::paletteArenaAcquire(U32, PaletteArena&) { return false; }
 void RKVkBridge::paletteArenaRegister(U32, F32*, U64, U32) {}
@@ -1906,6 +1908,50 @@ void RKVkBridge::viewSetPublish(std::shared_ptr<const ViewSet> set)
         gViewSets.clear();      // (ids that are no longer asked for: the probes come and go)
     }
     gViewSets[set->mId] = std::move(set);
+}
+
+namespace
+{
+std::mutex gAlphaResMutex;
+std::unordered_map<U32, std::weak_ptr<std::atomic<U8>>> gAlphaRes;      // fragment id -> its state (the viewer's fragment owns it: an entry whose fragment is gone expires and is swept)
+}
+
+std::shared_ptr<std::atomic<U8>> RKVkBridge::alphaResStateMake(U32 fragment)
+{
+    std::lock_guard<std::mutex> lock(gAlphaResMutex);
+    static U32 makes = 0;
+    if ((++makes & 1023u) == 0)
+    {
+        for (auto it = gAlphaRes.begin(); it != gAlphaRes.end(); )
+        {
+            it = it->second.expired() ? gAlphaRes.erase(it) : std::next(it);
+        }
+    }
+    std::shared_ptr<std::atomic<U8>> state = gAlphaRes[fragment].lock();
+    if (!state)
+    {
+        state = std::make_shared<std::atomic<U8>>((U8)0);
+        gAlphaRes[fragment] = state;
+    }
+    state->store(0, std::memory_order_release);
+    return state;
+}
+
+void RKVkBridge::alphaResResult(U32 fragment, bool complete)
+{
+    std::shared_ptr<std::atomic<U8>> state;
+    {
+        std::lock_guard<std::mutex> lock(gAlphaResMutex);
+        const auto it = gAlphaRes.find(fragment);
+        if (it != gAlphaRes.end())
+        {
+            state = it->second.lock();
+        }
+    }
+    if (state)
+    {
+        state->store(complete ? 2 : 1, std::memory_order_release);
+    }
 }
 
 void RKVkBridge::shadowPacketsImpl(const ShadowPacketsHeader& header, const U8* blob)

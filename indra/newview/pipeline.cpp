@@ -9257,7 +9257,8 @@ struct RKSceneFragment
     std::vector<U8> mSentReady;
     bool mAlphaRegistered = false;                      // in the texture registry, the key map and the alpha sweep
     bool mAlphaSent = false;
-    bool mAlphaResSent = false;                         // item B: its alpha entries' indices went to the worker (kind 38): the worker draws them itself (kind 37)
+    bool mAlphaResSent = false;                         // item B: its alpha entries' indices went to the worker (kind 38): the worker draws them itself (kind 37) once it says so (mAlphaResState)
+    std::shared_ptr<std::atomic<U8>> mAlphaResState;    // 2026-12-19: the worker's answer for the last kind 38 (RKVkBridge::alphaResStateMake): 2 = every alpha entry has its row; read by the pool's threads
     // J1 K6 S5b: what the cascades' render map job reads of the group's draw map, kept here when the fragment is made (scene_fragment_walk_summary): the job then does not walk the draw map
     bool mWalkValid = false, mWalkNonEmpty = false;
     U8 mWalkAlphaBits = 0;                              // 1 = the draw map has a PASS_ALPHA entry, 2 = PASS_ALPHA_RIGGED
@@ -9360,6 +9361,13 @@ bool scene_alpha_on()
 bool alpha_res_wanted()
 {
     return true;
+}
+// 2026-12-19: "the worker draws the alpha entries of this fragment" (raster shadow passes): the indices went to the worker AND the worker has answered that every entry has its row (RKVkBridge::alphaResStateMake / alphaResResult:
+// the row table or the index pool full, or no 16 bit indices, is an answer of "no"). Until the answer, and after a "no", the entries are named by the viewer like those of a fragment never sent. The filter, the walk and
+// append_fragment_alpha went by mAlphaResSent alone before: entries without a row were drawn by nobody (shadows of tree leaves gone for good), and so were all of them in the frames before the worker handled the packet.
+static inline bool scene_alpha_res_held(const RKSceneFragment* f)
+{
+    return f->mAlphaResSent && f->mAlphaResState && f->mAlphaResState->load(std::memory_order_acquire) == 2;
 }
 // the textures of resident alpha entries: one record each, with the users (fragment, local number); resolved once a frame for the fragments in range
 struct AlphaTexUse { RKSceneFragment* mFrag; U32 mLocal; };
@@ -14780,6 +14788,8 @@ static void scene_alpha_frame(U64 frame)
             indices_header.mKind = 38;
             indices_header.mEntries = (U32)f->mAlpha.size();
             indices_header.mFragment = f->mId;
+            // the fragment's state goes back to "no answer" before the packet is sent (a second send of the same fragment as well): the entries are named by the viewer until the worker has said every one has its row
+            f->mAlphaResState = RKVkBridge::alphaResStateMake(f->mId);
             RKVkBridge::shadowPackets(indices_header, payload.data(), payload.size() * sizeof(U32));
             f->mAlphaResSent = true;
         }
@@ -16168,7 +16178,7 @@ void LLPipeline::shadowPrepRenderMap(ShadowCascadePrep& prep, U32 begin, U32 end
         }
         for (const auto& at : (raster_rt ? walk_frag->mWalkAlphaTypesRaster : walk_frag->mWalkAlphaTypes))
         {
-            if (hasRenderType(at[0]) && ((at[1] && !(skip_alpha == 2 ? walk_frag->mAlphaSent : walk_frag->mAlphaResSent)) || at[2]))
+            if (hasRenderType(at[0]) && ((at[1] && !(skip_alpha == 2 ? walk_frag->mAlphaSent : scene_alpha_res_held(walk_frag))) || at[2]))
             {
                 local.mAlphaFragGroups.push_back(group);
                 break;
@@ -20926,7 +20936,7 @@ static void append_fragment_alpha(LLPipeline::ShadowAlphaBuild& b, const std::ve
         }
         const RKSceneFragment* f = group->mSceneFragment;
         // ray scene: the worker names the entries of a sent fragment itself in the resident pass of this cascade (as the resident filter of render_alpha_packets assumed)
-        const bool held = f ? (ray ? (f->mAlphaSent && resident_ran) : f->mAlphaResSent) : false;
+        const bool held = f ? (ray ? (f->mAlphaSent && resident_ran) : scene_alpha_res_held(f)) : false;
         if (!f || f->mSerial != group->mGeometrySerial || (held && f->mAlphaTex.empty()))
         {
             continue;
@@ -28298,7 +28308,7 @@ void LLPipeline::renderShadow(const glm::mat4& view, const glm::mat4& proj, LLCa
             {
                 const RKVkBridge::ShadowAlphaEntry& e = list[i];
                 auto found = sAlphaKeys.find(alpha_key(e.mVertexBuffer, e.mIndexBuffer, e.mFirstIndex, e.mIndexCount));
-                if (found == sAlphaKeys.end() || !(res_raster ? found->second.mFrag->mAlphaResSent : found->second.mFrag->mAlphaSent))
+                if (found == sAlphaKeys.end() || !(res_raster ? scene_alpha_res_held(found->second.mFrag) : found->second.mFrag->mAlphaSent))
                 {
                     list[kept++] = e;           // not resident (yet): named as before
                     if (res_raster)

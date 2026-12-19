@@ -399,6 +399,11 @@ namespace RKVkBridge
     bool viewRequest(U32 id, U32 frame, const CullParams& params);
     std::shared_ptr<const ViewSet> viewSetRead(U32 id);
     void viewSetPublish(std::shared_ptr<const ViewSet> set);        // (worker)
+    // 2026-12-19: the resident alpha casters of the raster shadow passes (kind 38): the worker draws an alpha entry only when it has made a row for it (a free row, a range of the index pool, indices it can read), a frame or
+    // more after the viewer sent it. The viewer leaves the entries of a fragment out of its own lists ("the worker draws them") only when the worker has said that EVERY entry of the fragment has its row: until then,
+    // and for a fragment with an entry that has none, the viewer names them itself. The state of a fragment: 0 = no answer yet (made so when the viewer sends kind 38), 1 = some entry has no row, 2 = every entry has its row.
+    std::shared_ptr<std::atomic<U8>> alphaResStateMake(U32 fragment);      // (viewer) the fragment's state, set to 0; the viewer's fragment holds it, the bridge only a weak reference
+    void alphaResResult(U32 fragment, bool complete);               // (worker) the answer for the fragment's last kind 38: ignored when the viewer's fragment is gone
     bool sceneGeoAvailable();       // the worker can keep and draw them (buffer addresses, indirect draws with a first instance, bindless textures)
     // ---- ray query shadows (RK_VK_RT_SHADOWS, doc/vulkan/PLAN-rt-shadows.md) ----
     // 0 = off (or the device cannot), 1 = ray query shadows replace the cascades, 2 = split screen, 3 = disagreement map. Fixed for the run; the shader programs are compiled for it.

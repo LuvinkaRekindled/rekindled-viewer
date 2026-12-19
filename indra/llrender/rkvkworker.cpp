@@ -7329,16 +7329,23 @@ static void alpha_res_release_frag(ResFrag& f)
 // get their rows.
 static void res_alpha_indices(const RKVkBridge::ShadowPacketsHeader& h, const U8* blob)
 {
+    // 2026-12-19: the viewer leaves the alpha entries of a fragment out of its own shadow lists once it has sent them here ("the worker draws them"). An entry that gets no row (the row table or the index pool is full,
+    // no 16 bit indices to copy, or this record does not fit the fragment) was drawn by nobody then: shadows of trees and other cut-outs missing for good (the warnings below said "drawn the old way", which was not so),
+    // and so were all of the fragment's entries in the frames before this packet was handled. The answer for the fragment (every entry has its row, or not) goes to the viewer
+    // (RKVkBridge::alphaResResult) and only "every entry has its row" makes the viewer leave the entries out: until then, and for a fragment with an entry that has none, the viewer names them itself.
     auto found = sRes.mFrags.find(h.mFragment);
     if (found == sRes.mFrags.end() || !alpha_res_init())
     {
+        RKVkBridge::alphaResResult(h.mFragment, false);
         return;
     }
     ResFrag& f = found->second;
     if (h.mEntries != f.mAlpha.size())
     {
+        RKVkBridge::alphaResResult(h.mFragment, false);
         return;
     }
+    bool complete = true;
     alpha_res_release_frag(f);
     alpha_res_reclaim(Context::instance().getFrameNumber());
     const size_t n = f.mAlpha.size();
@@ -7366,18 +7373,27 @@ static void res_alpha_indices(const RKVkBridge::ShadowPacketsHeader& h, const U8
         }
         else
         {
-            if (sAR.mRowsFull++ == 0)
+            complete = false;
+            if (++sAR.mRowsFull == 1 || sAR.mRowsFull % 1000 == 0)
             {
-                LL_WARNS("VkScene") << "resident alpha casters: the row table is full (" << kAlphaRowCapacity << "): the rest are drawn the old way" << LL_ENDL;
+                LL_WARNS("VkScene") << "resident alpha casters: the row table is full (" << kAlphaRowCapacity << "), " << sAR.mRowsFull << " entries so far without a row: the viewer names them itself" << LL_ENDL;
             }
             continue;
         }
         const U32 first = count ? alpha_pool_alloc(count) : ~0u;
         if (count == 0 || first == ~0u)
         {
-            if (count && sAR.mPoolFull++ == 0)
+            if (count)
             {
-                LL_WARNS("VkScene") << "resident alpha casters: the index pool is full: the rest are drawn the old way" << LL_ENDL;
+                complete = false;
+                if (++sAR.mPoolFull == 1 || sAR.mPoolFull % 1000 == 0)
+                {
+                    LL_WARNS("VkScene") << "resident alpha casters: the index pool is full (" << kAlphaPoolIndices << " indices), " << sAR.mPoolFull << " entries so far without a range: the viewer names them itself" << LL_ENDL;
+                }
+            }
+            else if (f.mAlpha[i].mIndexCount != 0)
+            {
+                complete = false;       // (the viewer found no 16 bit indices to send for an entry that has some)
             }
             sAR.mRows[slot].mCount = 0;
             sAR.mRetiredSlots.push_back({ slot, Context::instance().getFrameNumber() });
@@ -7396,6 +7412,7 @@ static void res_alpha_indices(const RKVkBridge::ShadowPacketsHeader& h, const U8
         res_pair_check(f.mPairs[k]);
     }
     alpha_res_rows_all(f);
+    RKVkBridge::alphaResResult(h.mFragment, complete);
 }
 
 namespace
