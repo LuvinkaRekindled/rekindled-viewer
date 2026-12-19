@@ -10,6 +10,7 @@
 #include "rkimagebc7.h"
 #include "rktexturearrivaltrace.h"
 #include "llfile.h"
+#include "rkcachefile.h"        // <FS> a file is written under a name of its own and moved into place (two viewers may share the folder)
 #include "llstring.h"
 #include "lltimer.h"
 #include "llviewercontrol.h"
@@ -30,6 +31,8 @@ const U32 kVersion = 2;
 const U32 kMaxLevels = 16;                      // down to 1x1 from 32768
 const S64 kQueueCapBytes = 256ll << 20;         // decoded bytes waiting on the writer, at most
 const F64 kReportSeconds = 60.0;
+const F64 kRescanSeconds = 120.0;       // a follower (the second viewer) looks at the folder again this often
+const S64 kStaleTempSeconds = 3600;     // a temporary file this old belongs to a writer that died: the first viewer removes it at its scan
 const U8 kFormatRaw = 0;
 const U8 kFlagCheckedRaw = 4;   // Header::mFlags: raw texels the BC7 check judged and kept raw (a hit skips the check)
 
@@ -111,9 +114,11 @@ std::string RKDecodedTextureCache::fileName(const LLUUID& id, S32 discard, U8 fo
 void RKDecodedTextureCache::init(ELLPath location, bool purge)
 {
     mDir = gDirUtilp->getExpandedFilename(location, kDirName);
+    mFollower = LLAppViewer::instance() && LLAppViewer::instance()->isSecondInstance();
+    mLastRescan = LLTimer::getElapsedSeconds();
     if (purge)
     {
-        purgeAll();
+        purgeAll();         // (a follower purges nothing)
     }
     LLFile::mkdir(mDir);
     for (char c : std::string("0123456789abcdef"))
@@ -163,6 +168,13 @@ void RKDecodedTextureCache::update()
     RKImageBC7::setEnabled(compress());         // BC7 at decode, live
 
     const F64 now = LLTimer::getElapsedSeconds();
+
+    // a follower finds what the first viewer has written since (the index is made by a scan, and nothing tells this viewer of a file another one wrote)
+    if (mFollower && mInitialised && now - mLastRescan >= kRescanSeconds)
+    {
+        mLastRescan = now;
+        post([this]() { scanIndex(); });
+    }
 
     // the arrival stamp (plan 2.1 gate G1): once per session, the time from the world appearing (STATE_STARTED) to the texture fetch and decode queues staying empty for 3 s
     static F64 world_time = -1.0, quiet_since = -1.0;
@@ -241,6 +253,15 @@ void RKDecodedTextureCache::scanIndex()
             // <uuid 36>_<discard>.dec | .dc7
             if (name.size() < 36 + 6 || name[36] != '_') continue;
             const std::string ext = name.substr(name.size() - 4);
+            if (ext == ".tmp")
+            {
+                // a writer's temporary file (rk_cache_tmp_name): one that is old belongs to a writer that died; the first viewer clears it, a follower leaves every file alone
+                if (!mFollower && now_seconds() - file_time_seconds(entry.last_write_time(ec)) > kStaleTempSeconds)
+                {
+                    stale.push_back(rk_string(entry.path()));
+                }
+                continue;
+            }
             U8 format;
             if (ext == ".dec") format = kFormatRaw;
             else if (ext == ".dc7") format = RKImageBC7::FORMAT_BC7;
@@ -269,9 +290,12 @@ void RKDecodedTextureCache::scanIndex()
             index[id] = e;
         }
     }
-    for (const std::string& f : stale)
+    if (!mFollower)         // (a follower leaves the duplicates: it reads the finer one, and the first viewer clears the rest at its next scan)
     {
-        LLFile::remove(f, ENOENT);
+        for (const std::string& f : stale)
+        {
+            LLFile::remove(f, ENOENT);
+        }
     }
     {
         std::lock_guard<std::mutex> lock(mIndexMutex);
@@ -289,7 +313,7 @@ void RKDecodedTextureCache::scanIndex()
         evict();
         entries = mIndex.size();
     }
-    LL_INFOS("DecodedCache") << "decoded texture cache index: " << entries << " textures, " << (total >> 20) << " MB, " << stale.size() << " stale files removed, scanned in "
+    LL_INFOS("DecodedCache") << "decoded texture cache index: " << entries << " textures, " << (total >> 20) << " MB, " << stale.size() << (mFollower ? " stale files found (a follower leaves them to the first viewer), scanned in " : " stale files removed, scanned in ")
                              << (S32)((LLTimer::getElapsedSeconds() - start) * 1000.0) << " ms" << LL_ENDL;
 }
 
@@ -534,7 +558,7 @@ void RKDecodedTextureCache::writeFile(const LLUUID& id, S32 discard, LLPointer<L
     hd.mCommentLength = (U32)llmin((size_t)65535, comment.size());
 
     const std::string path = fileName(id, discard, format);
-    const std::string tmp = path + ".tmp";
+    const std::string tmp = rk_cache_tmp_name(path);       // (a name of its own: another viewer may be writing the same texture)
     LLFILE* f = LLFile::fopen(tmp, "wb");
     if (!f)
     {
@@ -555,8 +579,7 @@ void RKDecodedTextureCache::writeFile(const LLUUID& id, S32 discard, LLPointer<L
         ++mDrops;
         return;
     }
-    // the file first (a reader that finds the index entry must find the file), then the index, then the file it replaces
-    LLFile::remove(path, ENOENT);
+    // the file first (a reader that finds the index entry must find the file), then the index, then the file it replaces. LLFile::rename replaces an existing file in one step (no moment without the file)
     if (LLFile::rename(tmp, path) != 0)
     {
         LLFile::remove(tmp, ENOENT);
@@ -582,7 +605,7 @@ void RKDecodedTextureCache::writeFile(const LLUUID& id, S32 discard, LLPointer<L
         mIndex[id] = e;
         mTotalBytes += size;
     }
-    if (old_discard >= 0 && (old_discard != discard || old_format != format))
+    if (!mFollower && old_discard >= 0 && (old_discard != discard || old_format != format))
     {
         LLFile::remove(fileName(id, old_discard, old_format), ENOENT);      // a reader that looked the old one up a moment ago finds no file: a plain miss
     }
@@ -703,6 +726,10 @@ void RKDecodedTextureCache::touch(const LLUUID& id)
 // index lock held by the caller
 void RKDecodedTextureCache::evict()
 {
+    if (mFollower)
+    {
+        return;             // a follower deletes no file: the first viewer keeps the folder within its cap
+    }
     const U64 cap = mCapBytes.load(std::memory_order_relaxed);
     while (mTotalBytes > cap && !mIndex.empty())
     {
@@ -731,6 +758,10 @@ void RKDecodedTextureCache::remove(const LLUUID& id)
         mTotalBytes -= it->second.mSize;
         mIndex.erase(it);
     }
+    if (mFollower)
+    {
+        return;             // (the entry is dropped from this viewer's index; the file is the first viewer's to delete)
+    }
     const std::string path = fileName(id, discard, format);
     if (!post([path]() { LLFile::remove(path, ENOENT); }))
     {
@@ -740,9 +771,9 @@ void RKDecodedTextureCache::remove(const LLUUID& id)
 
 void RKDecodedTextureCache::purgeAll()
 {
-    if (mDir.empty())
+    if (mDir.empty() || mFollower)
     {
-        return;
+        return;             // (a follower purges nothing: the files are shared with the first viewer)
     }
     {
         std::lock_guard<std::mutex> lock(mIndexMutex);

@@ -288,7 +288,8 @@ public:
     void shutdown();
     // The driver's compiled pipelines, kept between runs (<cache>/vk_pipeline_cache.bin): loaded in init(), written at shutdown and every few minutes
     // while new pipelines keep being built, so a crash does not lose a whole session of them. RK_VK_PIPELINE_CACHE=0 turns it off.
-    void savePipelineCache();
+    // merge_disk: what another viewer saved to the file since this one read it is merged in (reads the file and builds a cache of it: for the saves at exit, not for the one inside a frame)
+    void savePipelineCache(bool merge_disk = false);
     U64 mPipelineCacheLastSaveFrame = 0;
     bool isReady() const { return mReady; }
 

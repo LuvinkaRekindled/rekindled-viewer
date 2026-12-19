@@ -6,6 +6,7 @@
 
 #include "rkdiskqueue.h"
 #include "llfile.h"
+#include "rkcachefile.h"
 #include "rkreadahead.h"
 
 #include <atomic>
@@ -209,7 +210,8 @@ void RKDiskQueue::replace(const std::string& path, std::string text, bool text_m
     RKReadAhead::forget(path);
     post_for(file_key(path), [path, text_mode, text = std::move(text)]()
     {
-        const std::string copy = path + ".new";
+        // 2026-12-19: a name of its own (rk_cache_tmp_name): two viewers can save the same file (settings.xml) at the same moment, and a fixed ".new" had both write into one copy
+        const std::string copy = rk_cache_tmp_name(path);
         LLFILE* fp = LLFile::fopen(copy, text_mode ? "w" : "wb");
         if (!fp)
         {

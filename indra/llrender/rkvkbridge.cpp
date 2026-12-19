@@ -460,7 +460,7 @@ void RKVkBridge::stopAsync()
     RKVk::Program::stopPipelineThreads();
     if (RKVk::Renderer::instance().isReady())
     {
-        RKVk::Renderer::instance().savePipelineCache();
+        RKVk::Renderer::instance().savePipelineCache(true);
     }
 }
 

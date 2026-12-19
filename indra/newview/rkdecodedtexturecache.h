@@ -91,6 +91,10 @@ private:
     U64 mTotalBytes = 0;                                // sum of mIndex sizes
     bool mScanned = false;
     bool mInitialised = false;
+    // 2026-12-19: two viewers can share this folder. The one that came second (LLAppViewer::isSecondInstance) is a follower: it reads and writes files but deletes none (no eviction, no stale files, no purge), so it never takes a
+    // file away from the first, and it looks at the folder again every few minutes to find what the first has written since. Every file is written under a name of its own and moved into place whole.
+    bool mFollower = false;
+    F64 mLastRescan = 0.0;
 
     std::atomic<bool> mEnabled { false };
     std::atomic<U64> mCapBytes { 4ull << 30 };

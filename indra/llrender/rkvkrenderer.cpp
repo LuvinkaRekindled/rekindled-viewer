@@ -35,6 +35,7 @@
 #include "lldir.h"
 #include "llfile.h"
 #include "rkdiag.h"        // <FS> RK_DIAG: the statistics lines are off unless RK_VK_DIAG is set
+#include "rkcachefile.h"   // <FS> a cache file is written under a name of its own and moved into place (two viewers may share the cache folder)
 
 namespace RKVk
 {
@@ -367,12 +368,18 @@ void save_variants()
 {
     export_variants();
     const std::string path = variants_path();
-    std::lock_guard<std::mutex> lock(gVariantMutex);
-    if (path.empty() || !gVariantsDirty)
     {
-        return;
+        std::lock_guard<std::mutex> lock(gVariantMutex);
+        if (path.empty() || !gVariantsDirty)
+        {
+            return;
+        }
     }
-    const std::string tmp = path + ".tmp";
+    // 2026-12-19: two viewers can share this file: what the other one saved since this one read it is added to this one's list (a union), and the file is written under a name of its own and moved into place
+    U32 from_disk = 0;
+    load_variants_file(path, from_disk);
+    std::lock_guard<std::mutex> lock(gVariantMutex);
+    const std::string tmp = rk_cache_tmp_name(path);
     if (FILE* f = fopen(tmp.c_str(), "wb"))
     {
         for (const auto& kv : gVariants)
@@ -385,9 +392,14 @@ void save_variants()
             }
         }
         fclose(f);
-        remove(path.c_str());
-        rename(tmp.c_str(), path.c_str());
-        gVariantsDirty = false;
+        if (LLFile::rename(tmp, path, ENOENT) == 0)
+        {
+            gVariantsDirty = false;
+        }
+        else
+        {
+            LLFile::remove(tmp, ENOENT);
+        }
     }
 }
 
@@ -2063,7 +2075,7 @@ void Renderer::shutdown()
         destroyQueryPools();
         for (auto& kv : mSamplers) vkDestroySampler(dev, kv.second, nullptr);
         mSamplers.clear();
-        savePipelineCache();
+        savePipelineCache(true);
         if (mPipelineCache) vkDestroyPipelineCache(dev, mPipelineCache, nullptr);
         if (mPool) vkDestroyDescriptorPool(dev, mPool, nullptr);
         for (VkDescriptorPool& p : mUboPool)
@@ -2154,7 +2166,7 @@ void Renderer::shutdown()
     mReady = false;
 }
 
-void Renderer::savePipelineCache()
+void Renderer::savePipelineCache(bool merge_disk)
 {
     const std::string path = pipeline_cache_path();
     if (path.empty() || !mPipelineCache)
@@ -2168,28 +2180,77 @@ void Renderer::savePipelineCache()
         return;
     }
     VkDevice dev = Context::instance().getDevice();
+    // 2026-12-19: two viewers can share this file. What another one saved since this one read the file is merged in: a cache of its own is made from the file, this one's pipelines are merged into that (a
+    // source cache needs no outside lock; the destination is private), and that is what is saved, so the second save adds to the first instead of replacing it.
+    VkPipelineCache source = mPipelineCache;
+    VkPipelineCache merged = VK_NULL_HANDLE;
+    if (merge_disk)
+    {
+        std::vector<U8> on_disk;
+        if (FILE* in = fopen(path.c_str(), "rb"))
+        {
+            fseek(in, 0, SEEK_END);
+            const long file_size = ftell(in);
+            fseek(in, 0, SEEK_SET);
+            if (file_size > 0 && file_size < (256l << 20))
+            {
+                on_disk.resize((size_t)file_size);
+                if (fread(on_disk.data(), 1, on_disk.size(), in) != on_disk.size())
+                {
+                    on_disk.clear();
+                }
+            }
+            fclose(in);
+        }
+        if (!on_disk.empty() && pipeline_cache_header_matches(on_disk))
+        {
+            VkPipelineCacheCreateInfo mci = { VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO };
+            mci.initialDataSize = on_disk.size();
+            mci.pInitialData = on_disk.data();
+            if (vkCreatePipelineCache(dev, &mci, nullptr, &merged) == VK_SUCCESS)
+            {
+                if (vkMergePipelineCaches(dev, merged, 1, &mPipelineCache) == VK_SUCCESS)
+                {
+                    source = merged;
+                }
+            }
+        }
+    }
     size_t size = 0;
-    if (vkGetPipelineCacheData(dev, mPipelineCache, &size, nullptr) != VK_SUCCESS || size == 0)
+    std::vector<U8> data;
+    if (vkGetPipelineCacheData(dev, source, &size, nullptr) == VK_SUCCESS && size != 0)
+    {
+        data.resize(size);
+        if (vkGetPipelineCacheData(dev, source, &size, data.data()) == VK_SUCCESS)
+        {
+            data.resize(size);
+        }
+        else
+        {
+            data.clear();
+        }
+    }
+    if (merged != VK_NULL_HANDLE)
+    {
+        vkDestroyPipelineCache(dev, merged, nullptr);
+    }
+    if (data.empty())
     {
         return;
     }
-    std::vector<U8> data(size);
-    if (vkGetPipelineCacheData(dev, mPipelineCache, &size, data.data()) != VK_SUCCESS)
-    {
-        return;
-    }
-    data.resize(size);
-    const std::string tmp = path + ".tmp";
+    const std::string tmp = rk_cache_tmp_name(path);
     if (FILE* f = fopen(tmp.c_str(), "wb"))
     {
         const bool ok = fwrite(data.data(), 1, data.size(), f) == data.size();
         fclose(f);
-        if (ok)
+        if (ok && LLFile::rename(tmp, path, ENOENT) == 0)
         {
-            remove(path.c_str());
-            rename(tmp.c_str(), path.c_str());
             LL_INFOS("Vulkan") << "pipeline cache saved: " << data.size() / 1024 << " KB (" << misses << " pipelines compiled since the last save)" << LL_ENDL;
             gPipelineCacheMisses.fetch_sub(misses, std::memory_order_relaxed);
+        }
+        else
+        {
+            LLFile::remove(tmp, ENOENT);
         }
     }
     save_variants();

@@ -11,6 +11,7 @@
 #include "rkvkrenderer.h"
 #include "rkvkcontext.h"
 #include "rkdiag.h"        // <FS> the development switch files and the crash folder
+#include "rkcachefile.h"   // <FS> a cache file is written under a name of its own and moved into place (two viewers may share the cache folder)
 
 #include <glslang/Public/ShaderLang.h>
 #include <regex>
@@ -467,19 +468,16 @@ void native_cache_store(const std::string& path, U64 key, const std::string& roo
         w.u32(sp.second);
     }
     w.str(info.mError);
-    const std::string tmp = path + ".tmp";
+    // 2026-12-19: two viewers can share this folder: a temporary name of its own, then moved over the final name in one step (the file's name is a hash of what it holds, so two writers make the same bytes and
+    // whichever lands last is as good as the other)
+    const std::string tmp = rk_cache_tmp_name(path);
     if (FILE* f = fopen(tmp.c_str(), "wb"))
     {
         const bool ok = fwrite(w.mBytes.data(), 1, w.mBytes.size(), f) == w.mBytes.size();
         fclose(f);
-        if (ok)
+        if (!ok || LLFile::rename(tmp, path, ENOENT) != 0)
         {
-            remove(path.c_str());
-            rename(tmp.c_str(), path.c_str());
-        }
-        else
-        {
-            remove(tmp.c_str());
+            LLFile::remove(tmp, ENOENT);
         }
     }
 }

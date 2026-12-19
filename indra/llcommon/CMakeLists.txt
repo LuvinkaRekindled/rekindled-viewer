@@ -224,6 +224,7 @@ set(llcommon_HEADER_FILES
     llsdutil.h
     llsimplehash.h
     llsingleton.h
+    rkcachefile.h
     rkspeech.h
     llstacktrace.h
     llstl.h
