@@ -110,6 +110,7 @@ typedef void (*TexturePrefetchFn)(U32 gl_name, U32 stage);
 
 // the device can do it and the mode is on (the descriptor set layout exists, structures are built)
 bool active();
+bool initFailed();      // the scene could not be made although ray tracing was wanted (a program that traces then has no set 3: its draws are dropped)
 
 // Creates the descriptor pool and sets and an empty structure per frame slot (start-up, after the renderer's layouts exist).
 bool init(VkDescriptorSetLayout set_layout);

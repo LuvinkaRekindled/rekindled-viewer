@@ -1330,6 +1330,11 @@ U32 shadowMode()
     return mode;
 }
 
+bool initFailed()
+{
+    return sFailed;         // ray tracing was wanted and its scene could not be made (not the same as off: Rt::init returns false without setting this when the mode is off)
+}
+
 bool active()
 {
     return sInit && !sFailed;
@@ -2271,6 +2276,22 @@ void buildScene(const F32* view, TextureSlotFn slot_of, TexturePrefetchFn prefet
         if (t0.mCallFrame == ctx.getFrameNumber() && t0.mCalls > 0)
         {
             return;                             // later scene calls of a frame keep the first one's scene (debug switch)
+        }
+    }
+    {
+        // 2026-12-19 (lifetime audit): a frame has kCalls table regions, one for each scene call. A call past them used to take the LAST region again and write it on the CPU while the builds and traces of the earlier call
+        // that owns it were recorded, and, when the main view's early call splits the frame after six probe faces, while a part already submitted was reading it (the device losts of 2026-10-12 had this cause, and it was only
+        // counted and logged). The call is refused now, before it has changed anything: its view traces the scene the earlier calls built (a probe face or view may lack something), nothing is shared.
+        const Tlas& have = sTlas[ctx.getFrameSlot()];
+        if (have.mCallFrame == ctx.getFrameNumber() && have.mCalls >= kCalls)
+        {
+            static U32 refused = 0;
+            if (++refused <= 20 || refused % 1000 == 0)
+            {
+                LL_WARNS("VkRt") << "scene call " << have.mCalls << " in frame " << ctx.getFrameNumber() << " refused: a frame has " << kCalls << " table regions (" << refused << " so far); it traces the scene of the earlier calls" << LL_ENDL;
+            }
+            ++sStats.mExtraCalls;
+            return;
         }
     }
     // Builds per scene call. A structure costs the GPU about 0.18 ms to build whatever its size (a plaza of small objects is a burst of 100 k of them), so on arrival somewhere new the old
@@ -3781,13 +3802,9 @@ void buildScene(const F32* view, TextureSlotFn slot_of, TexturePrefetchFn prefet
     ctx.flight(Context::FL_RT_SCENE, (unsigned long long)call, (unsigned long long)frame_now, (unsigned long long)ctx.getFrameSlot(), call >= kCalls ? 1ull : 0ull);
     if (call >= kCalls)
     {
-        static U32 logged_extra = 0;
-        if (logged_extra++ < 20)
-        {
-            LL_WARNS("VkRt") << "scene call " << call << " in frame " << frame_now << ": more scene calls than the " << kCalls << " regions, the last region is shared" << LL_ENDL;
-        }
-        call = kCalls - 1;                      // more scene calls in one frame than regions: the last region is shared (earlier traces of the frame may see its later content)
+        // (the top of this function refuses a call past the regions before it changes anything: this is not reached; a region is never shared)
         ++sStats.mExtraCalls;
+        return;
     }
     const U32 table_call = std::min(call, sTableCalls - 1);
     GpuGeom* table = (GpuGeom*)((U8*)tlas.mTable.mMapped + (size_t)table_call * sRegionBytes);
@@ -3795,7 +3812,9 @@ void buildScene(const F32* view, TextureSlotFn slot_of, TexturePrefetchFn prefet
     const U64 mat_table_address = sMatsInit ? (U64)tlas.mTable.mAddress + (U64)table_call * sRegionBytes + sGeomBytes : 0;
     const U32 region_index = ctx.getFrameSlot() * kCalls + table_call;
     U32 records = 0;
-    sTableOffset = (U32)(table_call * sRegionBytes);
+    // (sTableOffset, the offset the draws bind this frame's table at, is set where the call is stamped as built, below: set here it pointed at this call's region when the call failed after writing it (no scratch,
+    // no frame recorded), and a draw then paired an earlier call's structure of the frame with this half written table)
+    const U32 table_offset_now = (U32)(table_call * sRegionBytes);
     if (sDbg.mAvatarLog)
     {
         // which scene call is which (the main view, a probe face, a snapshot): the camera of every call, in the avatar log's file (rt-avatars.log, "SCENECALL" lines)
@@ -5139,6 +5158,7 @@ void buildScene(const F32* view, TextureSlotFn slot_of, TexturePrefetchFn prefet
         return;
     }
     tlas.mBuiltFrame = frame_now;       // (this slot's structure and table belong to this command buffer from here on)
+    sTableOffset = table_offset_now;
     for (Job& j : jobs)
     {
         Blas& b = *j.mBlas;

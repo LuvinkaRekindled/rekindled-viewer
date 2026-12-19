@@ -4050,6 +4050,16 @@ void Renderer::applyState()
         {
             bindlessFlush();            // the masked casters' textures are read through the frame's table (set 2) whatever the program does with its own samplers
         }
+        if (rt_set == VK_NULL_HANDLE && Rt::initFailed())
+        {
+            // 2026-12-19 (lifetime audit): the scene could not be made (Rt::init failed): a program that traces would read a set 3 that was never bound. The draw is dropped (counted, logged at the first).
+            static U32 dropped = 0;
+            if (dropped++ == 0)
+            {
+                LL_WARNS("Vulkan") << "ray tracing could not be set up: draws of programs that trace are dropped (" << mProgram->mName << ")" << LL_ENDL;
+            }
+            mDrawBlocked = true;
+        }
         if (rt_set != VK_NULL_HANDLE && (rt_set != mRtBoundSet || rt_offset != mRtBoundOffset))
         {
             vkCmdBindDescriptorSets(mCmd, VK_PIPELINE_BIND_POINT_GRAPHICS, mPipelineLayout, 3, 1, &rt_set, 1, &rt_offset);
