@@ -1674,7 +1674,7 @@ Hover your mouse cursor over UUID field to show its default value.
         <text
          layout="topleft"
          follows="left|top"
-         top_pad="12"
+         top_pad="28"
          left="10"
          height="16"
          width="200"
@@ -1739,6 +1739,25 @@ Hover your mouse cursor over UUID field to show its default value.
              value="2" />
         </combo_box>
 
+        <slider
+         control_name="RKScreenReaderRate"
+         decimal_digits="0"
+         follows="left|top"
+         height="16"
+         increment="1"
+         initial_value="0"
+         label="Voice speed:"
+         label_width="100"
+         layout="topleft"
+         left="10"
+         max_val="10"
+         min_val="-10"
+         name="RKScreenReaderRate"
+         show_text="true"
+         top_pad="14"
+         width="480"
+         tool_tip="How fast the viewer's own voice speaks, from -10 (slowest) to 10 (fastest). It applies to the Windows voice and to speech-dispatcher on Linux; a screen reader such as NVDA or Orca keeps its own speed." />
+
         <check_box
          control_name="RKScreenReaderHover"
          follows="left|top"
@@ -1750,6 +1769,51 @@ Hover your mouse cursor over UUID field to show its default value.
          label="Say what the mouse rests on"
          name="RKScreenReaderHover"
          tool_tip="After the mouse rests on a button, list row or other control for a moment, say what it is." />
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="14"
+         left="10"
+         height="32"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_only_label">
+            Only read for (leave all three unchecked to read everything; with any checked, only those are read, besides the keys that ask for something and the typing echo):
+        </text>
+        <check_box
+         control_name="RKScreenReaderOnlyChat"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Chat and instant messages"
+         name="RKScreenReaderOnlyChat"
+         tool_tip="Read nearby chat and instant messages." />
+        <check_box
+         control_name="RKScreenReaderOnlyNotifications"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Notifications and alerts"
+         name="RKScreenReaderOnlyNotifications"
+         tool_tip="Read notifications and alerts, with their buttons." />
+        <check_box
+         control_name="RKScreenReaderOnlyWorld"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Selecting objects and people in the world"
+         name="RKScreenReaderOnlyWorld"
+         tool_tip="Read the stepping through nearby people and objects, the menu that opens for them, and the pie menu." />
 
     </panel>
 

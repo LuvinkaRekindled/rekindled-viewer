@@ -102,6 +102,27 @@ namespace
     // What the form calls this control: the text box next to it (to the left, or above), else its tooltip.
     std::string labelFor(LLView* v)
     {
+        // A slider or spinner with a label of its own holds that label as a text box inside it (the other text box in it shows the value): that
+        // is its name, not a text box that happens to sit above it in the form
+        if (dynamic_cast<LLSliderCtrl*>(v) || dynamic_cast<LLSpinCtrl*>(v))
+        {
+            for (LLView* child : *v->getChildList())
+            {
+                LLTextBox* inner = dynamic_cast<LLTextBox*>(child);
+                if (!inner)
+                {
+                    continue;
+                }
+                const std::string own = trimmed(inner->getText());
+                char* parsed_end = nullptr;
+                std::strtod(own.c_str(), &parsed_end);
+                const bool is_number = !own.empty() && parsed_end && *parsed_end == '\0';
+                if (!own.empty() && !is_number)
+                {
+                    return own;
+                }
+            }
+        }
         if (LLView* parent = v->getParent())
         {
             const LLRect r = v->getRect();
@@ -482,11 +503,22 @@ namespace
 
 namespace RKSpeechUI
 {
-    void say(const std::string& text, bool interrupt)
+    void say(const std::string& text, bool interrupt, Kind kind)
     {
         if (text.empty())
         {
             return;
+        }
+        // "Only read for": with something named, only those kinds are read (Typing and Always are never held back)
+        const U32 only_for = RKSpeech::instance().onlyFor();
+        if (only_for != 0 && kind != Kind::Typing && kind != Kind::Always)
+        {
+            const U32 bit = (kind == Kind::Chat) ? RKSpeech::ONLY_CHAT : (kind == Kind::Notification) ? RKSpeech::ONLY_NOTIFICATIONS : (kind == Kind::World) ? RKSpeech::ONLY_WORLD
+                : (kind == Kind::Selection) ? (RKSpeech::ONLY_CHAT | RKSpeech::ONLY_NOTIFICATIONS) : 0u;
+            if (!(only_for & bit))
+            {
+                return;
+            }
         }
         static std::string last_text;
         static std::chrono::steady_clock::time_point last_time;
@@ -549,7 +581,7 @@ namespace RKSpeechUI
         {
             sLastTabSpoken = std::chrono::steady_clock::now();     // the button that takes focus must not cut it off
         }
-        say(text, important);
+        say(text, important, Kind::Notification);
     }
 
     void committed(LLUICtrl* ctrl)
@@ -623,7 +655,21 @@ namespace RKSpeechUI
 
     void listSelected(LLScrollListCtrl* list)
     {
-        if (!list || !RKSpeech::instance().isActive() || !gFocusMgr.childHasKeyboardFocus(list))
+        if (!list || !RKSpeech::instance().isActive())
+        {
+            return;
+        }
+        // The drop-down list of a combo box is a child of the combo box and never has the keyboard focus itself (the combo box keeps it while the
+        // arrow keys move through the list), so a list whose combo box has the focus counts as focused
+        bool focused = gFocusMgr.childHasKeyboardFocus(list);
+        if (!focused)
+        {
+            if (LLComboBox* combo = dynamic_cast<LLComboBox*>(list->getParent()))
+            {
+                focused = gFocusMgr.childHasKeyboardFocus(combo);
+            }
+        }
+        if (!focused)
         {
             return;
         }
@@ -700,7 +746,11 @@ namespace RKSpeechUI
                     url.pop_back();
                 }
                 std::string name;
-                if (sLinkResolver && url.compare(0, 12, "secondlife:/") == 0)
+                // places have two forms: secondlife:// and the web form of a map link (the teleport message uses it); other web addresses stay "link"
+                const bool place_link = url.compare(0, 12, "secondlife:/") == 0
+                    || url.compare(0, 26, "http://maps.secondlife.com") == 0 || url.compare(0, 27, "https://maps.secondlife.com") == 0
+                    || url.compare(0, 16, "http://slurl.com") == 0 || url.compare(0, 17, "https://slurl.com") == 0;
+                if (sLinkResolver && place_link)
                 {
                     name = sLinkResolver(url);
                 }
@@ -714,6 +764,10 @@ namespace RKSpeechUI
         return out;
     }
 
+    // The up and down arrow keys move the cursor of a multi-line text field to another line, which is known only once the key has been handled:
+    // keyPressed marks the field, and the next selectionTick (a frame later) says the line the cursor is on
+    static LLHandle<LLView> sLinePending;
+
     void selectionTick()
     {
         static LLHandle<LLView> sWatched;
@@ -721,6 +775,28 @@ namespace RKSpeechUI
         static S32 sEnd = 0;
         static std::chrono::steady_clock::time_point sChanged;
         static bool sSpoken = false;
+
+        if (LLView* pending = sLinePending.get())
+        {
+            sLinePending = LLHandle<LLView>();
+            LLTextEditor* editor = dynamic_cast<LLTextEditor*>(pending);
+            if (editor && gFocusMgr.getKeyboardFocus() == static_cast<LLFocusableElement*>(editor) && RKSpeech::instance().echoTyping())
+            {
+                const LLWString text = editor->getWText();
+                const size_t cursor = std::min((size_t)std::max(editor->getCursorPos(), 0), text.size());
+                size_t begin = cursor == 0 ? std::string::npos : text.rfind(L'\n', cursor - 1);
+                begin = (begin == std::string::npos) ? 0 : begin + 1;
+                size_t end = text.find(L'\n', cursor);
+                end = (end == std::string::npos) ? text.size() : end;
+                std::string line = wstring_to_utf8str(text.substr(begin, end > begin ? end - begin : 0));
+                LLStringUtil::trim(line);
+                if (line.size() > 300)
+                {
+                    line = utf8str_truncate(line, 300) + ", and more";
+                }
+                say(line.empty() ? "blank line" : line, true, Kind::Typing);
+            }
+        }
 
         LLView* view = dynamic_cast<LLView*>(gFocusMgr.getKeyboardFocus());
         S32 start = 0, end = 0;
@@ -778,7 +854,7 @@ namespace RKSpeechUI
         {
             words = utf8str_truncate(words, 600) + ", and more";
         }
-        say("selected, " + words, true);
+        say("selected, " + words, true, Kind::Selection);
     }
 
     namespace
@@ -882,14 +958,14 @@ namespace RKSpeechUI
         if (letter_or_digit)
         {
             sWord += wstring_to_utf8str(LLWString(1, c));
-            say(characterName(c), true);
+            say(characterName(c), true, Kind::Typing);
             return;
         }
         // a space or a mark ends the word: the character, then the word
-        say(characterName(c), true);
+        say(characterName(c), true, Kind::Typing);
         if (!sWord.empty())
         {
-            say(sWord, false);
+            say(sWord, false, Kind::Typing);
             sWord.clear();
         }
     }
@@ -905,6 +981,12 @@ namespace RKSpeechUI
         if (key == KEY_RETURN || key == KEY_ESCAPE)
         {
             sWord.clear();
+            return;
+        }
+        if (mask == MASK_NONE && (key == KEY_UP || key == KEY_DOWN) && dynamic_cast<LLTextEditor*>(view))
+        {
+            sWord.clear();
+            sLinePending = view->getHandle();       // the line the cursor moves to is said by the next selectionTick
             return;
         }
         if (mask != MASK_NONE || (key != KEY_BACKSPACE && key != KEY_DELETE && key != KEY_LEFT && key != KEY_RIGHT))
@@ -944,7 +1026,7 @@ namespace RKSpeechUI
         {
             sWord.clear();      // moving about starts a new word
         }
-        say(characterName(text[index]), true);
+        say(characterName(text[index]), true, Kind::Typing);
     }
 
     void flatListSelected(LLFlatListView* list, LLPanel* item)
@@ -972,9 +1054,55 @@ namespace RKSpeechUI
         static std::chrono::steady_clock::time_point sSince;
         static bool sSpoken = false;
 
-        // the deepest control or list row under the mouse
+        // An open drop-down (a combo box with its choices showing) covers the controls below it: the mouse is over one of its choices, never over
+        // the control hidden under it. The open list has the keyboard focus; its highlighted row follows the mouse. Said after the mouse has
+        // moved and rested on a row (the keys move the highlight too, and say their own row).
+        if (LLScrollListCtrl* open_list = dynamic_cast<LLScrollListCtrl*>(gFocusMgr.getKeyboardFocus()))
+        {
+            if (open_list->getVisible() && dynamic_cast<LLComboBox*>(open_list->getParent()))
+            {
+                static LLHandle<LLView> sOpenList;
+                static S32 sMouseX0 = 0;
+                static S32 sMouseY0 = 0;
+                static S32 sRow = -2;
+                static std::chrono::steady_clock::time_point sRowSince;
+                static bool sRowSpoken = true;
+                S32 mouse_x = 0;
+                S32 mouse_y = 0;
+                LLUI::getInstance()->getMousePositionScreen(&mouse_x, &mouse_y);
+                const auto row_now = std::chrono::steady_clock::now();
+                if (sOpenList.get() != open_list)
+                {
+                    sOpenList = open_list->getHandle();
+                    sMouseX0 = mouse_x;
+                    sMouseY0 = mouse_y;
+                    sRow = -2;
+                    sRowSpoken = true;
+                }
+                const bool moved = mouse_x != sMouseX0 || mouse_y != sMouseY0;
+                const S32 row = moved ? open_list->getHighlightedItemInx() : -1;
+                if (row != sRow)
+                {
+                    sRow = row;
+                    sRowSince = row_now;
+                    sRowSpoken = row < 0;
+                }
+                else if (!sRowSpoken && row_now - sRowSince > std::chrono::milliseconds(500))
+                {
+                    sRowSpoken = true;
+                    if (LLScrollListItem* item = open_list->getItemByIndex(row))
+                    {
+                        say(rowText(open_list, item) + ", " + llformat("%d of %d", row + 1, open_list->getItemCount()), true);
+                    }
+                }
+                return;
+            }
+        }
+
+        // the deepest control or list row under the mouse; failing that, a plain text label (such as the explanation at the top of a tab)
         LLView* best = nullptr;
         int best_depth = -1;
+        LLTextBox* best_text = nullptr;
         for (LLView* v : under_mouse)
         {
             const bool row = dynamic_cast<RKSpeechDescribable*>(v) != nullptr;
@@ -982,6 +1110,25 @@ namespace RKSpeechUI
                 !dynamic_cast<LLComboBox*>(v) && !dynamic_cast<LLSearchEditor*>(v) && !dynamic_cast<LLLineEditor*>(v) &&
                 !dynamic_cast<LLSliderCtrl*>(v) && !dynamic_cast<LLSpinCtrl*>(v) && !dynamic_cast<LLAccordionCtrlTab*>(v))
             {
+                // a text label counts only when it is not a part of a control, a row or a list (those say their own text), and only
+                // when no control is found
+                LLTextBox* label = dynamic_cast<LLTextBox*>(v);
+                if (label && label->getVisible() && !trimmed(label->getText()).empty())
+                {
+                    bool part = false;
+                    for (LLView* p = label->getParent(); p && !part; p = p->getParent())
+                    {
+                        part = dynamic_cast<RKSpeechDescribable*>(p) || dynamic_cast<LLButton*>(p) || dynamic_cast<LLCheckBoxCtrl*>(p) ||
+                            dynamic_cast<LLRadioGroup*>(p) || dynamic_cast<LLComboBox*>(p) || dynamic_cast<LLSearchEditor*>(p) ||
+                            dynamic_cast<LLLineEditor*>(p) || dynamic_cast<LLSliderCtrl*>(p) || dynamic_cast<LLSpinCtrl*>(p) ||
+                            dynamic_cast<LLScrollListCtrl*>(p) || dynamic_cast<LLFlatListView*>(p) || dynamic_cast<LLFolderView*>(p);
+                        // (not a tab container or an accordion tab: their pages hold all the labels of a floater, and the tab buttons are buttons already)
+                    }
+                    if (!part)
+                    {
+                        best_text = label;
+                    }
+                }
                 continue;
             }
             LLView* whole = wholeControl(v);
@@ -997,6 +1144,11 @@ namespace RKSpeechUI
             }
         }
 
+        if (!best && best_text)
+        {
+            best = best_text;
+        }
+
         const auto now = std::chrono::steady_clock::now();
         if (best != sCandidate.get())
         {
@@ -1008,7 +1160,23 @@ namespace RKSpeechUI
         if (best && !sSpoken && now - sSince > std::chrono::milliseconds(600))
         {
             sSpoken = true;
-            const std::string text = dynamic_cast<RKSpeechDescribable*>(best) ? listItemText(best) : describeView(best);
+            std::string text;
+            if (dynamic_cast<RKSpeechDescribable*>(best))
+            {
+                text = listItemText(best);
+            }
+            else if (LLTextBox* label = dynamic_cast<LLTextBox*>(best))
+            {
+                text = trimmed(label->getText());
+                if (text.size() > 800)
+                {
+                    text = utf8str_truncate(text, 800) + ", and more";
+                }
+            }
+            else
+            {
+                text = describeView(best);
+            }
             say(text, true);
         }
     }

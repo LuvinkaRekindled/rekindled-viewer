@@ -58,6 +58,7 @@ namespace
         virtual bool speak(const std::string& utf8, bool interrupt) = 0;   // false: it has gone away
         virtual bool stillThere() { return true; }
         virtual bool isFallback() const { return false; }                  // the system voice, used when the real reader cannot be driven
+        virtual void setRate(S32 /*rate, -10 slowest to 10 fastest*/) {}   // only the viewer's own voices have a speed of their own; a screen reader keeps its own
     };
 
     // Plain text only: no control characters, no newlines, not too long.
@@ -193,6 +194,7 @@ namespace
             DWORD flags = SPF_ASYNC | SPF_IS_NOT_XML | (interrupt ? SPF_PURGEBEFORESPEAK : 0);
             return SUCCEEDED(mVoice->Speak(w.c_str(), flags, nullptr));
         }
+        void setRate(S32 rate) override { mVoice->SetRate((long)rate); }       // SAPI: -10 to 10
     private:
         explicit SapiBackend(ISpVoice* voice) : mVoice(voice) {}
         ISpVoice* mVoice;
@@ -263,6 +265,7 @@ namespace
             b->mOpen = (open_fn)dlsym(lib, "spd_open");
             b->mSay = (say_fn)dlsym(lib, "spd_say");
             b->mCancel = (cancel_fn)dlsym(lib, "spd_cancel");
+            b->mSetRate = (set_rate_fn)dlsym(lib, "spd_set_voice_rate");        // optional: without it the voice keeps its own speed
             b->mClose = (close_fn)dlsym(lib, "spd_close");
             if (!b->mOpen || !b->mSay || !b->mCancel || !b->mClose)
             {
@@ -296,7 +299,15 @@ namespace
             }
             return mSay(mConn, 2 /* SPD_MESSAGE */, utf8.c_str()) >= 0;
         }
+        void setRate(S32 rate) override
+        {
+            if (mSetRate)
+            {
+                mSetRate(mConn, rate * 10);     // speech-dispatcher: -100 to 100
+            }
+        }
     private:
+        typedef int (*set_rate_fn)(void*, int);
         typedef void* (*open_fn)(const char*, const char*, const char*, int);
         typedef int (*say_fn)(void*, int, const char*);
         typedef int (*cancel_fn)(void*);
@@ -308,6 +319,7 @@ namespace
         open_fn mOpen = nullptr;
         say_fn mSay = nullptr;
         cancel_fn mCancel = nullptr;
+        set_rate_fn mSetRate = nullptr;
         close_fn mClose = nullptr;
     };
 
@@ -375,6 +387,7 @@ struct RKSpeech::Impl
 
     // worker thread only
     std::unique_ptr<Backend> mBackend;
+    S32 mAppliedRate = 99;      // the speed last given to the backend (99: none yet, so the next utterance sets it)
     std::string mLastReport;
     U64 mSpoken = 0;
     bool mLoggedUnreachable = false;
@@ -422,6 +435,7 @@ struct RKSpeech::Impl
         else if (found)
         {
             mBackend = std::move(found);
+            mAppliedRate = 99;
         }
         else if (mBackend && !mBackend->stillThere())
         {
@@ -457,6 +471,12 @@ struct RKSpeech::Impl
         {
             std::lock_guard<std::mutex> lock(mMutex);
             cut = u.interrupt && Clock::now() >= mProtectUntil;
+        }
+        const S32 rate = mOwner->mRate.load(std::memory_order_relaxed);
+        if (rate != mAppliedRate)
+        {
+            mBackend->setRate(rate);
+            mAppliedRate = rate;
         }
         if (mBackend->speak(u.text, cut))
         {
@@ -524,6 +544,8 @@ RKSpeech::RKSpeech()
     , mActive(false)
     , mEchoMode(1)
     , mEchoNeeded(false)
+    , mOnlyFor(0)
+    , mRate(0)
 {
 }
 

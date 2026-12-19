@@ -60,6 +60,22 @@ public:
         return isActive() && (mode == 2 || (mode == 1 && mEchoNeeded.load(std::memory_order_relaxed)));
     }
 
+    // "Only read for": which kinds of speech are wanted, as the bits ONLY_CHAT, ONLY_NOTIFICATIONS and ONLY_WORLD. No bit
+    // set means everything is read; with a bit set only those kinds are (see RKSpeechUI::say for the kinds that always are).
+    enum OnlyFor : U32
+    {
+        ONLY_CHAT = 1,
+        ONLY_NOTIFICATIONS = 2,
+        ONLY_WORLD = 4
+    };
+    void setOnlyFor(U32 mask) { mOnlyFor.store(mask & 7u); }
+    U32 onlyFor() const { return mOnlyFor.load(std::memory_order_relaxed); }
+
+    // How fast the viewer's own voices speak, -10 (slowest) to 10 (fastest), 0 their normal speed. It applies to the Windows voice and to
+    // speech-dispatcher; a screen reader that is driven (NVDA) keeps its own speed. Takes effect from the next thing said.
+    void setRate(S32 rate) { mRate.store(std::max((S32)-10, std::min(rate, (S32)10))); }
+    S32 rate() const { return mRate.load(std::memory_order_relaxed); }
+
     // interrupt: drop what is still waiting and cut off what is being said (unless it is the start-up greeting).
     void speak(const std::string& utf8, bool interrupt);
 
@@ -82,6 +98,8 @@ private:
     std::atomic<bool> mActive;
     std::atomic<S32> mEchoMode;
     std::atomic<bool> mEchoNeeded;
+    std::atomic<U32> mOnlyFor;
+    std::atomic<S32> mRate;
 
     friend struct Impl;
 };

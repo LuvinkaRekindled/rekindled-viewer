@@ -47,8 +47,14 @@ public:
 
 namespace RKSpeechUI
 {
+    // What a line of speech is about. "Only read for" (RKSpeech::onlyFor) lets through only the kinds it names: Chat, Notification
+    // and World. Interface (focus, menus, lists, tabs, hover ...) is read only when nothing is named. Typing (the typing echo,
+    // which has its own setting) and Always (the keys that ask for something: read last chat, where am I, who is nearby) are never held back.
+    // Selection (the selected text read back after you select) is read when nothing is named or when Chat or Notification is.
+    enum class Kind { Interface, Chat, Notification, World, Typing, Always, Selection };
+
     // Speaks text; the same text twice within a quarter of a second is dropped.
-    void say(const std::string& text, bool interrupt = true);
+    void say(const std::string& text, bool interrupt = true, Kind kind = Kind::Interface);
 
     // Typing echo, for when the viewer's own voice is speaking (see RKSpeech::echoTyping). A printable character was
     // typed into the focused text field: it is said, and the word it finishes is said after a space. Never in a

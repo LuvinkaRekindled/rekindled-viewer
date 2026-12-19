@@ -1318,6 +1318,24 @@ bool idle_startup()
             RKSpeech::instance().announce();
             gSavedSettings.getControl("RKScreenReaderSpeech")->getSignal()->connect(
                 [](LLControlVariable*, const LLSD& new_val, const LLSD&) { RKSpeech::instance().setMode(new_val.asInteger()); });
+            // the speed of the viewer's own voices
+            RKSpeech::instance().setRate(gSavedSettings.getS32("RKScreenReaderRate"));
+            gSavedSettings.getControl("RKScreenReaderRate")->getSignal()->connect(
+                [](LLControlVariable*, const LLSD& new_val, const LLSD&) { RKSpeech::instance().setRate(new_val.asInteger()); });
+            // "Only read for": the three check boxes make one mask, set now and whenever one is clicked
+            auto set_only_for = []()
+            {
+                U32 mask = 0;
+                mask |= gSavedSettings.getBOOL("RKScreenReaderOnlyChat") ? RKSpeech::ONLY_CHAT : 0u;
+                mask |= gSavedSettings.getBOOL("RKScreenReaderOnlyNotifications") ? RKSpeech::ONLY_NOTIFICATIONS : 0u;
+                mask |= gSavedSettings.getBOOL("RKScreenReaderOnlyWorld") ? RKSpeech::ONLY_WORLD : 0u;
+                RKSpeech::instance().setOnlyFor(mask);
+            };
+            set_only_for();
+            for (const char* name : { "RKScreenReaderOnlyChat", "RKScreenReaderOnlyNotifications", "RKScreenReaderOnlyWorld" })
+            {
+                gSavedSettings.getControl(name)->getSignal()->connect([set_only_for](LLControlVariable*, const LLSD&, const LLSD&) { set_only_for(); });
+            }
         }
         // </RK>
 
