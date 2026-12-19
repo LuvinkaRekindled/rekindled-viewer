@@ -9095,7 +9095,14 @@ static void rt_flush_materials()
             }
             if (age > 2 && !row.mDirty)
             {
-                continue;                               // not named lately: its names are looked at again when it is
+                // not named lately: its names are looked at again when it is. 2026-12-19: not so for a row that a fragment's retained entry holds (mPins > 0): the worker names those entries to the ray scene every frame
+                // and the viewer does not name them again (rt_material_pin), so nothing refreshed the row's stamp and its textures' GL names were never compared after the first frames. A texture that got another
+                // GL name (another detail level, made again) left the worker's table with the old name, whose slot is zeroed when the old texture goes: a white hit in a traced reflection (the Rekindled logos on
+                // the dance floor) until a draw of the same material was named again, e.g. by looking away and back. A pinned row is looked at every 4th frame (its id picks the frame), not every frame.
+                if (row.mPins == 0 || ((id + (U32)frame) & 3u) != 0)
+                {
+                    continue;
+                }
             }
             ++used_now;
             ((row.mDef.mFlags & RKVkBridge::RTM_GLTF) ? gltf : legacy)++;
@@ -13097,6 +13104,17 @@ static U64 rk_cascade_request(S32 index, LLCamera& camera)
         now.mMotion[0] = sCullTBound * t_scale;
         now.mMotion[1] = sCullABound * a_scale;
         now.mFactors[1] = 1.5f;
+        if (index < 2 && a_env < 0.f)
+        {
+            // 2026-12-19: the rotation scale of the two near cascades is 0 (the distance term is far too big for them, see above), so a turn of the camera was not covered at all: the cascade's box is fitted to the slice of the
+            // view between its splits, and its edges move by the slice's far corner distance times the angle the view turned, so a group that came into the box between the request and the frame that used the set (up to 5
+            // frames) was not in it and its shadow was missing for those frames (shadows of trees popping out and back while the camera moves). The margin is the same for every group, not a distance term: the far split
+            // times the corner factor of the main view, times the turn bound that is measured (the largest step over the last 30 frames, times 5, as the translation bound is made).
+            const LLViewerCamera* view = LLViewerCamera::getInstance();
+            const F32 tan_half = tanf(view->getView() * 0.5f);
+            const F32 corner = sqrtf(1.f + tan_half * tan_half * (1.f + view->getAspect() * view->getAspect()));
+            now.mMotion[0] += gPipeline.mSunClipPlanes.mV[index] * corner * sCullABound;
+        }
     }
     return RKVkBridge::viewRequest(0x5C00u + (U32)index, (U32)gFrameCount, now);
 }
