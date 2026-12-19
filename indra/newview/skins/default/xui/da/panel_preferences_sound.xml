@@ -57,5 +57,173 @@
 				</text>
 			</panel>
 		</panel>
+    <!-- <RK> Screen reader -->
+    <panel
+     top_pad="5"
+     bottom="-1"
+     left="1"
+     right="-1"
+     follows="all"
+     label="Skærmlæser"
+     name="Screen reader tab">
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="10"
+         left="10"
+         height="60"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_explanation">
+            Vieweren kan sige højt, hvad der er på skærmen: vinduet og kontrollen med fokus, menuer, lister, chat og private beskeder samt markeret tekst. Den taler til en skærmlæser (NVDA på Windows, Orca på Linux) eller, hvis du beder om det, med den stemme, der følger med dit system. Tryk på F9 når som helst for at slå tale til eller fra. For at ændre den tast skal du bruge Indstillinger, Kontroller, Toggle Screen Reader Speech.
+        </text>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="28"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_speech_label">
+            Tale:
+        </text>
+        <combo_box
+         control_name="RKScreenReaderSpeech"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderSpeech"
+         tool_tip="Hvornår vieweren taler. Træder i kraft med det samme.">
+            <combo_box.item
+             label="Slået fra"
+             name="speech_off"
+             value="0" />
+            <combo_box.item
+             label="Automatisk: tal, når en skærmlæser kører"
+             name="speech_auto"
+             value="1" />
+            <combo_box.item
+             label="Altid: brug systemstemmen, når der ikke er nogen skærmlæser"
+             name="speech_always"
+             value="2" />
+        </combo_box>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="12"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_echo_label">
+            Skriveekko:
+        </text>
+        <combo_box
+         control_name="RKScreenReaderEcho"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderEcho"
+         tool_tip="Sig hvert bogstav og ord, mens du skriver. En skærmlæser gør normalt dette af sig selv.">
+            <combo_box.item
+             label="Aldrig"
+             name="echo_never"
+             value="0" />
+            <combo_box.item
+             label="Automatisk: kun med systemstemmen, når ingen skærmlæser kører"
+             name="echo_auto"
+             value="1" />
+            <combo_box.item
+             label="Altid"
+             name="echo_always"
+             value="2" />
+        </combo_box>
+
+        <slider
+         control_name="RKScreenReaderRate"
+         decimal_digits="0"
+         follows="left|top"
+         height="16"
+         increment="1"
+         initial_value="0"
+         label="Talehastighed:"
+         label_width="100"
+         layout="topleft"
+         left="10"
+         max_val="10"
+         min_val="-10"
+         name="RKScreenReaderRate"
+         show_text="true"
+         top_pad="14"
+         width="480"
+         tool_tip="Hvor hurtigt viewerens egen stemme taler, fra -10 (langsomst) til 10 (hurtigst). Gælder for Windows-stemmen og for speech-dispatcher på Linux; en skærmlæser som NVDA eller Orca beholder sin egen hastighed." />
+
+        <check_box
+         control_name="RKScreenReaderHover"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="10"
+         top_pad="14"
+         width="480"
+         label="Sig, hvad musen hviler på"
+         name="RKScreenReaderHover"
+         tool_tip="Når musen hviler et øjeblik på en knap, en listerække eller en anden kontrol, siges det, hvad det er." />
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="14"
+         left="10"
+         height="32"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_only_label">
+            Læs kun for (lad alle tre felter være uden markering for at læse alt; hvis nogen er markeret, læses kun det, ud over de taster, der beder om noget, og skriveekkoet):
+        </text>
+        <check_box
+         control_name="RKScreenReaderOnlyChat"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Chat og private beskeder"
+         name="RKScreenReaderOnlyChat"
+         tool_tip="Læs lokal chat og private beskeder." />
+        <check_box
+         control_name="RKScreenReaderOnlyNotifications"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Beskeder og advarsler"
+         name="RKScreenReaderOnlyNotifications"
+         tool_tip="Læs beskeder og advarsler med deres knapper." />
+        <check_box
+         control_name="RKScreenReaderOnlyWorld"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Valg af objekter og personer i verdenen"
+         name="RKScreenReaderOnlyWorld"
+         tool_tip="Læs skiftet mellem personer og objekter i nærheden, menuen, der åbner for dem, og cirkelmenuen." />
+
+    </panel>
+
 	</tab_container>
 </panel>

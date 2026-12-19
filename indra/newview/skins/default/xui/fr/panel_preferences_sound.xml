@@ -332,5 +332,173 @@ Passez votre curseur de souris sur le champ UUID pour afficher sa valeur par dé
 			<button name="ui_sound_default" tool_tip="Réinitialiser." />
 		</panel>
 
+    <!-- <RK> Screen reader -->
+    <panel
+     top_pad="5"
+     bottom="-1"
+     left="1"
+     right="-1"
+     follows="all"
+     label="Lecteur d'écran"
+     name="Screen reader tab">
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="10"
+         left="10"
+         height="60"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_explanation">
+            Le visualiseur peut dire à voix haute ce qui est à l'écran : la fenêtre et le contrôle qui a le focus, les menus, les listes, le chat et les messages instantanés, ainsi que le texte sélectionné. Il parle à un lecteur d'écran (NVDA sous Windows, Orca sous Linux) ou, si vous le demandez, avec la voix de votre système. Appuyez à tout moment sur F9 pour activer ou désactiver la voix. Pour changer cette touche, utilisez Préférences, Contrôles, Toggle Screen Reader Speech.
+        </text>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="28"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_speech_label">
+            Voix :
+        </text>
+        <combo_box
+         control_name="RKScreenReaderSpeech"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderSpeech"
+         tool_tip="Quand le visualiseur parle. Prend effet immédiatement.">
+            <combo_box.item
+             label="Désactivée"
+             name="speech_off"
+             value="0" />
+            <combo_box.item
+             label="Automatique : parler quand un lecteur d'écran fonctionne"
+             name="speech_auto"
+             value="1" />
+            <combo_box.item
+             label="Toujours : utiliser la voix du système quand il n'y a pas de lecteur d'écran"
+             name="speech_always"
+             value="2" />
+        </combo_box>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="12"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_echo_label">
+            Écho de saisie :
+        </text>
+        <combo_box
+         control_name="RKScreenReaderEcho"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderEcho"
+         tool_tip="Dire chaque lettre et chaque mot pendant la frappe. Un lecteur d'écran le fait généralement lui-même.">
+            <combo_box.item
+             label="Jamais"
+             name="echo_never"
+             value="0" />
+            <combo_box.item
+             label="Automatique : seulement avec la voix du système, quand aucun lecteur d'écran ne fonctionne"
+             name="echo_auto"
+             value="1" />
+            <combo_box.item
+             label="Toujours"
+             name="echo_always"
+             value="2" />
+        </combo_box>
+
+        <slider
+         control_name="RKScreenReaderRate"
+         decimal_digits="0"
+         follows="left|top"
+         height="16"
+         increment="1"
+         initial_value="0"
+         label="Vitesse de la voix :"
+         label_width="100"
+         layout="topleft"
+         left="10"
+         max_val="10"
+         min_val="-10"
+         name="RKScreenReaderRate"
+         show_text="true"
+         top_pad="14"
+         width="480"
+         tool_tip="Vitesse de la voix propre au visualiseur, de -10 (la plus lente) à 10 (la plus rapide). S'applique à la voix de Windows et à speech-dispatcher sous Linux ; un lecteur d'écran comme NVDA ou Orca garde sa propre vitesse." />
+
+        <check_box
+         control_name="RKScreenReaderHover"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="10"
+         top_pad="14"
+         width="480"
+         label="Dire ce sur quoi repose la souris"
+         name="RKScreenReaderHover"
+         tool_tip="Quand la souris reste un instant sur un bouton, une ligne de liste ou un autre contrôle, dire de quoi il s'agit." />
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="14"
+         left="10"
+         height="32"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_only_label">
+            Lire seulement pour (laissez les trois cases décochées pour tout lire ; si certaines sont cochées, seul cela est lu, en plus des touches qui demandent quelque chose et de l'écho de saisie) :
+        </text>
+        <check_box
+         control_name="RKScreenReaderOnlyChat"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Chat et messages instantanés"
+         name="RKScreenReaderOnlyChat"
+         tool_tip="Lire le chat local et les messages instantanés." />
+        <check_box
+         control_name="RKScreenReaderOnlyNotifications"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Notifications et alertes"
+         name="RKScreenReaderOnlyNotifications"
+         tool_tip="Lire les notifications et alertes, avec leurs boutons." />
+        <check_box
+         control_name="RKScreenReaderOnlyWorld"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Sélection d'objets et de personnes dans le monde"
+         name="RKScreenReaderOnlyWorld"
+         tool_tip="Lire le passage d'une personne ou d'un objet proche à l'autre, le menu qui s'ouvre pour eux et le menu circulaire." />
+
+    </panel>
+
 	</tab_container>
 </panel>

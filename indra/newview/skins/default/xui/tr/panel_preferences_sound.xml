@@ -44,5 +44,173 @@
 			<button label="Giriş/Çıkış cihazları" name="device_settings_btn"/>
 			<panel label="Cihaz Ayarları" name="device_settings_panel"/>
 		</panel>
+    <!-- <RK> Screen reader -->
+    <panel
+     top_pad="5"
+     bottom="-1"
+     left="1"
+     right="-1"
+     follows="all"
+     label="Ekran okuyucu"
+     name="Screen reader tab">
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="10"
+         left="10"
+         height="60"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_explanation">
+            Görüntüleyici ekrandaki şeyleri sesli okuyabilir: odaktaki pencere ve denetim, menüler, listeler, sohbet ve anlık iletiler ile seçili metin. Bir ekran okuyucuya (Windows'ta NVDA, Linux'ta Orca) veya siz isterseniz sisteminizle gelen sese konuşur. Konuşmayı açıp kapatmak için istediğiniz zaman F9'a basın. Bu tuşu değiştirmek için Tercihler, Denetimler, Toggle Screen Reader Speech seçeneğini kullanın.
+        </text>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="28"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_speech_label">
+            Konuşma:
+        </text>
+        <combo_box
+         control_name="RKScreenReaderSpeech"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderSpeech"
+         tool_tip="Görüntüleyicinin ne zaman konuştuğu. Hemen etkili olur.">
+            <combo_box.item
+             label="Kapalı"
+             name="speech_off"
+             value="0" />
+            <combo_box.item
+             label="Otomatik: bir ekran okuyucu çalışırken konuş"
+             name="speech_auto"
+             value="1" />
+            <combo_box.item
+             label="Her zaman: ekran okuyucu yokken sistem sesini kullan"
+             name="speech_always"
+             value="2" />
+        </combo_box>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="12"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_echo_label">
+            Yazma yankısı:
+        </text>
+        <combo_box
+         control_name="RKScreenReaderEcho"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderEcho"
+         tool_tip="Yazarken her harfi ve kelimeyi söyle. Bir ekran okuyucu bunu genellikle kendisi yapar.">
+            <combo_box.item
+             label="Asla"
+             name="echo_never"
+             value="0" />
+            <combo_box.item
+             label="Otomatik: yalnızca sistem sesiyle, ekran okuyucu çalışmıyorken"
+             name="echo_auto"
+             value="1" />
+            <combo_box.item
+             label="Her zaman"
+             name="echo_always"
+             value="2" />
+        </combo_box>
+
+        <slider
+         control_name="RKScreenReaderRate"
+         decimal_digits="0"
+         follows="left|top"
+         height="16"
+         increment="1"
+         initial_value="0"
+         label="Ses hızı:"
+         label_width="100"
+         layout="topleft"
+         left="10"
+         max_val="10"
+         min_val="-10"
+         name="RKScreenReaderRate"
+         show_text="true"
+         top_pad="14"
+         width="480"
+         tool_tip="Görüntüleyicinin kendi sesinin ne kadar hızlı konuştuğu, -10 (en yavaş) ile 10 (en hızlı) arası. Windows sesi ve Linux'ta speech-dispatcher için geçerlidir; NVDA veya Orca gibi bir ekran okuyucu kendi hızını korur." />
+
+        <check_box
+         control_name="RKScreenReaderHover"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="10"
+         top_pad="14"
+         width="480"
+         label="Farenin üzerinde durduğu şeyi söyle"
+         name="RKScreenReaderHover"
+         tool_tip="Fare bir düğmenin, liste satırının veya başka bir denetimin üzerinde kısa süre durunca ne olduğunu söyle." />
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="14"
+         left="10"
+         height="32"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_only_label">
+            Yalnızca şunlar için oku (her şeyi okumak için üç kutuyu da boş bırakın; biri işaretliyse, bir şey soran tuşlar ve yazma yankısı dışında yalnızca o okunur):
+        </text>
+        <check_box
+         control_name="RKScreenReaderOnlyChat"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Sohbet ve anlık iletiler"
+         name="RKScreenReaderOnlyChat"
+         tool_tip="Yerel sohbeti ve anlık iletileri oku." />
+        <check_box
+         control_name="RKScreenReaderOnlyNotifications"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Bildirimler ve uyarılar"
+         name="RKScreenReaderOnlyNotifications"
+         tool_tip="Bildirimleri ve uyarıları düğmeleriyle birlikte oku." />
+        <check_box
+         control_name="RKScreenReaderOnlyWorld"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Dünyada nesneleri ve kişileri seçme"
+         name="RKScreenReaderOnlyWorld"
+         tool_tip="Yakındaki kişiler ve nesneler arasında gezinmeyi, onlar için açılan menüyü ve dairesel menüyü oku." />
+
+    </panel>
+
 	</tab_container>
 </panel>

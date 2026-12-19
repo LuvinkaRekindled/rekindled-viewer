@@ -345,5 +345,173 @@ Przytrzymaj kursor myszki ponad polem na UUID, aby zobaczyć jego domyślną war
 				<combo_box.item label="Wycisz dźwięk" name="0" />
 			</combo_box>
 		</panel>
+    <!-- <RK> Screen reader -->
+    <panel
+     top_pad="5"
+     bottom="-1"
+     left="1"
+     right="-1"
+     follows="all"
+     label="Czytnik ekranu"
+     name="Screen reader tab">
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="10"
+         left="10"
+         height="60"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_explanation">
+            Przeglądarka potrafi odczytywać na głos to, co jest na ekranie: okno i kontrolkę z fokusem, menu, listy, czat i wiadomości błyskawiczne oraz zaznaczony tekst. Mówi przez czytnik ekranu (NVDA w systemie Windows, Orca w systemie Linux) lub, na życzenie, głosem dostarczanym z systemem. Naciśnij F9 w dowolnej chwili, aby włączyć lub wyłączyć mowę. Aby zmienić ten klawisz, użyj Preferencje, Sterowanie, Toggle Screen Reader Speech.
+        </text>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="28"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_speech_label">
+            Mowa:
+        </text>
+        <combo_box
+         control_name="RKScreenReaderSpeech"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderSpeech"
+         tool_tip="Kiedy przeglądarka mówi. Działa od razu.">
+            <combo_box.item
+             label="Wyłączona"
+             name="speech_off"
+             value="0" />
+            <combo_box.item
+             label="Automatycznie: mów, gdy działa czytnik ekranu"
+             name="speech_auto"
+             value="1" />
+            <combo_box.item
+             label="Zawsze: używaj głosu systemowego, gdy nie ma czytnika ekranu"
+             name="speech_always"
+             value="2" />
+        </combo_box>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="12"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_echo_label">
+            Echo pisania:
+        </text>
+        <combo_box
+         control_name="RKScreenReaderEcho"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderEcho"
+         tool_tip="Wymawiaj każdą literę i słowo podczas pisania. Czytnik ekranu zwykle robi to sam.">
+            <combo_box.item
+             label="Nigdy"
+             name="echo_never"
+             value="0" />
+            <combo_box.item
+             label="Automatycznie: tylko z głosem systemowym, gdy nie działa czytnik ekranu"
+             name="echo_auto"
+             value="1" />
+            <combo_box.item
+             label="Zawsze"
+             name="echo_always"
+             value="2" />
+        </combo_box>
+
+        <slider
+         control_name="RKScreenReaderRate"
+         decimal_digits="0"
+         follows="left|top"
+         height="16"
+         increment="1"
+         initial_value="0"
+         label="Szybkość głosu:"
+         label_width="100"
+         layout="topleft"
+         left="10"
+         max_val="10"
+         min_val="-10"
+         name="RKScreenReaderRate"
+         show_text="true"
+         top_pad="14"
+         width="480"
+         tool_tip="Jak szybko mówi własny głos przeglądarki, od -10 (najwolniej) do 10 (najszybciej). Dotyczy głosu Windows i speech-dispatcher w systemie Linux; czytnik ekranu, taki jak NVDA lub Orca, zachowuje własną szybkość." />
+
+        <check_box
+         control_name="RKScreenReaderHover"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="10"
+         top_pad="14"
+         width="480"
+         label="Mów, na czym spoczywa mysz"
+         name="RKScreenReaderHover"
+         tool_tip="Gdy mysz zatrzyma się na chwilę na przycisku, wierszu listy lub innej kontrolce, powiedz, co to jest." />
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="14"
+         left="10"
+         height="32"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_only_label">
+            Czytaj tylko (zostaw trzy pola niezaznaczone, aby czytać wszystko; gdy któreś jest zaznaczone, czytane jest tylko to, oprócz klawiszy, które o coś pytają, i echa pisania):
+        </text>
+        <check_box
+         control_name="RKScreenReaderOnlyChat"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Czat i wiadomości błyskawiczne"
+         name="RKScreenReaderOnlyChat"
+         tool_tip="Czytaj czat lokalny i wiadomości błyskawiczne." />
+        <check_box
+         control_name="RKScreenReaderOnlyNotifications"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Powiadomienia i alerty"
+         name="RKScreenReaderOnlyNotifications"
+         tool_tip="Czytaj powiadomienia i alerty wraz z ich przyciskami." />
+        <check_box
+         control_name="RKScreenReaderOnlyWorld"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Wybieranie obiektów i osób w świecie"
+         name="RKScreenReaderOnlyWorld"
+         tool_tip="Czytaj przechodzenie po pobliskich osobach i obiektach, menu otwierane dla nich oraz menu kołowe." />
+
+    </panel>
+
 	</tab_container>
 </panel>

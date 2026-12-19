@@ -308,5 +308,173 @@
 			<button name="ui_sound_default" tool_tip="重設。" />
 		</panel>
 
+    <!-- <RK> Screen reader -->
+    <panel
+     top_pad="5"
+     bottom="-1"
+     left="1"
+     right="-1"
+     follows="all"
+     label="屏幕阅读器"
+     name="Screen reader tab">
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="10"
+         left="10"
+         height="60"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_explanation">
+            查看器可以朗读屏幕上的内容：获得焦点的窗口和控件、菜单、列表、聊天和即时消息，以及选中的文本。它向屏幕阅读器（Windows 上的 NVDA，Linux 上的 Orca）发声，或者在您需要时使用系统自带的语音。随时按 F9 可开启或关闭朗读。要更改此按键，请使用 首选项、控制、Toggle Screen Reader Speech。
+        </text>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="28"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_speech_label">
+            朗读：
+        </text>
+        <combo_box
+         control_name="RKScreenReaderSpeech"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderSpeech"
+         tool_tip="查看器何时朗读。立即生效。">
+            <combo_box.item
+             label="关闭"
+             name="speech_off"
+             value="0" />
+            <combo_box.item
+             label="自动：屏幕阅读器运行时朗读"
+             name="speech_auto"
+             value="1" />
+            <combo_box.item
+             label="始终：没有屏幕阅读器时使用系统语音"
+             name="speech_always"
+             value="2" />
+        </combo_box>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="12"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_echo_label">
+            输入回显：
+        </text>
+        <combo_box
+         control_name="RKScreenReaderEcho"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderEcho"
+         tool_tip="输入时朗读每个字母和单词。屏幕阅读器通常会自行完成此操作。">
+            <combo_box.item
+             label="从不"
+             name="echo_never"
+             value="0" />
+            <combo_box.item
+             label="自动：仅在没有屏幕阅读器运行时使用系统语音"
+             name="echo_auto"
+             value="1" />
+            <combo_box.item
+             label="始终"
+             name="echo_always"
+             value="2" />
+        </combo_box>
+
+        <slider
+         control_name="RKScreenReaderRate"
+         decimal_digits="0"
+         follows="left|top"
+         height="16"
+         increment="1"
+         initial_value="0"
+         label="语音速度："
+         label_width="100"
+         layout="topleft"
+         left="10"
+         max_val="10"
+         min_val="-10"
+         name="RKScreenReaderRate"
+         show_text="true"
+         top_pad="14"
+         width="480"
+         tool_tip="查看器自带语音的朗读速度，从 -10（最慢）到 10（最快）。适用于 Windows 语音和 Linux 上的 speech-dispatcher；NVDA 或 Orca 等屏幕阅读器保持自己的速度。" />
+
+        <check_box
+         control_name="RKScreenReaderHover"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="10"
+         top_pad="14"
+         width="480"
+         label="朗读鼠标停留的位置"
+         name="RKScreenReaderHover"
+         tool_tip="当鼠标在按钮、列表行或其他控件上停留片刻时，朗读它是什么。" />
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="14"
+         left="10"
+         height="32"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_only_label">
+            仅朗读（三项都不勾选则朗读全部；勾选任何一项后，除了需要询问的按键和输入回显外，只朗读所勾选的内容）：
+        </text>
+        <check_box
+         control_name="RKScreenReaderOnlyChat"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="聊天和即时消息"
+         name="RKScreenReaderOnlyChat"
+         tool_tip="朗读附近聊天和即时消息。" />
+        <check_box
+         control_name="RKScreenReaderOnlyNotifications"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="通知和警告"
+         name="RKScreenReaderOnlyNotifications"
+         tool_tip="朗读通知和警告及其按钮。" />
+        <check_box
+         control_name="RKScreenReaderOnlyWorld"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="选择世界中的物体和人物"
+         name="RKScreenReaderOnlyWorld"
+         tool_tip="朗读在附近人物和物体之间切换、为它们打开的菜单以及圆盘菜单。" />
+
+    </panel>
+
 	</tab_container>
 </panel>

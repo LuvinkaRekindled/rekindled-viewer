@@ -331,5 +331,173 @@
 			<button name="ui_sound_default" tool_tip="Сброс к UUID по умолчанию." />
 		</panel>
 
+    <!-- <RK> Screen reader -->
+    <panel
+     top_pad="5"
+     bottom="-1"
+     left="1"
+     right="-1"
+     follows="all"
+     label="Программа чтения с экрана"
+     name="Screen reader tab">
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="10"
+         left="10"
+         height="60"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_explanation">
+            Программа просмотра может зачитывать то, что находится на экране: окно и элемент управления в фокусе, меню, списки, чат и личные сообщения, а также выделенный текст. Она говорит через программу чтения с экрана (NVDA в Windows, Orca в Linux) или, по вашему желанию, голосом, который есть в вашей системе. Нажмите F9 в любой момент, чтобы включить или выключить речь. Чтобы изменить эту клавишу, откройте Настройки, Управление, Toggle Screen Reader Speech.
+        </text>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="28"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_speech_label">
+            Речь:
+        </text>
+        <combo_box
+         control_name="RKScreenReaderSpeech"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderSpeech"
+         tool_tip="Когда программа просмотра говорит. Вступает в силу сразу.">
+            <combo_box.item
+             label="Выключена"
+             name="speech_off"
+             value="0" />
+            <combo_box.item
+             label="Автоматически: говорить, когда работает программа чтения с экрана"
+             name="speech_auto"
+             value="1" />
+            <combo_box.item
+             label="Всегда: использовать системный голос, когда нет программы чтения с экрана"
+             name="speech_always"
+             value="2" />
+        </combo_box>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="12"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_echo_label">
+            Эхо ввода:
+        </text>
+        <combo_box
+         control_name="RKScreenReaderEcho"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderEcho"
+         tool_tip="Произносить каждую букву и слово при вводе. Программа чтения с экрана обычно делает это сама.">
+            <combo_box.item
+             label="Никогда"
+             name="echo_never"
+             value="0" />
+            <combo_box.item
+             label="Автоматически: только системным голосом, когда не работает программа чтения с экрана"
+             name="echo_auto"
+             value="1" />
+            <combo_box.item
+             label="Всегда"
+             name="echo_always"
+             value="2" />
+        </combo_box>
+
+        <slider
+         control_name="RKScreenReaderRate"
+         decimal_digits="0"
+         follows="left|top"
+         height="16"
+         increment="1"
+         initial_value="0"
+         label="Скорость голоса:"
+         label_width="100"
+         layout="topleft"
+         left="10"
+         max_val="10"
+         min_val="-10"
+         name="RKScreenReaderRate"
+         show_text="true"
+         top_pad="14"
+         width="480"
+         tool_tip="Как быстро говорит собственный голос программы просмотра, от -10 (самый медленный) до 10 (самый быстрый). Относится к голосу Windows и к speech-dispatcher в Linux; программа чтения с экрана, например NVDA или Orca, сохраняет свою скорость." />
+
+        <check_box
+         control_name="RKScreenReaderHover"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="10"
+         top_pad="14"
+         width="480"
+         label="Говорить, на чём остановилась мышь"
+         name="RKScreenReaderHover"
+         tool_tip="Когда мышь на мгновение останавливается на кнопке, строке списка или другом элементе, говорить, что это." />
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="14"
+         left="10"
+         height="32"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_only_label">
+            Читать только (оставьте все три флажка снятыми, чтобы читать всё; если что-то отмечено, читается только это, кроме клавиш, которые о чём-то спрашивают, и эха ввода):
+        </text>
+        <check_box
+         control_name="RKScreenReaderOnlyChat"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Чат и личные сообщения"
+         name="RKScreenReaderOnlyChat"
+         tool_tip="Читать локальный чат и личные сообщения." />
+        <check_box
+         control_name="RKScreenReaderOnlyNotifications"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Уведомления и оповещения"
+         name="RKScreenReaderOnlyNotifications"
+         tool_tip="Читать уведомления и оповещения вместе с их кнопками." />
+        <check_box
+         control_name="RKScreenReaderOnlyWorld"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Выбор объектов и людей в мире"
+         name="RKScreenReaderOnlyWorld"
+         tool_tip="Читать переход по ближайшим людям и объектам, меню, которое для них открывается, и круговое меню." />
+
+    </panel>
+
 	</tab_container>
 </panel>

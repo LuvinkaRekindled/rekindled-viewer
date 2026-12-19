@@ -303,5 +303,173 @@ Susmaya görə dəyərə qayıtmaq üçün UUID yanındakı 'D' düyməsini bas�
 			<button name="ui_sound_default" tool_tip="Susmaya görə olan UUID-yə sıfırla." />
 		</panel>
 
+    <!-- <RK> Screen reader -->
+    <panel
+     top_pad="5"
+     bottom="-1"
+     left="1"
+     right="-1"
+     follows="all"
+     label="Ekran oxuyucu"
+     name="Screen reader tab">
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="10"
+         left="10"
+         height="60"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_explanation">
+            Baxıcı ekranda olanları səsli oxuya bilər: fokusda olan pəncərə və idarəetmə elementi, menyular, siyahılar, söhbət və ani mesajlar, həmçinin seçilmiş mətn. O, ekran oxuyucuya (Windows-da NVDA, Linux-da Orca) və ya istəsəniz sisteminizlə gələn səsə danışır. Nitqi istənilən vaxt açmaq və ya söndürmək üçün F9 düyməsini basın. Bu düyməni dəyişmək üçün Seçimlər, İdarəetmə, Toggle Screen Reader Speech bölməsindən istifadə edin.
+        </text>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="28"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_speech_label">
+            Nitq:
+        </text>
+        <combo_box
+         control_name="RKScreenReaderSpeech"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderSpeech"
+         tool_tip="Baxıcının nə zaman danışdığı. Dərhal qüvvəyə minir.">
+            <combo_box.item
+             label="Söndürülüb"
+             name="speech_off"
+             value="0" />
+            <combo_box.item
+             label="Avtomatik: ekran oxuyucu işlədikdə danış"
+             name="speech_auto"
+             value="1" />
+            <combo_box.item
+             label="Həmişə: ekran oxuyucu olmadıqda sistem səsindən istifadə et"
+             name="speech_always"
+             value="2" />
+        </combo_box>
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="12"
+         left="10"
+         height="16"
+         width="200"
+         name="screen_reader_echo_label">
+            Yazı əks-sədası:
+        </text>
+        <combo_box
+         control_name="RKScreenReaderEcho"
+         layout="topleft"
+         follows="left|top"
+         height="23"
+         left="10"
+         top_pad="2"
+         width="480"
+         name="RKScreenReaderEcho"
+         tool_tip="Yazdıqca hər hərfi və sözü de. Ekran oxuyucu bunu adətən özü edir.">
+            <combo_box.item
+             label="Heç vaxt"
+             name="echo_never"
+             value="0" />
+            <combo_box.item
+             label="Avtomatik: yalnız ekran oxuyucu işləmədikdə sistem səsi ilə"
+             name="echo_auto"
+             value="1" />
+            <combo_box.item
+             label="Həmişə"
+             name="echo_always"
+             value="2" />
+        </combo_box>
+
+        <slider
+         control_name="RKScreenReaderRate"
+         decimal_digits="0"
+         follows="left|top"
+         height="16"
+         increment="1"
+         initial_value="0"
+         label="Səs sürəti:"
+         label_width="100"
+         layout="topleft"
+         left="10"
+         max_val="10"
+         min_val="-10"
+         name="RKScreenReaderRate"
+         show_text="true"
+         top_pad="14"
+         width="480"
+         tool_tip="Baxıcının öz səsinin nə qədər sürətlə danışdığı, -10 (ən yavaş) ilə 10 (ən sürətli) arasında. Windows səsinə və Linux-da speech-dispatcher-ə aiddir; NVDA və ya Orca kimi ekran oxuyucu öz sürətini saxlayır." />
+
+        <check_box
+         control_name="RKScreenReaderHover"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="10"
+         top_pad="14"
+         width="480"
+         label="Siçanın üzərində dayandığı şeyi de"
+         name="RKScreenReaderHover"
+         tool_tip="Siçan bir düymənin, siyahı sətrinin və ya başqa idarəetmə elementinin üzərində qısa müddət dayandıqda onun nə olduğunu de." />
+
+        <text
+         layout="topleft"
+         follows="left|top"
+         top_pad="14"
+         left="10"
+         height="32"
+         width="520"
+         word_wrap="true"
+         name="screen_reader_only_label">
+            Yalnız bunlar üçün oxu (hər şeyi oxumaq üçün üç qutunu da boş saxlayın; hər hansı biri seçilərsə, nəsə soruşan düymələr və yazı əks-sədasından başqa yalnız o oxunur):
+        </text>
+        <check_box
+         control_name="RKScreenReaderOnlyChat"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Söhbət və ani mesajlar"
+         name="RKScreenReaderOnlyChat"
+         tool_tip="Yerli söhbəti və ani mesajları oxu." />
+        <check_box
+         control_name="RKScreenReaderOnlyNotifications"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Bildirişlər və xəbərdarlıqlar"
+         name="RKScreenReaderOnlyNotifications"
+         tool_tip="Bildirişləri və xəbərdarlıqları düymələri ilə birlikdə oxu." />
+        <check_box
+         control_name="RKScreenReaderOnlyWorld"
+         follows="left|top"
+         height="16"
+         layout="topleft"
+         left="20"
+         top_pad="4"
+         width="460"
+         label="Dünyada obyektləri və insanları seçmək"
+         name="RKScreenReaderOnlyWorld"
+         tool_tip="Yaxındakı insanlar və obyektlər arasında keçidi, onlar üçün açılan menyunu və dairəvi menyunu oxu." />
+
+    </panel>
+
 	</tab_container>
 </panel>
