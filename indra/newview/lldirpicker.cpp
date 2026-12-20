@@ -36,6 +36,7 @@
 #include "llwindow.h"   // beforeDialog()
 #include "llviewercontrol.h"
 #include "llwin32headers.h"
+#include "llthread.h"   // on_main_thread()
 
 #if LL_LINUX || LL_DARWIN
 # include "llfilepicker.h"
@@ -273,6 +274,36 @@ bool LLDirPicker::getDir(std::string* filename, bool blocking)
 
     return false;
 #else
+    // <Rekindled> FIRE-36898: show the dialog in kdialog or zenity first (see llfilepicker.cpp).
+    // The window is only touched on the main thread; FLTK and GTK only run there.
+    const bool on_main = on_main_thread();
+    {
+        if (on_main)
+        {
+            gViewerWindow->getWindow()->beforeDialog();
+        }
+        std::string picked;
+        int helper = LLFilePicker::pickFolderWithHelper(LLTrans::getString("choose_the_directory"), picked);
+        if (on_main)
+        {
+            gViewerWindow->getWindow()->afterDialog();
+        }
+        if (helper >= 0)
+        {
+            if (helper == 0)
+            {
+                mDir = picked;
+            }
+            return !mDir.empty();
+        }
+    }
+    if (!on_main)
+    {
+        LL_WARNS() << "No file dialog program worked and the FLTK chooser cannot run on this thread" << LL_ENDL;
+        return false;
+    }
+    // </Rekindled>
+
     gViewerWindow->getWindow()->beforeDialog();
     Fl_Native_File_Chooser flDlg;
     flDlg.title(LLTrans::getString("choose_the_directory").c_str());
@@ -346,6 +377,16 @@ void LLDirPickerThread::getFile()
 {
 #if LL_WINDOWS
     start();
+#elif LL_LINUX
+    // <Rekindled> FIRE-36898: with kdialog or zenity wait for the dialog on a thread, so the viewer keeps running
+    if (LLFilePicker::canUseExternalDialog())
+    {
+        start();
+    }
+    else
+    {
+        run();
+    }
 #else
     run();
 #endif

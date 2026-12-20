@@ -78,6 +78,13 @@ public:
     // calling this before main() is undefined
     static LLFilePicker& instance( void ) { return sInstance; }
 
+#if LL_FLTK
+    // <Rekindled> FIRE-36898: kdialog or zenity is installed, so the dialog can be shown from another thread
+    static bool canUseExternalDialog();
+    // folder dialog through the same programs: 0 picked, 1 cancelled, -1 no program worked
+    static int pickFolderWithHelper(const std::string& title, std::string& folder);
+#endif
+
     enum ELoadFilter
     {
         FFLOAD_ALL = 1,

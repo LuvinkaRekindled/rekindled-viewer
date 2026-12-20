@@ -1760,6 +1760,417 @@ bool LLFilePicker::getMultipleOpenFiles( ELoadFilter filter, bool blocking)
 
 #elif LL_FLTK
 
+// <Rekindled> FIRE-36898: on current distributions (gdk-pixbuf 2.44 and later) the
+// GTK file chooser that FLTK opens inside the viewer process hangs in the glycin image
+// loader sandbox (bwrap) and then aborts, so Ctrl+U and Build > Upload were dead. Ask
+// a separate program (kdialog or zenity) to show the dialog instead: it runs in a clean
+// process with the original environment, and a hang or crash there cannot take the
+// viewer with it. If neither program is installed or it fails to run, the FLTK chooser
+// below is used as before.
+#include <spawn.h>
+#include <sys/wait.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include "llthread.h"   // on_main_thread()
+
+extern char** environ;
+
+namespace
+{
+    std::string rk_trim(const std::string& s)
+    {
+        size_t b = s.find_first_not_of(" \t\r\n");
+        if (b == std::string::npos)
+        {
+            return std::string();
+        }
+        size_t e = s.find_last_not_of(" \t\r\n");
+        return s.substr(b, e - b + 1);
+    }
+
+    // "*.{tga,png}" -> "*.tga *.png"
+    std::string rk_expand_braces(const std::string& pat)
+    {
+        size_t open = pat.find('{');
+        size_t close = (open == std::string::npos) ? std::string::npos : pat.find('}', open);
+        if (open == std::string::npos || close == std::string::npos)
+        {
+            return pat;
+        }
+        std::string pre = pat.substr(0, open);
+        std::string post = pat.substr(close + 1);
+        std::string inner = pat.substr(open + 1, close - open - 1);
+        std::string result;
+        size_t s = 0;
+        while (s <= inner.size())
+        {
+            size_t e = inner.find(',', s);
+            if (e == std::string::npos)
+            {
+                e = inner.size();
+            }
+            if (!result.empty())
+            {
+                result += ' ';
+            }
+            result += pre + inner.substr(s, e - s) + post;
+            s = e + 1;
+        }
+        return result;
+    }
+
+    std::string rk_find_in_path(const char* name)
+    {
+        const char* path = getenv("PATH");
+        std::string p(path ? path : "/usr/local/bin:/usr/bin:/bin");
+        size_t start = 0;
+        while (start <= p.size())
+        {
+            size_t end = p.find(':', start);
+            if (end == std::string::npos)
+            {
+                end = p.size();
+            }
+            if (end > start)
+            {
+                std::string full = p.substr(start, end - start) + "/" + name;
+                if (access(full.c_str(), X_OK) == 0)
+                {
+                    return full;
+                }
+            }
+            start = end + 1;
+        }
+        return std::string();
+    }
+
+    // The environment for the helper: what the user had before the launcher script put the
+    // viewer's own lib folder in front of the library path, without the libraries that the
+    // launcher preloads for the viewer.
+    std::vector<std::string> rk_helper_environment()
+    {
+        std::vector<std::string> env;
+        const char* saved = getenv("SAVED_LD_LIBRARY_PATH");
+        for (char** e = environ; e && *e; ++e)
+        {
+            std::string entry(*e);
+            if (entry.compare(0, 16, "LD_LIBRARY_PATH=") == 0 && saved)
+            {
+                continue;
+            }
+            if (entry.compare(0, 11, "LD_PRELOAD=") == 0)
+            {
+                std::string kept;
+                std::string list = entry.substr(11);
+                size_t s = 0;
+                while (s <= list.size())
+                {
+                    size_t n = list.find_first_of(": ", s);
+                    if (n == std::string::npos)
+                    {
+                        n = list.size();
+                    }
+                    std::string item = list.substr(s, n - s);
+                    size_t slash = item.rfind('/');
+                    std::string base = (slash == std::string::npos) ? item : item.substr(slash + 1);
+                    if (!item.empty()
+                        && base.compare(0, 11, "libjemalloc") != 0
+                        && base.compare(0, 6, "libssl") != 0
+                        && base.compare(0, 9, "libcrypto") != 0)
+                    {
+                        kept += (kept.empty() ? "" : ":") + item;
+                    }
+                    s = n + 1;
+                }
+                if (kept.empty())
+                {
+                    continue;
+                }
+                entry = "LD_PRELOAD=" + kept;
+            }
+            env.push_back(entry);
+        }
+        if (saved && *saved)
+        {
+            env.push_back(std::string("LD_LIBRARY_PATH=") + saved);
+        }
+        return env;
+    }
+
+    // Runs the program and collects what it prints. Returns 0 when it exited with 0,
+    // 1 when it exited with 1 (the dialog was cancelled), -1 when it could not be run or failed.
+    int rk_run_helper(const std::vector<std::string>& args, std::string& output)
+    {
+        output.clear();
+        int fds[2];
+        if (pipe2(fds, O_CLOEXEC) != 0)
+        {
+            return -1;
+        }
+
+        posix_spawn_file_actions_t actions;
+        posix_spawn_file_actions_init(&actions);
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+        posix_spawn_file_actions_adddup2(&actions, fds[1], 1);
+        posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
+
+        posix_spawnattr_t attr;
+        posix_spawnattr_init(&attr);
+        sigset_t none;
+        sigemptyset(&none);
+        posix_spawnattr_setsigmask(&attr, &none);
+        posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK);
+
+        std::vector<char*> argv;
+        for (const std::string& a : args)
+        {
+            argv.push_back(const_cast<char*>(a.c_str()));
+        }
+        argv.push_back(nullptr);
+
+        std::vector<std::string> env = rk_helper_environment();
+        std::vector<char*> envp;
+        for (const std::string& e : env)
+        {
+            envp.push_back(const_cast<char*>(e.c_str()));
+        }
+        envp.push_back(nullptr);
+
+        pid_t pid = 0;
+        int rc = posix_spawn(&pid, args[0].c_str(), &actions, &attr, argv.data(), envp.data());
+        posix_spawn_file_actions_destroy(&actions);
+        posix_spawnattr_destroy(&attr);
+        close(fds[1]);
+        if (rc != 0)
+        {
+            close(fds[0]);
+            LL_WARNS() << "File dialog helper " << args[0] << " did not start, error " << rc << LL_ENDL;
+            return -1;
+        }
+
+        char buf[4096];
+        for (;;)
+        {
+            ssize_t n = read(fds[0], buf, sizeof(buf));
+            if (n > 0)
+            {
+                output.append(buf, (size_t)n);
+            }
+            else if (n < 0 && errno == EINTR)
+            {
+                continue;
+            }
+            else
+            {
+                break;
+            }
+        }
+        close(fds[0]);
+
+        int status = 0;
+        pid_t w;
+        while ((w = waitpid(pid, &status, 0)) < 0 && errno == EINTR)
+        {
+        }
+        if (w < 0)
+        {
+            // somebody else collected the exit status: go by what was printed
+            return output.empty() ? 1 : 0;
+        }
+        if (WIFEXITED(status))
+        {
+            int code = WEXITSTATUS(status);
+            if (code == 0)
+            {
+                return 0;
+            }
+            if (code == 1)
+            {
+                return 1;
+            }
+            LL_WARNS() << "File dialog helper " << args[0] << " exited with " << code << LL_ENDL;
+            return -1;
+        }
+        LL_WARNS() << "File dialog helper " << args[0] << " ended by a signal" << LL_ENDL;
+        return -1;
+    }
+
+    // Shows the dialog with kdialog or zenity. Returns 0 with the chosen files, 1 when the
+    // user cancelled, -1 when no helper is usable (the caller then uses the FLTK chooser).
+    int rk_pick_with_helper(bool save, bool multiple, bool folder, const std::string& title,
+                            const std::string& filter, std::vector<std::string>& files)
+    {
+        // the filter is "description \tpatterns" or just "patterns"
+        std::string desc;
+        std::string pats;
+        size_t tab = filter.find('\t');
+        if (tab == std::string::npos)
+        {
+            pats = rk_trim(filter);
+        }
+        else
+        {
+            desc = rk_trim(filter.substr(0, tab));
+            pats = rk_trim(filter.substr(tab + 1));
+        }
+        pats = rk_expand_braces(pats);
+        if (desc.empty())
+        {
+            desc = pats;
+        }
+        for (char& c : desc)
+        {
+            if (c == '|')
+            {
+                c = '/';
+            }
+        }
+        const std::string all_files = LLTrans::getString("all_files");
+
+        std::string zenity = rk_find_in_path("zenity");
+        std::string kdialog = rk_find_in_path("kdialog");
+        const char* desktop = getenv("XDG_CURRENT_DESKTOP");
+        bool kde_first = desktop && strstr(desktop, "KDE");
+
+        std::vector<std::string> order;
+        if (kde_first)
+        {
+            order = { "kdialog", "zenity" };
+        }
+        else
+        {
+            order = { "zenity", "kdialog" };
+        }
+
+        for (const std::string& which : order)
+        {
+            std::vector<std::string> args;
+            if (which == "kdialog")
+            {
+                if (kdialog.empty())
+                {
+                    continue;
+                }
+                args.push_back(kdialog);
+                args.push_back("--title");
+                args.push_back(title);
+                if (multiple)
+                {
+                    args.push_back("--multiple");
+                    args.push_back("--separate-output");
+                }
+                args.push_back(folder ? "--getexistingdirectory" : (save ? "--getsavefilename" : "--getopenfilename"));
+                const char* home = getenv("HOME");
+                args.push_back(home && *home ? home : "/");
+                if (!folder)
+                {
+                    std::string kfilter;
+                    if (!pats.empty())
+                    {
+                        kfilter = pats + "|" + desc + "\n";
+                    }
+                    kfilter += "*|" + all_files;
+                    args.push_back(kfilter);
+                }
+            }
+            else
+            {
+                if (zenity.empty())
+                {
+                    continue;
+                }
+                args.push_back(zenity);
+                args.push_back("--file-selection");
+                args.push_back("--title=" + title);
+                if (folder)
+                {
+                    args.push_back("--directory");
+                }
+                if (save)
+                {
+                    args.push_back("--save");
+                    args.push_back("--confirm-overwrite");
+                }
+                if (multiple)
+                {
+                    args.push_back("--multiple");
+                    args.push_back("--separator=\n");
+                }
+                if (!folder)
+                {
+                    if (!pats.empty())
+                    {
+                        args.push_back("--file-filter=" + desc + " | " + pats);
+                    }
+                    args.push_back("--file-filter=" + all_files + " | *");
+                }
+            }
+
+            std::string output;
+            LL_INFOS() << "File dialog: asking " << args[0] << " to show it" << LL_ENDL;
+            int res = rk_run_helper(args, output);
+            if (res == 0)
+            {
+                size_t s = 0;
+                while (s < output.size())
+                {
+                    size_t e = output.find('\n', s);
+                    if (e == std::string::npos)
+                    {
+                        e = output.size();
+                    }
+                    std::string line = output.substr(s, e - s);
+                    if (!line.empty() && line.back() == '\r')
+                    {
+                        line.pop_back();
+                    }
+                    if (!line.empty())
+                    {
+                        files.push_back(line);
+                    }
+                    s = e + 1;
+                }
+                return 0;
+            }
+            if (res == 1)
+            {
+                return 1;
+            }
+            // this helper failed: try the next one
+        }
+        return -1;
+    }
+}
+
+// true when kdialog or zenity is installed: the dialog then does not need the main thread,
+// so the viewer can keep running while it is open
+bool LLFilePicker::canUseExternalDialog()
+{
+    static const bool found = !rk_find_in_path("zenity").empty() || !rk_find_in_path("kdialog").empty();
+    return found;
+}
+
+// the folder dialog (LLDirPicker) uses the same programs: 0 with the folder in "folder",
+// 1 when cancelled, -1 when no program worked
+int LLFilePicker::pickFolderWithHelper(const std::string& title, std::string& folder)
+{
+    std::vector<std::string> picked;
+    int res = rk_pick_with_helper(false, false, true, title, std::string(), picked);
+    if (res == 0)
+    {
+        if (picked.empty())
+        {
+            return 1;
+        }
+        folder = picked[0];
+    }
+    return res;
+}
+// </Rekindled>
+
 bool LLFilePicker::getOpenFileModeless(ELoadFilter filter,
                                        void (*callback)(bool, std::vector<std::string> &, void*),
                                        void *userdata)
@@ -1809,7 +2220,6 @@ bool LLFilePicker::openFileDialog( int32_t filter, bool blocking, EType aType )
     if ( check_local_file_access_enabled() == false )
         return false;
 
-    gViewerWindow->getWindow()->beforeDialog();
     reset();
     Fl_Native_File_Chooser::Type flType = Fl_Native_File_Chooser::BROWSE_FILE;
 
@@ -1817,8 +2227,6 @@ bool LLFilePicker::openFileDialog( int32_t filter, bool blocking, EType aType )
         flType = Fl_Native_File_Chooser::BROWSE_MULTI_FILE;
     else if( aType == eSaveFile )
         flType = Fl_Native_File_Chooser::BROWSE_SAVE_FILE;
-
-    Fl_Native_File_Chooser flDlg;
 
     std::string file_dialog_title;
     std::string file_dialog_filter;
@@ -2016,6 +2424,44 @@ bool LLFilePicker::openFileDialog( int32_t filter, bool blocking, EType aType )
             file_dialog_filter = LLTrans::getString(file_type) + " \t" + file_dialog_filter;
         }
     }
+
+    // <Rekindled> FIRE-36898: show the dialog in a separate program first (see above)
+    // The window is only touched on the main thread: when the picker thread runs this, the
+    // viewer keeps running while the dialog is open and the window is left alone.
+    const bool on_main = on_main_thread();
+    {
+        std::vector<std::string> picked;
+        if (on_main)
+        {
+            gViewerWindow->getWindow()->beforeDialog();
+        }
+        int helper = rk_pick_with_helper(aType == eSaveFile, aType == eOpenMultiple, false,
+                                         file_dialog_title, file_dialog_filter, picked);
+        if (on_main)
+        {
+            gViewerWindow->getWindow()->afterDialog();
+        }
+        if (helper >= 0)
+        {
+            if (helper == 0)
+            {
+                mFiles = picked;
+            }
+            return mFiles.empty() ? false : true;
+        }
+    }
+    if (!on_main)
+    {
+        // FLTK and GTK are not made to run off the main thread
+        LL_WARNS() << "No file dialog program worked and the FLTK chooser cannot run on this thread" << LL_ENDL;
+        return false;
+    }
+    // </Rekindled>
+
+    gViewerWindow->getWindow()->beforeDialog();
+
+    // Not made before this point, so the GTK libraries are only loaded when it is used.
+    Fl_Native_File_Chooser flDlg;
 
     flDlg.title(file_dialog_title.c_str());
     flDlg.type(flType);

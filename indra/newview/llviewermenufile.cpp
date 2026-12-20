@@ -151,6 +151,17 @@ void LLFilePickerThread::getFile()
     start();
 #elif LL_DARWIN
     runModeless();
+#elif LL_LINUX
+    // <Rekindled> FIRE-36898: with kdialog or zenity the dialog is a separate program, so wait for it
+    // on a thread and keep the viewer running. Without them the FLTK chooser has to run on the main thread.
+    if (LLFilePicker::canUseExternalDialog())
+    {
+        start();
+    }
+    else
+    {
+        run();
+    }
 #else
     run();
 #endif
