@@ -56,6 +56,11 @@
 // File constants
 static const size_t MAX_HDR_LEN = 20;
 static const S32 UNZIP_LLSD_MAX_DEPTH = 96;
+// p#795 (the same change as upstream commit a42352413): limits for the size unzip_llsd may inflate to
+static constexpr size_t UZIP_SIZE_WARN_THRESHOLD = 128 * 1024 * 1024; // 128 MB
+static constexpr size_t MIN_UNZIPPED_SIZE_CEILING = 1024 * 512;
+static constexpr size_t MAX_UNZIPPED_SIZE_CEILING = UZIP_SIZE_WARN_THRESHOLD * 4;
+static constexpr size_t MAX_UNZIPPED_EXPANSION_RATIO = 1000;
 static const char LEGACY_NON_HEADER[] = "<llsd>";
 const std::string LLSD_BINARY_HEADER("LLSD/Binary");
 const std::string LLSD_XML_HEADER("LLSD/XML");
@@ -2234,25 +2239,29 @@ std::string zip_llsd(LLSD& data)
 //decompress a block of LLSD from provided istream
 // not very efficient -- creats a copy of decompressed LLSD block in memory
 // and deserializes from that copy using LLSDSerialize
-LLUZipHelper::EZipRresult LLUZipHelper::unzip_llsd(LLSD& data, std::istream& is, S32 size)
+LLUZipHelper::EZipRresult LLUZipHelper::unzip_llsd(LLSD& data_out, std::istream& is, S32 size_in, size_t max_expected_size)
 {
-    std::unique_ptr<U8[]> in = std::unique_ptr<U8[]>(new(std::nothrow) U8[size]);
+    std::unique_ptr<U8[]> in = std::unique_ptr<U8[]>(new(std::nothrow) U8[size_in]);
     if (!in)
     {
         return ZR_MEM_ERROR;
     }
-    is.read((char*) in.get(), size);
+    is.read((char*) in.get(), size_in);
 
-    return unzip_llsd(data, in.get(), size);
+    return unzip_llsd(data_out, in.get(), size_in, max_expected_size);
 }
 
-LLUZipHelper::EZipRresult LLUZipHelper::unzip_llsd(LLSD& data, const U8* in, S32 size)
+LLUZipHelper::EZipRresult LLUZipHelper::unzip_llsd(LLSD& data_out, const U8* in, S32 size_in, size_t max_expected_size)
 {
     U8* result = NULL;
     llssize cur_size = 0;
     z_stream strm;
 
     constexpr U32 CHUNK = 1024 * 512;
+    if (max_expected_size == 0)
+    {
+        max_expected_size = llclamp(size_in * MAX_UNZIPPED_EXPANSION_RATIO, MIN_UNZIPPED_SIZE_CEILING, MAX_UNZIPPED_SIZE_CEILING);
+    }
 
     // <FS> zlib-ng's vectorised copies (chunkmemset_avx512 in inflate_fast) read a few bytes past the end of a buffer. With the segment heap a block of this size ends exactly on a page and the next
     // page is not mapped: an access violation at login in the mesh repository thread (lodReceived -> unpackVolumeFaces -> here, three crashes in six launches). The classic heap pads large blocks and
@@ -2271,18 +2280,18 @@ LLUZipHelper::EZipRresult LLUZipHelper::unzip_llsd(LLSD& data, const U8* in, S32
     {
         return ZR_MEM_ERROR;
     }
-    std::unique_ptr<U8[]> padded_in(new(std::nothrow) U8[(size_t)size + SLACK]);
+    std::unique_ptr<U8[]> padded_in(new(std::nothrow) U8[(size_t)size_in + SLACK]);
     if (!padded_in)
     {
         return ZR_MEM_ERROR;
     }
-    memcpy(padded_in.get(), in, size);
-    memset(padded_in.get() + size, 0, SLACK);
+    memcpy(padded_in.get(), in, size_in);
+    memset(padded_in.get() + size_in, 0, SLACK);
 
     strm.zalloc = Z_NULL;
     strm.zfree = Z_NULL;
     strm.opaque = Z_NULL;
-    strm.avail_in = size;
+    strm.avail_in = size_in;
     strm.next_in = padded_in.get();
 
     S32 ret = inflateInit(&strm);
@@ -2323,6 +2332,18 @@ LLUZipHelper::EZipRresult LLUZipHelper::unzip_llsd(LLSD& data, const U8* in, S32
 
         U32 have = CHUNK-strm.avail_out;
 
+        // Sanity-check the running decompressed size against the
+        // expectation before growing the buffer further.
+        if ((size_t)cur_size + (size_t)have > max_expected_size)
+        {
+            inflateEnd(&strm);
+            if (result)
+            {
+                free(result);
+            }
+            return ZR_SIZE_ERROR;
+        }
+
         U8* new_result = (U8*)realloc(result, cur_size + have);
         if (new_result == NULL)
         {
@@ -2355,13 +2376,21 @@ LLUZipHelper::EZipRresult LLUZipHelper::unzip_llsd(LLSD& data, const U8* in, S32
 
         boost::iostreams::stream<boost::iostreams::array_source> istrm(result_ptr, cur_size);
 
-        if (!LLSDSerialize::fromBinary(data, istrm, cur_size, UNZIP_LLSD_MAX_DEPTH))
+        if (!LLSDSerialize::fromBinary(data_out, istrm, cur_size, UNZIP_LLSD_MAX_DEPTH))
         {
             // free(result);
             if( result )
                 free(result);
             return ZR_PARSE_ERROR;
         }
+    }
+
+    if (cur_size > UZIP_SIZE_WARN_THRESHOLD)
+    {
+        // It is suspicious if we get such a big llsd block,
+        // but it is theoretically possible for something like
+        // inventory cache.
+        LL_WARNS() << "unzip_llsd unpacked more than " << UZIP_SIZE_WARN_THRESHOLD / (1024 * 1024) << " MB of data" << LL_ENDL;
     }
 
     // free(result);
