@@ -28,6 +28,7 @@
 
 #include "llimview.h"
 #include "rkdiskqueue.h"
+#include "rkfeed.h"
 #include "workqueue.h"
 
 #include "llavatarnamecache.h"  // IDEVO
@@ -2078,6 +2079,27 @@ void LLIMModel::processAddingMessage(const LLUUID& session_id, const std::string
     arg["keyword_alert_performed"] = keyword_alert_performed; // <FS:Ansariel> Pass info if keyword alert has been performed
 
     mNewMsgSignal(arg);
+
+    // Report the message to LEAP programs (only with RK_LEAP set): not our own messages, not system lines
+    if (RKFeed::enabled() && from_id.notNull() && from_id != gAgentID && SYSTEM_FROM != from)
+    {
+        const char* session_type = "none";
+        switch (session->mSessionType)
+        {
+        case LLIMSession::P2P_SESSION:   session_type = "p2p"; break;
+        case LLIMSession::GROUP_SESSION: session_type = "group"; break;
+        case LLIMSession::ADHOC_SESSION: session_type = "adhoc"; break;
+        default: break;
+        }
+        LLSD event;
+        event["session_id"] = session_id;
+        event["from_id"] = from_id;
+        event["from_name"] = from;
+        event["text"] = utf8_text;
+        event["session_type"] = session_type;
+        event["is_announcement"] = is_announcement;
+        RKFeed::post("im", event);
+    }
 }
 
 // <FS:Ansariel> Added is_announcement parameter

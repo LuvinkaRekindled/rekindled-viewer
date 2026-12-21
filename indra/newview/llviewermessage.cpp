@@ -26,6 +26,7 @@
 
 #include "llviewerprecompiledheaders.h"
 #include "llviewermessage.h"
+#include "rkfeed.h"
 
 // Linden libraries
 #include "llanimationstates.h"
@@ -3442,6 +3443,8 @@ void process_chat_from_simulator(LLMessageSystem *msg, void **user_data)
             // used to check if there is agent mention in the message
             msg_notify["message"] = mesg;
             on_new_message(msg_notify);
+
+            RKFeed::postChat(chat, mesg, owner_id);
         }
 
     }
