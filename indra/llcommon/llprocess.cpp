@@ -55,6 +55,53 @@ static std::string empty;
 static LLProcess::Status interpret_status(int status);
 static std::string getDesc(const LLProcess::Params& params);
 
+#if LL_WINDOWS
+#include "apr_portable.h"
+
+// How many bytes can be written to a pipe right now without the write having to wait for the reader: the free part of the
+// pipe's outbound buffer, or npos when it cannot be told.
+//
+// apr_file_write() on the nonblocking (overlapped) pipe to a child may time out and report EAGAIN with 0 bytes written after the
+// data was in fact already accepted by the pipe; the retry then sends the same chunk again and the child reads it twice (seen
+// with LEAP replies of several MB: duplicated 4 KB chunks, so the packet no longer matched its length prefix). If we never
+// offer the pipe more than it has room for, the write completes at once. In a test with 9 MB replies this took the failures
+// from nearly every reply to about one in ten; a LEAP client should still be ready to ask again after a damaged reply.
+static std::size_t pipe_write_space(apr_file_t* pipe)
+{
+    typedef LONG (NTAPI* NtQueryInformationFile_t)(HANDLE, void* /* IO_STATUS_BLOCK* */, void*, ULONG, ULONG);
+    static const NtQueryInformationFile_t query = reinterpret_cast<NtQueryInformationFile_t>(
+        GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "NtQueryInformationFile"));
+    const std::size_t unknown((std::numeric_limits<std::size_t>::max)());
+    if (!query)
+    {
+        return unknown;
+    }
+    apr_os_file_t handle;
+    if (apr_os_file_get(&handle, pipe) != APR_SUCCESS)
+    {
+        return unknown;
+    }
+    struct IoStatus { void* status; ULONG_PTR information; } iostatus = {};
+    // FILE_PIPE_LOCAL_INFORMATION, information class 24 (FilePipeLocalInformation)
+    struct PipeLocalInfo
+    {
+        ULONG NamedPipeType, NamedPipeConfiguration, MaximumInstances, CurrentInstances,
+              InboundQuota, ReadDataAvailable, OutboundQuota, WriteQuotaAvailable,
+              NamedPipeState, NamedPipeEnd;
+    } info = {};
+    if (query(handle, &iostatus, &info, sizeof(info), 24) < 0)
+    {
+        return unknown;
+    }
+    // A pipe without any outbound buffer would report no space ever; then we cannot use this.
+    if (info.OutboundQuota == 0)
+    {
+        return unknown;
+    }
+    return info.WriteQuotaAvailable;
+}
+#endif
+
 static std::string whichfile(LLProcess::FILESLOT index)
 {
     if (index < LL_ARRAY_SIZE(whichfile_))
@@ -197,6 +244,23 @@ public:
                     // chunk being duplicated at the child end. Using smaller
                     // chunks is empirically more reliable.
                     std::size_t towrite((std::min)(remainlen, std::size_t(4*1024)));
+#if LL_WINDOWS
+                    // Offer the pipe no more than it has room for (see pipe_write_space()). With no room, wait for
+                    // the next tick() instead of writing: the child has to read first.
+                    // The pipe's own bookkeeping takes some of the room for every write, so a write of exactly the
+                    // reported free space can still have to wait: keep some headroom.
+                    const std::size_t headroom(1024);
+                    const std::size_t space(pipe_write_space(mPipe));
+                    if (space != (std::numeric_limits<std::size_t>::max)())
+                    {
+                        if (space <= headroom)
+                        {
+                            keepwriting = false; // break outer loop over buffers too
+                            break;
+                        }
+                        towrite = (std::min)(towrite, space - headroom);
+                    }
+#endif
                     apr_size_t written(towrite);
                     apr_status_t err = apr_file_write(mPipe, remainptr, &written);
                     // EAGAIN is exactly what we want from a nonblocking pipe.
