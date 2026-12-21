@@ -90,6 +90,17 @@ LLWindowListener::LLWindowListener(LLViewerWindow *window, const KeyboardGetter&
         "to list; all nodes from root if no [\"under\"].",
         &LLWindowListener::getPaths,
         LLSDMap("reply", LLSD()));
+    add("getFocus",
+        "Send on [\"reply\"] what has keyboard focus: [\"focused\"] is true and the reply carries the\n"
+        "same information as getInfo for that element ([\"path\"], [\"class\"], ...), or [\"focused\"]\n"
+        "is false when no UI element has keyboard focus (the world has it).",
+        &LLWindowListener::getFocus,
+        LLSDMap("reply", LLSD()));
+    add("setFocus",
+        "Give the ui element specified by [\"path\"] keyboard focus. The reply carries the same\n"
+        "information as getInfo; [\"focused\"] says whether the element now has focus.",
+        &LLWindowListener::setFocus,
+        LLSDMap("reply", LLSD()));
     add("keyDown",
         keySomething + "keypress event.\n" + keyExplain +
         "The [\"char\"] parameter detects and handles non-ASCII characters seperately\n" + mask,
@@ -263,6 +274,46 @@ void LLWindowListener::getPaths(LLSD const & request)
     {
         response["paths"].append((*ti)->getPathname());
     }
+}
+
+void LLWindowListener::getFocus(LLSD const & evt)
+{
+    Response response(LLSD(), evt);
+    LLView * focus_view = dynamic_cast<LLView *>(gFocusMgr.getKeyboardFocus());
+    if (focus_view)
+    {
+        response.setResponse(focus_view->getInfo());
+        response["focused"] = true;
+    }
+    else
+    {
+        response["focused"] = false;
+    }
+}
+
+void LLWindowListener::setFocus(LLSD const & evt)
+{
+    Response response(LLSD(), evt);
+    if (! evt.has("path"))
+    {
+        return response.error(STRINGIZE(evt["op"].asString() << " request did not provide a path"));
+    }
+    std::string path(evt["path"]);
+    LLView * target_view = LLUI::getInstance()->resolvePath(LLUI::getInstance()->getRootView(), path);
+    if (target_view == 0)
+    {
+        return response.error(STRINGIZE(evt["op"].asString() << " request "
+                                        "specified invalid \"path\": '" << path << "'"));
+    }
+    if (! target_view->isAvailable())
+    {
+        return response.error(STRINGIZE(evt["op"].asString() << " request "
+                                        "element specified by \"path\": '" << path << "'"
+                                        << " is not visible"));
+    }
+    gFocusMgr.setKeyboardFocus(target_view);
+    response.setResponse(target_view->getInfo());
+    response["focused"] = (gFocusMgr.getKeyboardFocus() == target_view);
 }
 
 void LLWindowListener::keyDown(LLSD const & evt)

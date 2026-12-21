@@ -1528,6 +1528,15 @@ bool LLAppViewer::init()
             LLSD item(LeapCommand);
             LeapCommand.append(item);
         }
+        // LEAP programs are a test and automation feature: they run only when the environment variable
+        // RK_LEAP is set (to anything but empty or 0), so a stray --leap or LeapCommand setting starts nothing.
+        const char* const leap_env = getenv("RK_LEAP");
+        const bool leap_allowed = leap_env && *leap_env && strcmp(leap_env, "0") != 0;
+        if (!leap_allowed && LeapCommand.isArray() && LeapCommand.size() > 0)
+        {
+            LL_WARNS("InitInfo") << "Ignoring --leap / LeapCommand: set the environment variable RK_LEAP=1 to run LEAP programs" << LL_ENDL;
+            LeapCommand.clear();
+        }
         for (const auto& leap : llsd::inArray(LeapCommand))
         {
             LL_INFOS("InitInfo") << "processing --leap \"" << leap << '"' << LL_ENDL;

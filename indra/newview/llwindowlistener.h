@@ -41,6 +41,8 @@ public:
 
     void getInfo(LLSD const & evt);
     void getPaths(LLSD const & evt);
+    void getFocus(LLSD const & evt);
+    void setFocus(LLSD const & evt);
     void keyDown(LLSD const & evt);
     void keyUp(LLSD const & evt);
     void mouseDown(LLSD const & evt);
