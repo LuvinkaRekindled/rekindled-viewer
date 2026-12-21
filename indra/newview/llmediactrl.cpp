@@ -138,7 +138,9 @@ LLMediaCtrl::LLMediaCtrl( const Params& p) :
     mMediaTextureID = getKey();
 
     // We don't need to create the media source up front anymore unless we have a non-empty home URL to navigate to.
-    if(!mHomePageUrl.empty())
+    // <RK> A home page of "about:blank" shows nothing, so it does not start a browser either: the Build floater is created at every login and its Texture tab has such a control (start_url="about:blank"),
+    // which started a whole browser plugin with its helper processes for a hidden blank page. The media source is created when something navigates the control to a real page.
+    if(!mHomePageUrl.empty() && mHomePageUrl != "about:blank")
     {
         navigateHome();
     }
