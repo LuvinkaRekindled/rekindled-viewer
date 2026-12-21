@@ -321,7 +321,12 @@ bool handleRenderTransparentWaterChanged(const LLSD& newvalue)
         gPipeline.createRenderBuffers();
         LLViewerShaderMgr::instance()->setShaders();
     }
-    LLWorld::getInstance()->updateWaterObjects();
+
+    // LL-6595 (the same change as upstream pull request 6596): the first start applies the recommended settings before the world exists
+    if (LLWorld* world = LLWorld::getInstance())
+    {
+        world->updateWaterObjects();
+    }
     return true;
 }
 
