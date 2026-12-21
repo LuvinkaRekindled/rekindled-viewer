@@ -1767,6 +1767,7 @@ bool LLFilePicker::getMultipleOpenFiles( ELoadFilter filter, bool blocking)
 // process with the original environment, and a hang or crash there cannot take the
 // viewer with it. If neither program is installed or it fails to run, the FLTK chooser
 // below is used as before.
+#include <dlfcn.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <fcntl.h>
@@ -2460,36 +2461,61 @@ bool LLFilePicker::openFileDialog( int32_t filter, bool blocking, EType aType )
 
     gViewerWindow->getWindow()->beforeDialog();
 
-    // Not made before this point, so the GTK libraries are only loaded when it is used.
-    Fl_Native_File_Chooser flDlg;
-
-    flDlg.title(file_dialog_title.c_str());
-    flDlg.type(flType);
-
-    if (!file_dialog_filter.empty())
+    bool minimized = false;
     {
-        flDlg.filter(file_dialog_filter.c_str());
-    }
+        // Not made before this point, so the GTK libraries are only loaded when it is used.
+        Fl_Native_File_Chooser flDlg;
 
-    int res = flDlg.show();
-    gViewerWindow->getWindow()->afterDialog();
+        flDlg.title(file_dialog_title.c_str());
+        flDlg.type(flType);
 
-    if( res == 0 )
-    {
-        int32_t count = flDlg.count();
-        if( count < 0 )
-            count = 0;
-        for( int32_t i = 0; i < count; ++i )
+        if (!file_dialog_filter.empty())
         {
-            char const *pFile = flDlg.filename(i);
-            if( pFile && strlen(pFile) > 0 )
-                mFiles.push_back( pFile  );
+            flDlg.filter(file_dialog_filter.c_str());
+        }
+
+        // <RK> When FLTK found GTK 2 it shows the GTK chooser, and that window opens behind the viewer window from the second time on (the desktop does not hand focus to a window from a
+        // process whose own last click is old); with the viewer not drawing, that looks like a hang. Take the viewer window out of the way while the dialog is open.
+        // FLTK's own dialog (no usable GTK) does not have the problem and is left alone.
+        void* gtk2 = dlopen("libgtk-x11-2.0.so.0", RTLD_LAZY | RTLD_NOLOAD);
+        if (gtk2)
+        {
+            dlclose(gtk2);
+            LL_INFOS() << "File dialog: the GTK chooser is used, the viewer window is minimized while it is open" << LL_ENDL;
+            gViewerWindow->getWindow()->minimize();
+            minimized = true;
+        }
+
+        int res = flDlg.show();
+        gViewerWindow->getWindow()->afterDialog();
+
+        if( res == 0 )
+        {
+            int32_t count = flDlg.count();
+            if( count < 0 )
+                count = 0;
+            for( int32_t i = 0; i < count; ++i )
+            {
+                char const *pFile = flDlg.filename(i);
+                if( pFile && strlen(pFile) > 0 )
+                    mFiles.push_back( pFile  );
+            }
+        }
+        else if( res == -1 )
+        {
+            LL_WARNS() << "FLTK failed: " <<  flDlg.errmsg() << LL_ENDL;
         }
     }
-    else if( res == -1 )
+
+    // <Rekindled> FLTK's own dialog (used when GTK cannot be loaded) closes its window when the chooser is destroyed above, but FLTK talks to the display over a connection of its own that nothing
+    // in the viewer services afterwards: the close request sat unsent and the window stayed on screen, frozen, with the OK button drawn pressed. Send it now.
+    Fl::flush();
+    Fl::check();
+    if (minimized)
     {
-        LL_WARNS() << "FLTK failed: " <<  flDlg.errmsg() << LL_ENDL;
+        gViewerWindow->getWindow()->restore();
     }
+    // </Rekindled>
 
     return mFiles.empty() ? false : true;
 }

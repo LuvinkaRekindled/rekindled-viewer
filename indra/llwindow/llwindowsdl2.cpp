@@ -920,13 +920,26 @@ void LLWindowSDL::hide()
 //virtual
 void LLWindowSDL::minimize()
 {
-    // *FIX: What to do with SDL?
+    // <RK> was empty. Used while a file dialog of the fallback kind (FLTK/GTK, no helper program) is open: that dialog can appear behind the viewer window,
+    // and the viewer is not drawing then, so it looks hung.
+    if (mWindow)
+    {
+        SDL_MinimizeWindow(mWindow);
+    }
 }
 
 //virtual
 void LLWindowSDL::restore()
 {
-    // *FIX: What to do with SDL?
+    // <RK> was empty (also used when a login link arrives, llloginhandler.cpp, which wants the window back)
+    if (mWindow)
+    {
+        // The window's "minimized" event is only taken in when SDL's events are pumped, and the caller (a file dialog) kept this thread blocked until now: without this SDL still
+        // thinks the window is not minimized and ignores the restore, and the event arrives right after it (seen in the log: "deiconification state switched to 1" after the dialog).
+        SDL_PumpEvents();
+        SDL_RestoreWindow(mWindow);
+        SDL_RaiseWindow(mWindow);
+    }
 }
 
 
