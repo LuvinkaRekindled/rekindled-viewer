@@ -75,6 +75,13 @@ if (WINDOWS)
     )
 endif (WINDOWS)
 
+if (LINUX)
+  # <RK> The one call that starts the browser engine goes through __wrap_ in media_plugin_cef.cpp, which hands the engine the command line switches (Dullahan passes it none on Linux).
+  # The name is the mangled C++ name of CefInitialize(const CefMainArgs&, const CefSettings&, CefRefPtr<CefApp>, void*).
+  set_property(TARGET media_plugin_cef APPEND_STRING PROPERTY LINK_FLAGS
+    " -Wl,--wrap=_Z13CefInitializeRK11CefMainArgsRK13CefStructBaseI17CefSettingsTraitsE13scoped_refptrI6CefAppEPv")
+endif (LINUX)
+
 if (DARWIN)
   # Don't prepend 'lib' to the executable name, and don't embed a full path in the library's install name
   set_target_properties(

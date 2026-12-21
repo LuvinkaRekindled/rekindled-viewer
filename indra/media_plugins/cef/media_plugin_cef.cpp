@@ -50,6 +50,80 @@
 #include "dullahan.h"
 #include "dullahan_version.h"
 
+#if LL_LINUX
+#include <cstdio>
+#include <cstring>
+#include <string>
+#include <vector>
+
+// <RK> Browser switches on Linux. Dullahan starts the browser engine with an empty argument list there (CefMainArgs(0, nullptr)), and the engine builds its command line from exactly that, so a
+// switch on the command line of the plugin process (llpluginprocessparent.cpp adds them) is never seen. The link of this plugin is told (CMakeLists.txt, --wrap) to send the one call that
+// starts the engine through the function below, which gives it the plugin's own program name and its "--" arguments, read from /proc/self/cmdline, and forwards everything else untouched.
+// The names are the mangled C++ name of CefInitialize(const CefMainArgs&, const CefSettings&, CefRefPtr<CefApp>, void*): references and the reference-counted pointer (passed by address because
+// it has a destructor) are all pointers at this level, so the parameters can be plain pointers. If a new engine changes that signature the name changes and the link fails, it does not misbehave.
+namespace
+{
+    struct RKCefMainArgs
+    {
+        int argc;
+        char** argv;
+    };
+}
+
+extern "C" bool __real__Z13CefInitializeRK11CefMainArgsRK13CefStructBaseI17CefSettingsTraitsE13scoped_refptrI6CefAppEPv(const void* args, const void* settings, void* app, void* windows_sandbox_info);
+
+extern "C" bool __wrap__Z13CefInitializeRK11CefMainArgsRK13CefStructBaseI17CefSettingsTraitsE13scoped_refptrI6CefAppEPv(const void* args, const void* settings, void* app, void* windows_sandbox_info)
+{
+    static std::vector<std::string> kept;
+    static std::vector<char*> argv;
+
+    const RKCefMainArgs* given = static_cast<const RKCefMainArgs*>(args);
+    if (given && given->argc == 0)
+    {
+        if (FILE* f = fopen("/proc/self/cmdline", "rb"))
+        {
+            std::string all;
+            char buf[4096];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+            {
+                all.append(buf, n);
+            }
+            fclose(f);
+
+            size_t pos = 0;
+            bool first = true;
+            while (pos < all.size())
+            {
+                size_t end = all.find('\0', pos);
+                if (end == std::string::npos)
+                {
+                    end = all.size();
+                }
+                std::string word = all.substr(pos, end - pos);
+                pos = end + 1;
+                if (first || word.compare(0, 2, "--") == 0)
+                {
+                    kept.push_back(word);
+                    first = false;
+                }
+            }
+        }
+        if (kept.size() > 1)
+        {
+            for (std::string& word : kept)
+            {
+                argv.push_back(&word[0]);
+            }
+            argv.push_back(nullptr);
+            RKCefMainArgs mine = { static_cast<int>(kept.size()), argv.data() };
+            return __real__Z13CefInitializeRK11CefMainArgsRK13CefStructBaseI17CefSettingsTraitsE13scoped_refptrI6CefAppEPv(&mine, settings, app, windows_sandbox_info);
+        }
+    }
+    return __real__Z13CefInitializeRK11CefMainArgsRK13CefStructBaseI17CefSettingsTraitsE13scoped_refptrI6CefAppEPv(args, settings, app, windows_sandbox_info);
+}
+#endif // LL_LINUX
+
 ////////////////////////////////////////////////////////////////////////////////
 //
 class MediaPluginCEF :

@@ -522,12 +522,13 @@ void LLPluginProcessParent::idle(void)
                     // <RK> Fewer helper processes per browser. A stock browser plugin runs five helper processes (GPU, two utility, two renderer) next to the plugin itself, and every media face
                     // has a plugin of its own. The browser engine reads its command line from the process it runs in and passes most switches on to its helpers, so these switches fold
                     // the GPU, audio and network services into the plugin process and keep the page to one renderer: two helpers per browser instead of five, measured with the game screens,
-                    // arcade, TV and emulator pages all working. Windows only for now, the Linux plugin hands the engine an empty argument list and has not been tried.
+                    // arcade, TV and emulator pages all working. On Linux Dullahan hands the engine an empty argument list, so the plugin (media_plugin_cef.cpp, linked with --wrap) passes the
+                    // switches on itself; there a browser still has the zygote processes and an extra renderer (about five helpers instead of eight and a half).
                     // RK_CEF_SWITCHES replaces the list (an empty value gives the stock behaviour).
                     if (mPluginFile.find("cef") != std::string::npos)
                     {
                         std::string switches;
-#if LL_WINDOWS
+#if LL_WINDOWS || LL_LINUX
                         switches = "--in-process-gpu --renderer-process-limit=1 --disable-features=AudioServiceOutOfProcess --enable-features=NetworkServiceInProcess2";
 #endif
                         if (const char* from_env = getenv("RK_CEF_SWITCHES"))
