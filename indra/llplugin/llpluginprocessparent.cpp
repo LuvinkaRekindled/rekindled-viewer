@@ -41,6 +41,9 @@
 
 #include "llrand.h" // <ND/> FIRE-3877; So we can choose a random port number
 
+#include <cstdlib>
+#include <sstream>
+
 //virtual
 LLPluginProcessParentOwner::~LLPluginProcessParentOwner()
 {
@@ -515,6 +518,33 @@ void LLPluginProcessParent::idle(void)
                 {
                     // Only argument to the launcher is the port number we're listening on
                     mProcessParams.args.add(stringize(mBoundPort));
+
+                    // <RK> Fewer helper processes per browser. A stock browser plugin runs five helper processes (GPU, two utility, two renderer) next to the plugin itself, and every media face
+                    // has a plugin of its own. The browser engine reads its command line from the process it runs in and passes most switches on to its helpers, so these switches fold
+                    // the GPU, audio and network services into the plugin process and keep the page to one renderer: two helpers per browser instead of five, measured with the game screens,
+                    // arcade, TV and emulator pages all working. Windows only for now, the Linux plugin hands the engine an empty argument list and has not been tried.
+                    // RK_CEF_SWITCHES replaces the list (an empty value gives the stock behaviour).
+                    if (mPluginFile.find("cef") != std::string::npos)
+                    {
+                        std::string switches;
+#if LL_WINDOWS
+                        switches = "--in-process-gpu --renderer-process-limit=1 --disable-features=AudioServiceOutOfProcess --enable-features=NetworkServiceInProcess2";
+#endif
+                        if (const char* from_env = getenv("RK_CEF_SWITCHES"))
+                        {
+                            switches = from_env;
+                        }
+                        if (!switches.empty())
+                        {
+                            std::istringstream words{ switches };
+                            std::string word;
+                            while (words >> word)
+                            {
+                                mProcessParams.args.add(word);
+                            }
+                            LL_INFOS("Plugin") << "Switches added to the command line of " << mPluginFile << ": " << switches << LL_ENDL;
+                        }
+                    }
 
                     // Launch the plugin process.
                     if (mDebug && !mProcess)
