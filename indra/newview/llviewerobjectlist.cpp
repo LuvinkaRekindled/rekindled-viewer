@@ -543,6 +543,16 @@ void LLViewerObjectList::processObjectUpdate(LLMessageSystem *mesgsys,
             compressed_dp.reset();
 
             S32 uncompressed_length = mesgsys->getSizeFast(_PREHASH_ObjectData, i, _PREHASH_Data);
+            // #6987 (the same change as upstream commit 73a3d886c): the copy below is cut at the buffer size, but the length the message reports is
+            // handed to the unpacker as it is, so a longer block (or a length of 0 or less) read past the stack buffer
+            if (uncompressed_length <= 0 || uncompressed_length > (S32)sizeof(compressed_dpbuffer))
+            {
+                LL_WARNS() << "Invalid compressed object data length " << uncompressed_length
+                    << " (max " << sizeof(compressed_dpbuffer) << ") from " << regionp->getName()
+                    << ", discarding object update." << LL_ENDL;
+                recorder.objectUpdateFailure();
+                continue;
+            }
             LL_DEBUGS("ObjectUpdate") << "got binary data from message to compressed_dpbuffer" << LL_ENDL;
             mesgsys->getBinaryDataFast(_PREHASH_ObjectData, _PREHASH_Data, compressed_dpbuffer, 0, i, 2048);
             compressed_dp.assignBuffer(compressed_dpbuffer, uncompressed_length);
