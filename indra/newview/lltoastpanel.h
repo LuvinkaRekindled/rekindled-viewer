@@ -58,6 +58,9 @@ public:
      */
     static LLToastPanel* buidPanelFromNotification(
             const LLNotificationPtr& notification);
+
+    // LL-6731 (the same change as upstream pull request 6733)
+    static bool isNotificationContentTrusted(const LLNotificationPtr& notification);
 protected:
     LLNotificationPtr mNotification;
     void snapToMessageHeight(LLTextBase* message, S32 maxLineCount);
