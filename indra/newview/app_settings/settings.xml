@@ -2348,6 +2348,17 @@
       <key>Value</key>
       <integer>2</integer>
     </map>
+    <key>RKLeapMoveFolder</key>
+    <map>
+      <key>Comment</key>
+      <string>The exact name of the plain folder, directly under My Inventory, that the LEAP operation moveToConfiguredFolder of the API RKActions moves items into. Empty: the operation is refused. LEAP programs and the operation exist only when the environment variable RK_LEAP is set.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>String</string>
+      <key>Value</key>
+      <string></string>
+    </map>
     <key>RKParallelShadowPrep</key>
     <map>
       <key>Comment</key>

@@ -20,6 +20,11 @@
  *                            is opened or brought forward). The avatar's name must be known to the viewer, otherwise the call is
  *                            refused and a later call works. Refused when a restriction in force forbids it.
  *                            "say" and "im" take at most 1000 bytes of text and at most one call per second each.
+ *  moveToConfiguredFolder {item_id}  move an inventory item into the one folder named by the setting RKLeapMoveFolder (the exact name of a
+ *                            plain folder directly under My Inventory, existing exactly once). The destination is never a
+ *                            parameter. Refused when the setting is empty or names no such folder, when the item is not one of this
+ *                            agent's items, is a link, or is in the Current Outfit or My Outfits folders. An item that is already in
+ *                            the folder is reported (already_there) and left alone.
  * No operation of this API grants a script permission or answers anything but the notifications of rkfeed.h's table.
  */
 #ifndef RK_RKACTIONS_H
@@ -39,6 +44,7 @@ private:
     void getObjectInfo(const LLSD& request);
     void say(const LLSD& request);
     void im(const LLSD& request);
+    void moveToConfiguredFolder(const LLSD& request);
 };
 
 #endif // RK_RKACTIONS_H

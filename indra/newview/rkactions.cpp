@@ -14,10 +14,13 @@
 #include "llagentdata.h"
 #include "llavatarname.h"
 #include "llavatarnamecache.h"
+#include "llfoldertype.h"
 #include "llimview.h"
+#include "llinventorymodel.h"
 #include "llnotifications.h"
 #include "llselectmgr.h"
 #include "llviewercontrol.h"
+#include "llviewerinventory.h"
 #include "rlvactions.h"
 #include "llviewerobject.h"
 #include "llviewerobjectlist.h"
@@ -65,6 +68,13 @@ RKActions::RKActions() :
         "per second.",
         &RKActions::im,
         LLSDMap("to", LLSD())("text", LLSD()));
+    add("moveToConfiguredFolder",
+        "Move the inventory item [\"item_id\"] into the one folder named by the setting RKLeapMoveFolder (the name of a plain folder directly\n"
+        "under My Inventory; it must exist exactly once). The destination is never a parameter. Refused when the setting is empty or does not\n"
+        "name such a folder, when the item is not one of this agent's items, is a link, or is in the Current Outfit or My Outfits folders.\n"
+        "An item that is already in the folder is reported ([\"already_there\"]) and not touched.",
+        &RKActions::moveToConfiguredFolder,
+        LLSDMap("item_id", LLSD()));
 }
 
 namespace
@@ -246,6 +256,85 @@ void RKActions::im(const LLSD& request)
     sLastAt = LLTimer::getTotalSeconds();
     response["sent"] = true;
     response["session_id"] = session_id;
+}
+
+void RKActions::moveToConfiguredFolder(const LLSD& request)
+{
+    Response response(LLSD(), request);
+    const std::string folder_name = gSavedSettings.getString("RKLeapMoveFolder");
+    if (folder_name.empty())
+    {
+        return response.error("moveToConfiguredFolder: the setting RKLeapMoveFolder is empty");
+    }
+
+    // the folder: a plain folder directly under My Inventory, found by its exact name, exactly once
+    LLInventoryModel::cat_array_t* categories = nullptr;
+    LLInventoryModel::item_array_t* items = nullptr;
+    gInventory.getDirectDescendentsOf(gInventory.getRootFolderID(), categories, items);
+    LLUUID folder_id;
+    LLFolderType::EType folder_type = LLFolderType::FT_NONE;
+    int found = 0;
+    if (categories)
+    {
+        for (const auto& category : *categories)
+        {
+            if (category->getName() == folder_name)
+            {
+                ++found;
+                folder_id = category->getUUID();
+                folder_type = category->getPreferredType();
+            }
+        }
+    }
+    if (found != 1)
+    {
+        return response.error(STRINGIZE("moveToConfiguredFolder: " << found << " folders named \"" << folder_name
+                                        << "\" directly under My Inventory (exactly one is needed)"));
+    }
+    if (folder_type != LLFolderType::FT_NONE)
+    {
+        return response.error("moveToConfiguredFolder: the configured folder is a system folder, a plain folder is needed");
+    }
+
+    const LLUUID item_id = request["item_id"].asUUID();
+    LLViewerInventoryItem* item = item_id.notNull() ? gInventory.getItem(item_id) : nullptr;
+    if (!item)
+    {
+        return response.error("moveToConfiguredFolder: no inventory item with that id (an item that has just arrived may need a moment)");
+    }
+    const LLUUID current_outfit = gInventory.findCategoryUUIDForType(LLFolderType::FT_CURRENT_OUTFIT);
+    const LLUUID my_outfits = gInventory.findCategoryUUIDForType(LLFolderType::FT_MY_OUTFITS);
+    if (item->getPermissions().getOwner() != gAgentID)
+    {
+        return response.error("moveToConfiguredFolder: that is not an item of this agent");
+    }
+    if (item->getIsLinkType())
+    {
+        return response.error("moveToConfiguredFolder: a link is not moved");
+    }
+    if ((current_outfit.notNull() && gInventory.isObjectDescendentOf(item_id, current_outfit)) ||
+        (my_outfits.notNull() && gInventory.isObjectDescendentOf(item_id, my_outfits)))
+    {
+        return response.error("moveToConfiguredFolder: an item in the Current Outfit or My Outfits folders is not moved");
+    }
+
+    response["item_id"] = item_id;
+    response["name"] = item->getName();
+    response["folder_id"] = folder_id;
+    if (item->getParentUUID() == folder_id)
+    {
+        response["moved"] = false;
+        response["already_there"] = true;
+        return;
+    }
+    gInventory.changeItemParent(item, folder_id, false);
+    LLViewerInventoryItem* after = gInventory.getItem(item_id);
+    if (!after || after->getParentUUID() != folder_id)
+    {
+        return response.error("moveToConfiguredFolder: the viewer did not move the item (a locked folder?)");
+    }
+    response["moved"] = true;
+    response["already_there"] = false;
 }
 
 void RKActions::getObjectInfo(const LLSD& request)
