@@ -14,6 +14,8 @@
 #include "llavatarnamecache.h"
 #include "llchat.h"
 #include "llevents.h"
+#include "llviewerobject.h"
+#include "llvoavatar.h"
 
 #include <cstdlib>
 #include <cstring>
@@ -82,6 +84,24 @@ void postChat(const LLChat& chat, const std::string& text, const LLUUID& owner_i
     event["source_type"] = source_type;
     event["owner_id"] = owner_id;
     post("chat", event);
+}
+
+void postSit(LLVOAvatar* avatar)
+{
+    if (!enabled() || !avatar)
+    {
+        return;
+    }
+    LLSD event;
+    event["avatar_id"] = avatar->getID();
+    LLAvatarName av_name;
+    event["avatar_name"] = LLAvatarNameCache::get(avatar->getID(), &av_name) ? av_name.getCompleteName() : std::string();
+    event["self"] = avatar->isSelf();
+    event["sitting"] = avatar->isSitting();
+    // the object the avatar sits on: its parent (still set when it gets off)
+    LLViewerObject* seat = static_cast<LLViewerObject*>(avatar->getParent());
+    event["object_id"] = seat ? LLSD(seat->getID()) : LLSD();
+    post("sit", event);
 }
 
 namespace

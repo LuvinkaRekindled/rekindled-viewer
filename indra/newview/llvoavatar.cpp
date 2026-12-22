@@ -37,6 +37,7 @@
 #include "rkavatartable.h"
 #include "rkretirelist.h"
 #include "rkavatarref.h"
+#include "rkfeed.h"
 #include <map>      // <FS> RK_VK_PALSTATS
 #include <set>      // <FS> D4 step 0 census
 #include <algorithm>
@@ -11833,7 +11834,12 @@ bool LLVOAvatar::detachObject(LLViewerObject *viewer_object)
 //-----------------------------------------------------------------------------
 void LLVOAvatar::sitDown(bool bSitting)
 {
+    const bool was_sitting = mIsSitting;
     mIsSitting = bSitting;
+    if (was_sitting != bSitting)
+    {
+        RKFeed::postSit(this);
+    }
     if (isSelf())
     {
         // Update Movement Controls according to own Sitting mode

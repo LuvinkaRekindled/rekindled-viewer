@@ -1,6 +1,6 @@
 /**
  * @file rkactions.cpp
- * @brief LEAP operations that answer the offers and requests reported by the pump "RKFeed"
+ * @brief LEAP operations for the events of the pump "RKFeed": answering offers and requests, looking up who sits
  */
 
 #include "llviewerprecompiledheaders.h"
@@ -9,13 +9,17 @@
 
 #include "rkfeed.h"
 
+#include "llagentdata.h"
 #include "llnotifications.h"
+#include "llviewerobject.h"
+#include "llviewerobjectlist.h"
+#include "llvoavatar.h"
 #include "llsdutil.h"
 #include "stringize.h"
 
 RKActions::RKActions() :
     LLEventAPI("RKActions",
-               "Operations that answer the offers and requests reported by the event pump \"RKFeed\"")
+               "Operations for the events of the event pump \"RKFeed\": answering offers and requests, looking up who sits")
 {
     add("answerOffer",
         "Answer the teleport offer or inventory offer with notification id [\"id\"] (from an \"RKFeed\" event):\n"
@@ -27,6 +31,10 @@ RKActions::RKActions() :
         "(it is ignored), a web page or an URL. Nothing is granted.",
         &RKActions::denyRequest,
         LLSDMap("id", LLSD()));
+    add("getSitInfo",
+        "Whether the avatar [\"avatar_id\"] (default: this agent) sits, and on what: [\"sitting\"], [\"object_id\"] (undefined for a sit on\n"
+        "the ground), [\"ground_sit\"], [\"self\"]. The avatar must be in view.",
+        &RKActions::getSitInfo);
 }
 
 namespace
@@ -108,4 +116,22 @@ void RKActions::denyRequest(const LLSD& request)
     }
     response["denied"] = true;
     response["name"] = notification->getName();
+}
+
+void RKActions::getSitInfo(const LLSD& request)
+{
+    Response response(LLSD(), request);
+    const LLUUID id = request.has("avatar_id") ? request["avatar_id"].asUUID() : gAgentID;
+    LLViewerObject* object = id.notNull() ? gObjectList.findObject(id) : nullptr;
+    if (!object || !object->isAvatar())
+    {
+        return response.error("getSitInfo: that avatar is not in view");
+    }
+    LLVOAvatar* avatar = static_cast<LLVOAvatar*>(object);
+    LLViewerObject* seat = static_cast<LLViewerObject*>(avatar->getParent());
+    response["avatar_id"] = id;
+    response["self"] = avatar->isSelf();
+    response["sitting"] = avatar->isSitting();
+    response["object_id"] = seat ? LLSD(seat->getID()) : LLSD();
+    response["ground_sit"] = avatar->isSitting() && !seat;
 }

@@ -27,6 +27,10 @@
  *          of the buttons of a script dialog), questions (for "permission": the permission bit mask).
  *          Reported for information; the operation "denyRequest" of the API "RKActions" is the only
  *          way to answer one through RKFeed's own operations.
+ *  "sit"    avatar_id, avatar_name (empty when the name is not known yet), self (true: this agent),
+ *          sitting (true: the avatar sat down, false: it stood up), object_id (the object it sits on or got off;
+ *          undefined for a sit on the ground). Posted whenever the viewer sees the sitting state of an avatar
+ *          change, also for an avatar that is already sitting when it comes into view.
  * The operations "answerOffer" and "denyRequest" (API "RKActions", rkactions.h) answer the notifications
  * that "teleport_offer", "inventory_offer" and "request" events carry.
  */
@@ -40,6 +44,7 @@
 #include <string>
 
 class LLChat;
+class LLVOAvatar;
 
 namespace RKFeed
 {
@@ -51,6 +56,9 @@ namespace RKFeed
 
     // posts a "chat" event for a received line of nearby chat (text without any "whispers:" prefix)
     void postChat(const LLChat& chat, const std::string& text, const LLUUID& owner_id);
+
+    // posts a "sit" event for an avatar whose sitting state just changed
+    void postSit(LLVOAvatar* avatar);
 
     // starts reporting offers and requests (the notifications of the table below) and registers the API "RKActions";
     // does nothing when not enabled(). cleanup() stops both.
