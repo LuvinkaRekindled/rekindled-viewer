@@ -94,6 +94,9 @@ public:
 
     virtual bool setCursorPosition(LLCoordWindow position) = 0;
     virtual bool getCursorPosition(LLCoordWindow *position) = 0;
+    // <RK/> the pointer as the system has it at this instant, and moving it at once (not through the queued messages); false: not supported here
+    virtual bool getCursorPositionNow(LLCoordWindow*) { return false; }
+    virtual bool setCursorPositionNow(LLCoordWindow) { return false; }
 #if LL_WINDOWS
     virtual bool getCursorDelta(LLCoordCommon* delta) = 0;
 #endif

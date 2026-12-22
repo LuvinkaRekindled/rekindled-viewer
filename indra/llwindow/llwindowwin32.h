@@ -74,6 +74,8 @@ public:
     void toggleVSync(bool enable_vsync) override;
     bool setCursorPosition(LLCoordWindow position) override;
     bool getCursorPosition(LLCoordWindow *position) override;
+    bool getCursorPositionNow(LLCoordWindow *position) override;    // <RK/>
+    bool setCursorPositionNow(LLCoordWindow position) override;     // <RK/>
     bool getCursorDelta(LLCoordCommon* delta) override;
     bool isWrapMouse() const override { return !mAbsoluteCursorPosition; };
     void showCursor() override;

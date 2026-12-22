@@ -40,6 +40,7 @@
 #include "llbbox.h"
 #include "llbox.h"
 #include "llviewercontrol.h"
+#include "llviewermenu.h"          // <RK/> handle_look_at_selection
 #include "llcriticaldamp.h"
 #include "llcylinder.h"
 #include "lldrawable.h"
@@ -56,6 +57,7 @@
 #include "llviewerjoint.h"
 #include "llviewerobject.h"
 #include "llviewerwindow.h"
+#include "llwindow.h"               // <RK/> getCursorPositionNow, setCursorPositionNow
 #include "llvoavatarself.h"
 #include "llworld.h"
 #include "llui.h"
@@ -348,6 +350,8 @@ bool LLManipTranslate::handleMouseDownOnPart( S32 x, S32 y, MASK mask )
     mMouseDownX = x;
     mMouseDownY = y;
     mMouseOutsideSlop = false;
+    mFollowing = false;     // <RK/>
+    mPinning = false;
 
     LLVector3       axis;
 
@@ -407,6 +411,71 @@ bool LLManipTranslate::handleMouseDownOnPart( S32 x, S32 y, MASK mask )
     return true;
 }
 
+// <RK/> While the camera follows, the mouse is read as if the camera had stayed where the drag began: the camera only slides (it never
+// turns), so a ray from where it is now onto the plane moved by the same amount, moved back again, is exactly that. So a still mouse keeps
+// meaning the same spot and the object cannot run away from the camera that follows it.
+bool LLManipTranslate::dragPointOnPlane(LLVector3d& point, S32 x, S32 y, const LLVector3d& origin, const LLVector3& normal) const
+{
+    if (!mFollowing)
+    {
+        return getMousePointOnPlaneGlobal(point, x, y, origin, normal);
+    }
+    const LLVector3d moved = gAgentCamera.getCameraPositionGlobal() - mFollowEyeStart;
+    const bool result = getMousePointOnPlaneGlobal(point, x, y, origin + moved, normal);
+    point -= moved;
+    return result;
+}
+
+// <RK/> With the camera sliding, a free pointer would be left behind and soon reach the edge of the screen. So it is kept where it would be
+// with a still camera: only the user's own movement is counted (mVirtualMouse, which the drag maths uses and which may leave the screen), and
+// the pointer is put on the spot in the view that it means.
+void LLManipTranslate::readPointer(S32& x, S32& y)
+{
+    LLCoordWindow now;
+    if (!mPinning || !gViewerWindow->getWindow()->getCursorPositionNow(&now))
+    {
+        return;
+    }
+    mVirtualMouse.mX += now.mX - mPinnedMouse.mX;
+    mVirtualMouse.mY += now.mY - mPinnedMouse.mY;
+    mPinnedMouse = now;
+    const LLCoordGL gl(mVirtualMouse.convert());
+    x = ll_round((F32)gl.mX / LLUI::getScaleFactor().mV[VX]);
+    y = ll_round((F32)gl.mY / LLUI::getScaleFactor().mV[VY]);
+}
+
+// x, y: the movement as readPointer gave it. pending_pan: camera movement decided this frame that the view does not show yet.
+void LLManipTranslate::pinPointer(S32 x, S32 y, const LLVector3d& pending_pan)
+{
+    if (!mPinning)
+    {
+        return;
+    }
+    LLVector3d spot;
+    dragPointOnPlane(spot, x, y, mDragSelectionStartGlobal, mManipNormal);
+
+    // where that spot shows: the inverse of LLViewerWindow::mouseDirectionGlobal
+    LLViewerCamera* camera = LLViewerCamera::getInstance();
+    const LLVector3 to_spot = gAgent.getPosAgentFromGlobal(spot - pending_pan) - camera->getOrigin();
+    const F32 depth = to_spot * camera->getAtAxis();
+    if (depth <= 0.01f)
+    {
+        return;
+    }
+    const LLRect view = gViewerWindow->getWorldViewRectScaled();
+    const F32 distance = ((F32)view.getHeight() * 0.5f) / tanf(camera->getView() * 0.5f);
+    const F32 screen_x = (F32)view.getCenterX() - distance * (to_spot * camera->getLeftAxis()) / depth;
+    const F32 screen_y = (F32)view.getCenterY() + distance * (to_spot * camera->getUpAxis()) / depth;
+
+    const LLCoordWindow target(LLCoordGL(ll_round(screen_x * LLUI::getScaleFactor().mV[VX]),
+                                         ll_round(screen_y * LLUI::getScaleFactor().mV[VY])).convert());
+    LLCoordWindow now;
+    if (gViewerWindow->getWindow()->setCursorPositionNow(target) && gViewerWindow->getWindow()->getCursorPositionNow(&now))
+    {
+        mPinnedMouse = now;     // as the system has it (it may have stopped at the edge of the screen)
+    }
+}
+
 bool LLManipTranslate::handleHover(S32 x, S32 y, MASK mask)
 {
     // Translation tool only works if mouse button is down.
@@ -434,6 +503,8 @@ bool LLManipTranslate::handleHover(S32 x, S32 y, MASK mask)
     }
     // </FS:Zi>
 
+    readPointer(x, y);      // <RK/> with a sliding camera: x, y become the user's own movement
+
     // Handle auto-rotation if necessary.
     LLRect world_rect = gViewerWindow->getWorldViewRectScaled();
     const F32 ROTATE_ANGLE_PER_SECOND = 30.f * DEG_TO_RAD;
@@ -442,7 +513,7 @@ bool LLManipTranslate::handleHover(S32 x, S32 y, MASK mask)
     bool rotated = false;
 
     // ...build mode moves camera about focus point
-    if (mObjectSelection->getSelectType() != SELECT_TYPE_HUD)
+    if (mObjectSelection->getSelectType() != SELECT_TYPE_HUD && !mFollowing)     // <RK/> a following camera does not also turn
     {
         if (x < ROTATE_H_MARGIN)
         {
@@ -462,6 +533,7 @@ bool LLManipTranslate::handleHover(S32 x, S32 y, MASK mask)
     if( x == mLastHoverMouseX && y == mLastHoverMouseY && !rotated)
     {
         LL_DEBUGS("UserInput") << "hover handled by LLManipTranslate (mouse unmoved)" << LL_ENDL;
+        pinPointer(x, y, LLVector3d::zero);     // <RK/> the camera may still be sliding: the pointer stays with the handle
         gViewerWindow->setCursor(UI_CURSOR_TOOLTRANSLATE);
         return true;
     }
@@ -482,6 +554,20 @@ bool LLManipTranslate::handleHover(S32 x, S32 y, MASK mask)
         {
             // ...just went outside the slop region
             mMouseOutsideSlop = true;
+
+            // <RK/> start following the object with the camera (not HUD objects or attachments, which move with the avatar)
+            static LLCachedControl<S32> camera_after_move(gSavedSettings, "RKEditCameraAfterMove", 0);
+            LLViewerObject* first = mObjectSelection->getFirstMoveableObject(true);
+            // (2 follows all the way, 3 slides only when the object leaves the view: LLAgentCamera::updateEditRecenter)
+            if ((camera_after_move() == 2 || camera_after_move() == 3) && mObjectSelection->getSelectType() != SELECT_TYPE_HUD &&
+                first && !first->isAttachment())
+            {
+                gAgentCamera.beginObjectFollow();
+                mFollowEyeStart = gAgentCamera.getCameraPositionGlobal();
+                mFollowing = true;
+                mPinning = gViewerWindow->getWindow()->getCursorPositionNow(&mVirtualMouse);
+                mPinnedMouse = mVirtualMouse;
+            }
             // If holding down shift, leave behind a copy.
             if (mask == MASK_COPY)
             {
@@ -534,7 +620,7 @@ bool LLManipTranslate::handleHover(S32 x, S32 y, MASK mask)
 
     // Project the cursor onto that plane
     LLVector3d relative_move;
-    getMousePointOnPlaneGlobal(relative_move, x, y, current_pos_global, mManipNormal);\
+    dragPointOnPlane(relative_move, x, y, current_pos_global, mManipNormal);
     relative_move -= mDragCursorStartGlobal;
 
     // You can't move more than some distance from your original mousedown point.
@@ -560,7 +646,7 @@ bool LLManipTranslate::handleHover(S32 x, S32 y, MASK mask)
 
     F64 off_axis_magnitude;
 
-    getMousePointOnPlaneGlobal(cursor_point_snap_line, x, y, current_pos_global, mSnapOffsetAxis % axis_f);
+    dragPointOnPlane(cursor_point_snap_line, x, y, current_pos_global, mSnapOffsetAxis % axis_f);
     off_axis_magnitude = axis_exists ? llabs((cursor_point_snap_line - current_pos_global) * LLVector3d(mSnapOffsetAxis)) : 0.f;
 
     if (gSavedSettings.getBOOL("SnapEnabled"))
@@ -593,7 +679,7 @@ bool LLManipTranslate::handleHover(S32 x, S32 y, MASK mask)
         {
             // subtract offset from object center
             LLVector3d cursor_point_global;
-            getMousePointOnPlaneGlobal( cursor_point_global, x, y, current_pos_global, mManipNormal );
+            dragPointOnPlane( cursor_point_global, x, y, current_pos_global, mManipNormal );
             cursor_point_global -= (mDragCursorStartGlobal - mDragSelectionStartGlobal);
 
             // snap to planar grid
@@ -807,7 +893,21 @@ bool LLManipTranslate::handleHover(S32 x, S32 y, MASK mask)
 
 
     LLSelectMgr::getInstance()->updateSelectionCenter();
-    gAgentCamera.clearFocusObject();
+    if (mFollowing)     // <RK/> the camera slides by as much as the object has moved since the drag began
+    {
+        LLVector3d pending_pan;
+        if (gSavedSettings.getS32("RKEditCameraAfterMove") == 2)
+        {
+            const LLVector3d pan = gAgent.getPosGlobalFromAgent(getPivotPoint()) - mDragSelectionStartGlobal;
+            pending_pan = pan - (gAgentCamera.getCameraPositionGlobal() - mFollowEyeStart);
+            gAgentCamera.followObjectBy(pan);
+        }
+        pinPointer(x, y, pending_pan);
+    }
+    else
+    {
+        gAgentCamera.clearFocusObject();
+    }
     dialog_refresh_all();       // ??? is this necessary?
 
     LL_DEBUGS("UserInput") << "hover handled by LLManipTranslate (active)" << LL_ENDL;
@@ -1081,6 +1181,22 @@ bool LLManipTranslate::handleMouseUp(S32 x, S32 y, MASK mask)
         mInSnapRegime = false;
         LLSelectMgr::getInstance()->saveSelectedObjectTransform(SELECT_ACTION_TYPE_PICK);
         //gAgent.setObjectTracking(gSavedSettings.getBOOL("TrackFocusObject"));
+
+        // <RK/> after a real move: keep the camera tied to the object it followed, or (the other option) focus and zoom on it
+        static LLCachedControl<S32> camera_after_move(gSavedSettings, "RKEditCameraAfterMove", 0);
+        if (mFollowing && camera_after_move() == 2)
+        {
+            if (LLViewerObject* primary = mObjectSelection->getPrimaryObject())
+            {
+                gAgentCamera.setFocusGlobal(gAgentCamera.getFocusTargetGlobal(), primary->getID());
+            }
+        }
+        else if (camera_after_move() == 1 && mMouseOutsideSlop && mObjectSelection->getSelectType() != SELECT_TYPE_HUD)
+        {
+            handle_look_at_selection(LLSD("zoom"));
+        }
+        mFollowing = false;
+        mPinning = false;
     }
 
     mWarningNoDragCopy=false;   // <FS:Zi> Warning when trying to duplicate while in edit linked parts/select face mode

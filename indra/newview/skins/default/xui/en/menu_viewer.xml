@@ -2167,6 +2167,39 @@
             <menu_item_separator/>
 
             <menu_item_check
+                 label="Camera: Focus and Zoom After Move"
+                 name="RKEditCameraZoom">
+                    <menu_item_check.on_check
+                     function="RK.CheckEditCamera"
+                     parameter="1" />
+                    <menu_item_check.on_click
+                     function="RK.ToggleEditCamera"
+                     parameter="1" />
+            </menu_item_check>
+            <menu_item_check
+                 label="Camera: Follow Object While Moving"
+                 name="RKEditCameraFollow">
+                    <menu_item_check.on_check
+                     function="RK.CheckEditCamera"
+                     parameter="2" />
+                    <menu_item_check.on_click
+                     function="RK.ToggleEditCamera"
+                     parameter="2" />
+            </menu_item_check>
+            <menu_item_check
+                 label="Camera: Recenter When Object Leaves View"
+                 name="RKEditCameraRecenter">
+                    <menu_item_check.on_check
+                     function="RK.CheckEditCamera"
+                     parameter="3" />
+                    <menu_item_check.on_click
+                     function="RK.ToggleEditCamera"
+                     parameter="3" />
+            </menu_item_check>
+
+            <menu_item_separator/>
+
+            <menu_item_check
                  label="Select Only My Objects"
                  name="Select Only My Objects">
                     <menu_item_check.on_check

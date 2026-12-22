@@ -826,7 +826,11 @@ void LLManipScale::drag( S32 x, S32 y )
     }
 
     LLSelectMgr::getInstance()->updateSelectionCenter();
-    gAgentCamera.clearFocusObject();
+    // <RK/> unless the camera is to follow the object being edited
+    if (gSavedSettings.getS32("RKEditCameraAfterMove") != 2)
+    {
+        gAgentCamera.clearFocusObject();
+    }
 }
 
 // Scale on three axis simultaneously

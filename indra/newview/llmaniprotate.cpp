@@ -788,7 +788,11 @@ void LLManipRotate::drag( S32 x, S32 y )
     LLSelectMgr::getInstance()->updateSelectionCenter();
 
     // RN: just clear focus so camera doesn't follow spurious object updates
-    gAgentCamera.clearFocusObject();
+    // <RK/> unless the camera is to follow the object being edited
+    if (gSavedSettings.getS32("RKEditCameraAfterMove") != 2)
+    {
+        gAgentCamera.clearFocusObject();
+    }
     dialog_refresh_all();
 }
 

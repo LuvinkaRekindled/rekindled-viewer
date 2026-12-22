@@ -248,6 +248,11 @@ public:
     void            setCameraPosAndFocusGlobal(const LLVector3d& pos, const LLVector3d& focus, const LLUUID &object_id);
     void            clearFocusObject();
     void            setFocusObject(LLViewerObject* object);
+    // <RK/> "camera follows the object being moved": begin() lets go of the avatar and of any focus object without changing the view,
+    // followObjectBy() slides camera and focus together by the object's total movement since begin()
+    void            beginObjectFollow();
+    void            followObjectBy(const LLVector3d& shift);
+    void            updateEditRecenter();           // <RK/> "recenter when the object leaves view", once a frame
     void            setAllowChangeToFollow(bool focus)  { mAllowChangeToFollow = focus; }
     void            setObjectTracking(bool track)   { mTrackFocusObject = track; }
     const LLVector3d &getFocusGlobal() const        { return mFocusGlobal; }
@@ -259,6 +264,10 @@ private:
     bool            mAllowChangeToFollow;
     LLVector3d      mFocusGlobal;
     LLVector3d      mFocusTargetGlobal;
+    LLVector3d      mFollowFocusStart;              // <RK/> the focus point when beginObjectFollow() was called
+    LLUUID          mRecenterObject;                // <RK/> updateEditRecenter(): the selection watched, where it was, how far is left to slide
+    LLVector3d      mRecenterPivot;
+    LLVector3d      mRecenterRemaining;
     LLPointer<LLViewerObject> mFocusObject;
     F32             mFocusObjectDist;
     LLVector3       mFocusObjectOffset;

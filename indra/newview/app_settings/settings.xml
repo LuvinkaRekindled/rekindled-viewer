@@ -2348,6 +2348,17 @@
       <key>Value</key>
       <integer>2</integer>
     </map>
+    <key>RKEditCameraAfterMove</key>
+    <map>
+      <key>Comment</key>
+      <string>What the camera does when you move an object with the edit arrows (Build > Options): 0 nothing (the camera stays put), 1 focus and zoom on the object after the move, 2 follow the object while you move it, 3 slide the camera to recenter the object whenever it moves to the edge of the view or outside it.</string>
+      <key>Persist</key>
+      <integer>1</integer>
+      <key>Type</key>
+      <string>S32</string>
+      <key>Value</key>
+      <integer>0</integer>
+    </map>
     <key>RKLeapMoveFolder</key>
     <map>
       <key>Comment</key>

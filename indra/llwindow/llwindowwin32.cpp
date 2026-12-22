@@ -1784,6 +1784,35 @@ bool LLWindowWin32::getCursorPosition(LLCoordWindow *position)
     return true;
 }
 
+// <RK/> ask and set the system's pointer directly on this thread. getCursorPosition answers from the queued mouse messages and
+// setCursorPosition hands the move to the window thread; a caller that counts the user's movement between its own moves needs neither.
+bool LLWindowWin32::getCursorPositionNow(LLCoordWindow* position)
+{
+    ASSERT_MAIN_THREAD();
+    POINT point;
+    if (!position || !mWindowHandle || !GetCursorPos(&point) || !ScreenToClient(mWindowHandle, &point))
+    {
+        return false;
+    }
+    position->mX = point.x;
+    position->mY = point.y;
+    return true;
+}
+
+bool LLWindowWin32::setCursorPositionNow(LLCoordWindow position)
+{
+    ASSERT_MAIN_THREAD();
+    POINT point = { position.mX, position.mY };
+    if (!mWindowHandle || !ClientToScreen(mWindowHandle, &point) || !SetCursorPos(point.x, point.y))
+    {
+        return false;
+    }
+    mCursorPosition = position;
+    mLastCursorPosition = position;
+    mCallbacks->handleMouseMove(this, position.convert(), (MASK)0);
+    return true;
+}
+
 bool LLWindowWin32::getCursorDelta(LLCoordCommon* delta)
 {
     if (delta == nullptr)

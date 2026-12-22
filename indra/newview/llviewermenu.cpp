@@ -13038,6 +13038,17 @@ void initialize_menus()
     view_listener_t::addMenu(new LLToolsReleaseKeys(), "Tools.ReleaseKeys");
     view_listener_t::addMenu(new LLToolsEnableReleaseKeys(), "Tools.EnableReleaseKeys");
     commit.add("Tools.LookAtSelection", boost::bind(&handle_look_at_selection, _2));
+    // <RK/> build menu: what the camera does when an object is moved (1 = focus and zoom after the move, 2 = follow it, 3 = recenter
+    // when it leaves the view); choosing one turns the others off, choosing the one that is on turns all off
+    commit.add("RK.ToggleEditCamera", [](LLUICtrl*, const LLSD& param)
+    {
+        const S32 mode = param.asInteger();
+        gSavedSettings.setS32("RKEditCameraAfterMove", gSavedSettings.getS32("RKEditCameraAfterMove") == mode ? 0 : mode);
+    });
+    enable.add("RK.CheckEditCamera", [](LLUICtrl*, const LLSD& param)
+    {
+        return gSavedSettings.getS32("RKEditCameraAfterMove") == param.asInteger();
+    });
     commit.add("Tools.ScriptInfo",boost::bind(&handle_script_info));
     commit.add("Tools.BuyOrTake", boost::bind(&handle_buy_or_take));
     commit.add("Tools.TakeCopy", boost::bind(&handle_take_copy));

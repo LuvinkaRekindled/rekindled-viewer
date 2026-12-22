@@ -27,6 +27,7 @@
 #ifndef LL_LLMANIPTRANSLATE_H
 #define LL_LLMANIPTRANSLATE_H
 
+#include "llcoord.h"
 #include "llmanip.h"
 #include "lltimer.h"
 #include "v4math.h"
@@ -88,6 +89,17 @@ protected:
     bool        mCopyMadeThisDrag;
     S32         mMouseDownX;
     S32         mMouseDownY;
+
+    // <RK/> "camera follows the object being moved": on during a drag, and where the camera was when the drag began
+    bool        mFollowing = false;
+    LLVector3d  mFollowEyeStart;
+    bool        dragPointOnPlane(LLVector3d& point, S32 x, S32 y, const LLVector3d& origin, const LLVector3& normal) const;
+    // keeping the pointer on the handle while the camera slides: the user's own movement, and where the pointer was last put (window pixels)
+    bool        mPinning = false;
+    LLCoordWindow mVirtualMouse;
+    LLCoordWindow mPinnedMouse;
+    void        readPointer(S32& x, S32& y);
+    void        pinPointer(S32 x, S32 y, const LLVector3d& pending_pan);
     F32         mAxisArrowLength;       // pixels
     F32         mConeSize;              // meters, world space
     F32         mArrowLengthMeters;     // meters

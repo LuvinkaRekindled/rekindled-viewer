@@ -1328,6 +1328,7 @@ void LLAgentCamera::updateCamera()
     U32 camera_mode = mCameraAnimating ? mLastCameraMode : mCameraMode;
 
     validateFocusObject();
+    updateEditRecenter();       // <RK/>
 
     if (isAgentAvatarValid() &&
         gAgentAvatarp->isSitting() &&
@@ -2981,6 +2982,94 @@ void LLAgentCamera::setFocusGlobal(const LLVector3d& focus, const LLUUID &object
             setFocusObject((LLViewerObject*)mFocusObject);
         }
         updateFocusOffset();
+    }
+}
+
+// <RK/> camera follows the object being moved (build menu); see llmaniptranslate.cpp
+void LLAgentCamera::beginObjectFollow()
+{
+    const LLVector3d camera = getCameraPositionGlobal();
+    const LLVector3d focus = mFocusOnAvatar ? mFocusGlobal : mFocusTargetGlobal;
+    setFocusOnAvatar(false, false, false);
+    stopCameraAnimation();
+    setFocusObject(NULL);
+    mFocusObjectOffset.clearVec();
+    mFocusTargetGlobal = focus;
+    mFocusGlobal = focus;
+    mCameraFocusOffsetTarget = (camera - focus) / (1.f + mCameraFOVZoomFactor);
+    mCameraFocusOffset = mCameraFocusOffsetTarget;
+    mFollowFocusStart = focus;
+}
+
+void LLAgentCamera::followObjectBy(const LLVector3d& shift)
+{
+    mFocusTargetGlobal = mFollowFocusStart + shift;
+    mFocusGlobal = mFocusTargetGlobal;
+}
+
+// <RK/> build menu "recenter when the object leaves view" (RKEditCameraAfterMove 3): when the selected object has moved and is now at the edge
+// of the view or outside it, slide the camera smoothly (never turning it) until it is in the middle again. Called once a frame.
+void LLAgentCamera::updateEditRecenter()
+{
+    static LLCachedControl<S32> camera_after_move(gSavedSettings, "RKEditCameraAfterMove", 0);
+    LLViewerObject* object = nullptr;
+    if (camera_after_move() == 3 && LLToolMgr::getInstance()->inBuildMode())
+    {
+        LLObjectSelectionHandle selection = LLSelectMgr::getInstance()->getSelection();
+        if (selection->getSelectType() != SELECT_TYPE_HUD)
+        {
+            object = selection->getFirstMoveableObject(true);
+        }
+    }
+    if (!object || object->isAttachment())
+    {
+        mRecenterObject.setNull();
+        mRecenterRemaining.clearVec();
+        return;
+    }
+
+    const LLVector3d pivot = LLSelectMgr::getInstance()->getSelectionCenterGlobal();
+    if (object->getID() != mRecenterObject)
+    {   // a new selection: nothing has moved yet
+        mRecenterObject = object->getID();
+        mRecenterPivot = pivot;
+        mRecenterRemaining.clearVec();
+        return;
+    }
+
+    if ((pivot - mRecenterPivot).magVec() > 0.001)
+    {
+        mRecenterPivot = pivot;
+
+        LLViewerCamera* camera = LLViewerCamera::getInstance();
+        const LLVector3 to_object = gAgent.getPosAgentFromGlobal(pivot) - camera->getOrigin();
+        const F32 depth = to_object * camera->getAtAxis();
+        const F32 half_height = depth * tanf(camera->getView() * 0.5f);
+        const F32 EDGE = 0.9f;      // of the way from the middle of the view to its edge
+        const bool out_of_view = depth <= 0.f ||
+            llabs(to_object * camera->getUpAxis()) > half_height * EDGE ||
+            llabs(to_object * camera->getLeftAxis()) > half_height * camera->getAspect() * EDGE;
+        if (out_of_view)
+        {
+            if (mRecenterRemaining.isExactlyZero())
+            {
+                beginObjectFollow();
+            }
+            // sideways and up or down only, so the angle and the distance stay; an object behind the camera is brought to the focus point
+            mRecenterRemaining = depth > 0.5f ? LLVector3d(to_object - camera->getAtAxis() * depth) : pivot - mFocusTargetGlobal;
+        }
+    }
+
+    if (!mRecenterRemaining.isExactlyZero())
+    {
+        LLVector3d step = mRecenterRemaining * (F64)LLSmoothInterpolation::getInterpolant(0.12f);
+        if (mRecenterRemaining.magVec() < 0.01)
+        {
+            step = mRecenterRemaining;
+        }
+        mFocusTargetGlobal += step;
+        mFocusGlobal += step;
+        mRecenterRemaining -= step;
     }
 }
 
