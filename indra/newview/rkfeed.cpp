@@ -19,6 +19,7 @@
 
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <memory>
 
 namespace RKFeed
@@ -102,6 +103,45 @@ void postSit(LLVOAvatar* avatar)
     LLViewerObject* seat = static_cast<LLViewerObject*>(avatar->getParent());
     event["object_id"] = seat ? LLSD(seat->getID()) : LLSD();
     post("sit", event);
+}
+
+namespace
+{
+// the last answer for each object; names are cheap to ask for again, so it starts over when it gets big
+std::map<LLUUID, LLSD> sObjectInfo;
+}
+
+void postObjectInfo(const LLUUID& object_id, const std::string& name, const std::string& description,
+                    const LLUUID& owner_id, const LLUUID& group_id,
+                    U32 base_mask, U32 owner_mask, U32 group_mask, U32 everyone_mask, U32 next_owner_mask)
+{
+    if (!enabled())
+    {
+        return;
+    }
+    LLSD event;
+    event["object_id"] = object_id;
+    event["name"] = name;
+    event["description"] = description;
+    event["owner_id"] = owner_id;
+    event["group_id"] = group_id;
+    event["base_mask"] = (S32)base_mask;
+    event["owner_mask"] = (S32)owner_mask;
+    event["group_mask"] = (S32)group_mask;
+    event["everyone_mask"] = (S32)everyone_mask;
+    event["next_owner_mask"] = (S32)next_owner_mask;
+    if (sObjectInfo.size() > 512)
+    {
+        sObjectInfo.clear();
+    }
+    sObjectInfo[object_id] = event;
+    post("object_info", event);
+}
+
+LLSD findObjectInfo(const LLUUID& object_id)
+{
+    auto found = sObjectInfo.find(object_id);
+    return found != sObjectInfo.end() ? found->second : LLSD();
 }
 
 namespace

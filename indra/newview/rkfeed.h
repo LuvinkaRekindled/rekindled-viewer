@@ -31,6 +31,11 @@
  *          sitting (true: the avatar sat down, false: it stood up), object_id (the object it sits on or got off;
  *          undefined for a sit on the ground). Posted whenever the viewer sees the sitting state of an avatar
  *          change, also for an avatar that is already sitting when it comes into view.
+ *  "object_info"  object_id, name, description, owner_id, group_id, base_mask, owner_mask, group_mask, everyone_mask,
+ *          next_owner_mask (the permission masks as numbers). Posted whenever the simulator answers a properties
+ *          request for an object, whoever asked (the operation "getObjectInfo" of the API "RKActions", the mouse
+ *          hovering over an object, and so on). The simulator answers for the root of a linked set, so object_id
+ *          is the root's id.
  * The operations "answerOffer" and "denyRequest" (API "RKActions", rkactions.h) answer the notifications
  * that "teleport_offer", "inventory_offer" and "request" events carry.
  */
@@ -59,6 +64,14 @@ namespace RKFeed
 
     // posts a "sit" event for an avatar whose sitting state just changed
     void postSit(LLVOAvatar* avatar);
+
+    // remembers the simulator's answer to a properties request for an object and posts an "object_info" event
+    void postObjectInfo(const LLUUID& object_id, const std::string& name, const std::string& description,
+                        const LLUUID& owner_id, const LLUUID& group_id,
+                        U32 base_mask, U32 owner_mask, U32 group_mask, U32 everyone_mask, U32 next_owner_mask);
+
+    // the last answer remembered for an object (the fields of the "object_info" event), or an undefined LLSD
+    LLSD findObjectInfo(const LLUUID& object_id);
 
     // starts reporting offers and requests (the notifications of the table below) and registers the API "RKActions";
     // does nothing when not enabled(). cleanup() stops both.

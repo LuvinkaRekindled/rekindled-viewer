@@ -11,11 +11,14 @@
 
 #include "llagentdata.h"
 #include "llnotifications.h"
+#include "llselectmgr.h"
 #include "llviewerobject.h"
 #include "llviewerobjectlist.h"
 #include "llvoavatar.h"
 #include "llsdutil.h"
 #include "stringize.h"
+
+#include <map>
 
 RKActions::RKActions() :
     LLEventAPI("RKActions",
@@ -35,6 +38,13 @@ RKActions::RKActions() :
         "Whether the avatar [\"avatar_id\"] (default: this agent) sits, and on what: [\"sitting\"], [\"object_id\"] (undefined for a sit on\n"
         "the ground), [\"ground_sit\"], [\"self\"]. The avatar must be in view.",
         &RKActions::getSitInfo);
+    add("getObjectInfo",
+        "What the viewer knows about the object [\"object_id\"] (it must be in view and not an avatar): [\"known\"], and when known the\n"
+        "fields of an \"object_info\" event. The simulator answers for the root of a linked set, so for a part of a set the answer is\n"
+        "the root's, and [\"root_id\"] is its id (the id of the \"object_info\" event). Without a remembered answer, or with [\"refresh\"]\n"
+        "true, one properties request is sent to the simulator and its answer arrives as an \"object_info\" event.\n"
+        "[\"requested\"] says whether a request was sent.",
+        &RKActions::getObjectInfo);
 }
 
 namespace
@@ -134,4 +144,53 @@ void RKActions::getSitInfo(const LLSD& request)
     response["sitting"] = avatar->isSitting();
     response["object_id"] = seat ? LLSD(seat->getID()) : LLSD();
     response["ground_sit"] = avatar->isSitting() && !seat;
+}
+
+void RKActions::getObjectInfo(const LLSD& request)
+{
+    Response response(LLSD(), request);
+    const LLUUID id = request["object_id"].asUUID();
+    LLViewerObject* object = id.notNull() ? gObjectList.findObject(id) : nullptr;
+    if (!object || object->isAvatar() || !object->getRegion())
+    {
+        return response.error("getObjectInfo: that object is not in view");
+    }
+
+    // the simulator answers for the root of a linked set (the viewer's own requests are all for roots)
+    LLViewerObject* root = object->getRootEdit();
+    if (!root || !root->getRegion())
+    {
+        return response.error("getObjectInfo: that object is not in view");
+    }
+    const LLUUID root_id = root->getID();
+
+    // a set is asked about once in two seconds at most
+    static std::map<LLUUID, F64> sAskedAt;
+    const LLSD known = RKFeed::findObjectInfo(root_id);
+    const bool wanted = known.isUndefined() || request["refresh"].asBoolean();
+    const F64 now = LLTimer::getTotalSeconds();
+    auto asked = sAskedAt.find(root_id);
+    bool requested = false;
+    if (wanted && (asked == sAskedAt.end() || now - asked->second > 2.0))
+    {
+        if (sAskedAt.size() > 512)
+        {
+            sAskedAt.clear();
+        }
+        sAskedAt[root_id] = now;
+        LLSelectMgr::getInstance()->requestObjectPropertiesFamily(root);
+        requested = true;
+    }
+
+    response["object_id"] = id;
+    response["root_id"] = root_id;
+    response["known"] = known.isDefined();
+    response["requested"] = requested;
+    if (known.isDefined())
+    {
+        for (LLSD::map_const_iterator it = known.beginMap(); it != known.endMap(); ++it)
+        {
+            response[it->first] = it->second;
+        }
+    }
 }

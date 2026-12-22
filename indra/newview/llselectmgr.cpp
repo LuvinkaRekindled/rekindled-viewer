@@ -31,6 +31,7 @@
 #include "llselectmgr.h"
 #include "rkgpuzonetimer.h"
 #include "rkspeechchat.h"       // <RK/> rememberObjectName
+#include "rkfeed.h"             // <RK/> postObjectInfo
 #include "llmaterialmgr.h"
 
 // library includes
@@ -6437,6 +6438,7 @@ void LLSelectMgr::processObjectPropertiesFamily(LLMessageSystem* msg, void** use
     msg->getStringFast(_PREHASH_ObjectData, _PREHASH_Description, desc);
 
     RKSpeechChat::rememberObjectName(id, name);     // <RK/> the object keys say the name, whatever the mouse hovers
+    RKFeed::postObjectInfo(id, name, desc, owner_id, group_id, base_mask, owner_mask, group_mask, everyone_mask, next_owner_mask);     // <RK/>
 
     // the reporter widget askes the server for info about picked objects
     if (request_flags & COMPLAINT_REPORT_REQUEST )
