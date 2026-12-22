@@ -25,6 +25,14 @@
  *                            parameter. Refused when the setting is empty or names no such folder, when the item is not one of this
  *                            agent's items, is a link, or is in the Current Outfit or My Outfits folders. An item that is already in
  *                            the folder is reported (already_there) and left alone.
+ *  listOutfits               the outfit folders directly under My Outfits: outfits, an array of maps with name and id.
+ *  getCurrentOutfit          the outfit the viewer records for this agent: name and outfit_id (undefined when none is recorded),
+ *                            dirty (true: it was changed since it was put on).
+ *  wearOutfit {name}         put on the outfit named "name", replacing the current outfit, the way "Wear" on an outfit folder does.
+ *                            Only an outfit folder directly under My Outfits, found by its exact name and existing exactly once,
+ *                            is accepted; nothing else can be put on through this API. It answers at once (requested); the change
+ *                            takes a while and getCurrentOutfit shows when it is recorded. An outfit that is already worn and
+ *                            unchanged is left alone (already_worn). At most one change per 10 seconds.
  * No operation of this API grants a script permission or answers anything but the notifications of rkfeed.h's table.
  */
 #ifndef RK_RKACTIONS_H
@@ -45,6 +53,9 @@ private:
     void say(const LLSD& request);
     void im(const LLSD& request);
     void moveToConfiguredFolder(const LLSD& request);
+    void listOutfits(const LLSD& request);
+    void getCurrentOutfit(const LLSD& request);
+    void wearOutfit(const LLSD& request);
 };
 
 #endif // RK_RKACTIONS_H

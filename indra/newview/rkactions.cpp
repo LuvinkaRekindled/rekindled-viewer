@@ -12,6 +12,7 @@
 #include "fsfloaterim.h"
 #include "fsnearbychathub.h"
 #include "llagentdata.h"
+#include "llappearancemgr.h"
 #include "llavatarname.h"
 #include "llavatarnamecache.h"
 #include "llfoldertype.h"
@@ -21,6 +22,7 @@
 #include "llselectmgr.h"
 #include "llviewercontrol.h"
 #include "llviewerinventory.h"
+#include "llvoavatarself.h"
 #include "rlvactions.h"
 #include "llviewerobject.h"
 #include "llviewerobjectlist.h"
@@ -75,6 +77,20 @@ RKActions::RKActions() :
         "An item that is already in the folder is reported ([\"already_there\"]) and not touched.",
         &RKActions::moveToConfiguredFolder,
         LLSDMap("item_id", LLSD()));
+    add("listOutfits",
+        "The outfit folders directly under My Outfits: [\"outfits\"], an array of maps with [\"name\"] and [\"id\"].",
+        &RKActions::listOutfits);
+    add("getCurrentOutfit",
+        "The outfit this agent wears as the viewer records it: [\"name\"] and [\"outfit_id\"] (undefined when no outfit is recorded),\n"
+        "[\"dirty\"] (true: it was changed since it was put on).",
+        &RKActions::getCurrentOutfit);
+    add("wearOutfit",
+        "Put on the outfit named [\"name\"], replacing the current outfit, the way \"Wear\" on an outfit folder does. Only an outfit folder\n"
+        "directly under My Outfits, found by its exact name, existing exactly once, is accepted; nothing else can be put on through\n"
+        "this API. Answers at once ([\"requested\"]); the change takes a while, and getCurrentOutfit shows when it is recorded. An outfit\n"
+        "that is already worn and unchanged is left alone ([\"already_worn\"]). At most one change per 10 seconds.",
+        &RKActions::wearOutfit,
+        LLSDMap("name", LLSD()));
 }
 
 namespace
@@ -133,6 +149,33 @@ bool tooSoon(F64 last_at, const LLSD& request, LLEventAPI::Response& response)
         return true;
     }
     return false;
+}
+
+const F64 kMinSecondsBetweenOutfits = 10.0;
+
+// the outfit folders directly under My Outfits: name and id
+std::vector<std::pair<std::string, LLUUID>> outfitFolders()
+{
+    std::vector<std::pair<std::string, LLUUID>> outfits;
+    const LLUUID my_outfits = gInventory.findCategoryUUIDForType(LLFolderType::FT_MY_OUTFITS);
+    if (my_outfits.isNull())
+    {
+        return outfits;
+    }
+    LLInventoryModel::cat_array_t* categories = nullptr;
+    LLInventoryModel::item_array_t* items = nullptr;
+    gInventory.getDirectDescendentsOf(my_outfits, categories, items);
+    if (categories)
+    {
+        for (const auto& category : *categories)
+        {
+            if (category->getPreferredType() == LLFolderType::FT_OUTFIT)
+            {
+                outfits.emplace_back(category->getName(), category->getUUID());
+            }
+        }
+    }
+    return outfits;
 }
 }
 
@@ -335,6 +378,81 @@ void RKActions::moveToConfiguredFolder(const LLSD& request)
     }
     response["moved"] = true;
     response["already_there"] = false;
+}
+
+void RKActions::listOutfits(const LLSD& request)
+{
+    Response response(LLSD(), request);
+    LLSD outfits = LLSD::emptyArray();
+    for (const auto& outfit : outfitFolders())
+    {
+        outfits.append(LLSDMap("name", outfit.first)("id", outfit.second));
+    }
+    response["outfits"] = outfits;
+}
+
+void RKActions::getCurrentOutfit(const LLSD& request)
+{
+    Response response(LLSD(), request);
+    std::string name;
+    if (LLAppearanceMgr::instance().getBaseOutfitName(name))
+    {
+        response["name"] = name;
+        response["outfit_id"] = LLAppearanceMgr::instance().getBaseOutfitUUID();
+    }
+    response["dirty"] = LLAppearanceMgr::instance().isOutfitDirty();
+}
+
+void RKActions::wearOutfit(const LLSD& request)
+{
+    Response response(LLSD(), request);
+    const std::string name = request["name"].asString();
+    if (name.empty())
+    {
+        return response.error("wearOutfit: [\"name\"] is empty");
+    }
+    if (!isAgentAvatarValid())
+    {
+        return response.error("wearOutfit: the avatar is not ready");
+    }
+
+    // only an outfit folder directly under My Outfits, by its exact name, exactly once
+    LLUUID outfit_id;
+    int found = 0;
+    for (const auto& outfit : outfitFolders())
+    {
+        if (outfit.first == name)
+        {
+            ++found;
+            outfit_id = outfit.second;
+        }
+    }
+    if (found != 1)
+    {
+        return response.error(STRINGIZE("wearOutfit: " << found << " outfit folders named \"" << name
+                                        << "\" directly under My Outfits (exactly one is needed)"));
+    }
+
+    response["name"] = name;
+    response["outfit_id"] = outfit_id;
+    std::string worn_name;
+    LLAppearanceMgr& appearance = LLAppearanceMgr::instance();
+    if (appearance.getBaseOutfitName(worn_name) && appearance.getBaseOutfitUUID() == outfit_id && !appearance.isOutfitDirty())
+    {
+        response["requested"] = false;
+        response["already_worn"] = true;
+        return;
+    }
+
+    static F64 sLastAt = -1000.0;
+    if (LLTimer::getTotalSeconds() - sLastAt < kMinSecondsBetweenOutfits)
+    {
+        return response.error("wearOutfit: too soon, at most one change per 10 seconds");
+    }
+    sLastAt = LLTimer::getTotalSeconds();
+    appearance.replaceCurrentOutfit(outfit_id);
+    response["requested"] = true;
+    response["already_worn"] = false;
 }
 
 void RKActions::getObjectInfo(const LLSD& request)
