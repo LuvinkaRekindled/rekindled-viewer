@@ -9,9 +9,16 @@
 
 #include "rkfeed.h"
 
+#include "fsfloaterim.h"
+#include "fsnearbychathub.h"
 #include "llagentdata.h"
+#include "llavatarname.h"
+#include "llavatarnamecache.h"
+#include "llimview.h"
 #include "llnotifications.h"
 #include "llselectmgr.h"
+#include "llviewercontrol.h"
+#include "rlvactions.h"
 #include "llviewerobject.h"
 #include "llviewerobjectlist.h"
 #include "llvoavatar.h"
@@ -45,6 +52,19 @@ RKActions::RKActions() :
         "true, one properties request is sent to the simulator and its answer arrives as an \"object_info\" event.\n"
         "[\"requested\"] says whether a request was sent.",
         &RKActions::getObjectInfo);
+    add("say",
+        "Say [\"text\"] in public chat on channel 0 (the way a line typed into the nearby chat box is said, the chat animation\n"
+        "setting included). The text is sent as it is: no channel number, gesture or command is read from it. At most 1000 bytes,\n"
+        "at most one call per second.",
+        &RKActions::say,
+        LLSDMap("text", LLSD()));
+    add("im",
+        "Send the instant message [\"text\"] to the avatar [\"to\"] the way the instant message window does: the conversation is opened\n"
+        "(or brought forward) and the message is sent in it. The name of the avatar must be known to the viewer; if it is not yet, the\n"
+        "call is refused and a later call works. Refused when a restriction in force forbids it. At most 1000 bytes, at most one call\n"
+        "per second.",
+        &RKActions::im,
+        LLSDMap("to", LLSD())("text", LLSD()));
 }
 
 namespace
@@ -72,6 +92,37 @@ LLNotificationPtr findActive(const LLSD& request, const char* event, const RKFee
         return LLNotificationPtr();
     }
     return notification;
+}
+
+const size_t kMaxTextBytes = 1000;
+const F64 kMinSecondsBetween = 1.0;
+
+// the text of a request, trimmed; false (the error is set) when it is empty or longer than kMaxTextBytes
+bool textOf(const LLSD& request, std::string& text, LLEventAPI::Response& response)
+{
+    text = utf8str_trim(request["text"].asString());
+    if (text.empty())
+    {
+        response.error(STRINGIZE(request["op"].asString() << ": [\"text\"] is empty"));
+        return false;
+    }
+    if (text.length() > kMaxTextBytes)
+    {
+        response.error(STRINGIZE(request["op"].asString() << ": [\"text\"] is longer than " << kMaxTextBytes << " bytes"));
+        return false;
+    }
+    return true;
+}
+
+// true (the error is set) when the last call of this kind was less than a second ago
+bool tooSoon(F64 last_at, const LLSD& request, LLEventAPI::Response& response)
+{
+    if (LLTimer::getTotalSeconds() - last_at < kMinSecondsBetween)
+    {
+        response.error(STRINGIZE(request["op"].asString() << ": too soon, at most one call per second"));
+        return true;
+    }
+    return false;
 }
 }
 
@@ -144,6 +195,57 @@ void RKActions::getSitInfo(const LLSD& request)
     response["sitting"] = avatar->isSitting();
     response["object_id"] = seat ? LLSD(seat->getID()) : LLSD();
     response["ground_sit"] = avatar->isSitting() && !seat;
+}
+
+void RKActions::say(const LLSD& request)
+{
+    Response response(LLSD(), request);
+    std::string text;
+    static F64 sLastAt = -1000.0;
+    if (!textOf(request, text, response) || tooSoon(sLastAt, request, response))
+    {
+        return;
+    }
+    // the overload that takes the channel: nothing in the text is read as a channel number
+    const LLWString wtext = utf8str_to_wstring(text);
+    FSNearbyChat::sendChatFromViewer(wtext, wtext, CHAT_TYPE_NORMAL, gSavedSettings.getBOOL("PlayChatAnim"), 0);
+    sLastAt = LLTimer::getTotalSeconds();
+    response["said"] = true;
+}
+
+void RKActions::im(const LLSD& request)
+{
+    Response response(LLSD(), request);
+    const LLUUID to = request["to"].asUUID();
+    if (to.isNull() || to == gAgentID)
+    {
+        return response.error("im: [\"to\"] must be the id of another avatar");
+    }
+    std::string text;
+    static F64 sLastAt = -1000.0;
+    if (!textOf(request, text, response) || tooSoon(sLastAt, request, response))
+    {
+        return;
+    }
+    if (!RlvActions::canStartIM(to) || !RlvActions::canSendIM(to))
+    {
+        return response.error("im: a restriction in force does not allow an instant message to that avatar");
+    }
+    LLAvatarName av_name;
+    if (!LLAvatarNameCache::get(to, &av_name))
+    {
+        return response.error("im: the name of that avatar is not known yet, try again in a moment");
+    }
+    const LLUUID session_id = gIMMgr->addSession(av_name.getDisplayName(), IM_NOTHING_SPECIAL, to);
+    if (session_id.isNull())
+    {
+        return response.error("im: the conversation could not be opened");
+    }
+    FSFloaterIM::show(session_id);
+    LLIMModel::sendMessage(text, session_id, to, IM_NOTHING_SPECIAL);
+    sLastAt = LLTimer::getTotalSeconds();
+    response["sent"] = true;
+    response["session_id"] = session_id;
 }
 
 void RKActions::getObjectInfo(const LLSD& request)

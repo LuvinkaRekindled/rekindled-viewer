@@ -14,6 +14,12 @@
  *                            its id (the object_id of the "object_info" event). When nothing is known yet, or "refresh" is
  *                            true, one properties request goes to the simulator (at most one per set in two seconds) and its
  *                            answer arrives as an "object_info" event; "requested" says whether a request was sent.
+ *  say {text}                say the text in public chat on channel 0, as a line typed into the nearby chat box is said. The text is
+ *                            sent as it is (no channel number, gesture or command is read from it).
+ *  im {to, text}             send an instant message to the avatar "to" the way the instant message window does (the conversation
+ *                            is opened or brought forward). The avatar's name must be known to the viewer, otherwise the call is
+ *                            refused and a later call works. Refused when a restriction in force forbids it.
+ *                            "say" and "im" take at most 1000 bytes of text and at most one call per second each.
  * No operation of this API grants a script permission or answers anything but the notifications of rkfeed.h's table.
  */
 #ifndef RK_RKACTIONS_H
@@ -31,6 +37,8 @@ private:
     void denyRequest(const LLSD& request);
     void getSitInfo(const LLSD& request);
     void getObjectInfo(const LLSD& request);
+    void say(const LLSD& request);
+    void im(const LLSD& request);
 };
 
 #endif // RK_RKACTIONS_H
