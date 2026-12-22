@@ -1,6 +1,6 @@
 /**
  * @file rkfeed.h
- * @brief Events about incoming messages, posted on the LLEventPump named "RKFeed"
+ * @brief Events about incoming messages and requests, posted on the LLEventPump named "RKFeed"
  *
  * A LEAP program receives them by listening to the pump "RKFeed" (the LEAP operation "listen"
  * with "source" set to "RKFeed"). Every event is a map with a "type" key; the other keys depend
@@ -12,15 +12,30 @@
  *          is_announcement. Messages from this agent and system lines are not reported.
  *  "chat"  from_id, from_name, text, chat_type ("whisper", "normal", "shout", "ooc", "debug", "region",
  *          "owner", "direct", "other"), source_type ("system", "agent", "object", "teleport", "region",
- *          "unknown"), owner_id.
- *          Chat of this agent and muted chat are not reported. The text is as received, without
- *          the "whispers:" or "shouts:" prefix.
+ *          "unknown"), owner_id. Chat of this agent and muted chat are not reported. The text is as
+ *          received, without the "whispers:" or "shouts:" prefix.
+ *  "teleport_offer"  id (of the notification), name (of the notification), kind ("offer": somebody offers to
+ *          teleport this agent, "request": somebody asks to be teleported to this agent), from_id,
+ *          from_name (empty when the name is not known yet), lure_id, text, maturity, can_accept (false:
+ *          only declining is possible, accepting would change the maturity preference).
+ *  "inventory_offer"  id, name, from_id (the sender's id; for an object, the id the viewer holds as
+ *          sender), from_name, from_object, item_id (the inventory id of the offered item; undefined for an
+ *          offer from an object, whose item arrives after the offer is accepted), item_name, item_type (the
+ *          type as localized text).
+ *  "request"  id, name, kind ("permission": a script asks for permissions, "dialog": a script dialog,
+ *          "web_page", "url"), object_id, object_name, owner_name, title, text, url, buttons (the labels
+ *          of the buttons of a script dialog), questions (for "permission": the permission bit mask).
+ *          Reported for information; the operation "denyRequest" of the API "RKActions" is the only
+ *          way to answer one through RKFeed's own operations.
+ * The operations "answerOffer" and "denyRequest" (API "RKActions", rkactions.h) answer the notifications
+ * that "teleport_offer", "inventory_offer" and "request" events carry.
  */
 #ifndef RK_RKFEED_H
 #define RK_RKFEED_H
 
 #include "llsd.h"
 #include "lluuid.h"
+#include "llnotifications.h"
 
 #include <string>
 
@@ -36,6 +51,28 @@ namespace RKFeed
 
     // posts a "chat" event for a received line of nearby chat (text without any "whispers:" prefix)
     void postChat(const LLChat& chat, const std::string& text, const LLUUID& owner_id);
+
+    // starts reporting offers and requests (the notifications of the table below) and registers the API "RKActions";
+    // does nothing when not enabled(). cleanup() stops both.
+    void init();
+    void cleanup();
+
+    // The notifications that are reported and can be answered. "accept" / "decline" are the form button indexes that
+    // answer an offer (-2: this answer does not exist); "deny" is the index that refuses a request (-1: the script
+    // dialog's own "ignore", which sends nothing to the script).
+    struct NotificationKind
+    {
+        const char* name;       // the notification's name
+        const char* event;      // "teleport_offer", "inventory_offer" or "request"
+        const char* kind;
+        int accept;
+        int decline;            // for a request: the refusing option
+    };
+    const NotificationKind* findKind(const std::string& notification_name);
+
+    // answers a notification by the index of one of its form buttons (-1: no button, the script dialog's "ignore");
+    // false when the notification has no such button
+    bool respondOption(const LLNotificationPtr& notification, S32 option);
 }
 
 #endif // RK_RKFEED_H

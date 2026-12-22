@@ -721,6 +721,7 @@ set(viewer_SOURCE_FILES
     llsidepaneltaskinfo.cpp
     llsidetraypanelcontainer.cpp
     llskinningutil.cpp
+    rkactions.cpp
     rkfeed.cpp
     rkgpuzonetimer.cpp
     rkrigmetrics.cpp
@@ -1590,6 +1591,7 @@ set(viewer_HEADER_FILES
     llsidepaneltaskinfo.h
     llsidetraypanelcontainer.h
     llskinningutil.h
+    rkactions.h
     rkfeed.h
     rkgpuzonetimer.h
     rkrigmetrics.h

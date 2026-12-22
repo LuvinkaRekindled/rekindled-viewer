@@ -29,6 +29,7 @@
 #include "rkgpuzonetimer.h"
 
 #include "llappviewer.h"
+#include "rkfeed.h"
 #include "rkreadahead.h"
 #include <boost/filesystem.hpp>
 #include "workqueue.h"
@@ -1548,6 +1549,7 @@ bool LLAppViewer::init()
             // fails, log it, shrug and carry on.
             LLLeap::create("", leap, false); // exception=false
         }
+        RKFeed::init();   // events and operations for LEAP programs (only with RK_LEAP set)
     }
 
     if (gSavedSettings.getBOOL("QAMode") && gSavedSettings.getS32("QAModeEventHostPort") > 0)
@@ -2303,6 +2305,7 @@ bool LLAppViewer::cleanup()
     //ditch LLVOAvatarSelf instance
     gAgentAvatarp = NULL;
 
+    RKFeed::cleanup();
     LLNotifications::instance().clear();
 
     // workaround for DEV-35406 crash on shutdown
