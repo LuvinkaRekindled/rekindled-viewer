@@ -1660,7 +1660,8 @@ void LLPanelObjectInventory::updateInventory()
     //      << " panel UUID: " << panel->mTaskUUID << "\n"
     //      << " task  UUID: " << object->mID << LL_ENDL;
     // We're still interested in this task's inventory.
-    bool inventory_has_focus = mHaveInventory && mFolders && gFocusMgr.childHasKeyboardFocus(mFolders);
+    // <RK/> (FIRE-20050) asked of the whole panel: its scroller or the panel itself may hold the keyboard too
+    const bool had_focus = gFocusMgr.childHasKeyboardFocus(this);
 
     std::vector<LLUUID> selected_item_ids;
     if (mHaveInventory && mFolders)
@@ -1716,7 +1717,7 @@ void LLPanelObjectInventory::updateInventory()
             // HACK: "set" first item then "change" each other one to get keyboard focus right
             if (first_item)
             {
-                mFolders->setSelection(selected_item, true, inventory_has_focus);
+                mFolders->setSelection(selected_item, true, had_focus);
                 first_item = false;
             }
             else
@@ -1730,6 +1731,15 @@ void LLPanelObjectInventory::updateInventory()
     {
         mFolders->requestArrange();
     }
+
+    // <RK> (FIRE-20050) The list keeps the keyboard when it is made again, also when no row was selected again.
+    // Without that the edit commands passed to the selected object, and the next Delete removed it.
+    if (had_focus && mFolders)
+    {
+        setFocus(true);     // nothing to do where something in this panel still has it
+        LLEditMenuHandler::gEditMenuHandler = mFolders;
+    }
+    // </RK>
 
     mInventoryNeedsUpdate = false;
     // Edit menu handler is set in onFocusReceived
@@ -1775,6 +1785,7 @@ void LLPanelObjectInventory::createFolderViews(LLInventoryObject* inventory_root
         {
             new_folder->addToFolder(mFolders);
             new_folder->toggleOpen();
+            addItemID(inventory_root->getUUID(), new_folder);   // <RK/> so that this row stays selected across a rebuild
         }
 
         if (!contents.empty())
