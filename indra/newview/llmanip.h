@@ -149,6 +149,7 @@ protected:
     static LLColor4     getUserEditColor(const U32 axis, F32 alpha = 1.f);
     static F32          getUserEditHandleScaling();
     static bool         getUserEditHintTextShadow();
+    static LLColor4     getTickColor(bool snapped, F32 alpha);     // <RK/> of a number along the snap grid
     // </FS:AR> [FIRE-36909]
 protected:
     LLFrameTimer        mHelpTextTimer;

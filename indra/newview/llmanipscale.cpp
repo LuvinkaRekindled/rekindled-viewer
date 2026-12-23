@@ -1792,15 +1792,10 @@ void LLManipScale::renderSnapGuides(const LLBBox& bbox)
                     tick_value = (grid_multiple1 + i) / (2.f * sGridMaxSubdivisionLevel);
                 }
 
-                F32 text_highlight = 0.8f;
-
                 // Highlight this text if the tick value matches the snapped to value, and if either the second set of ticks isn't going to be shown or cursor is in the first snap regime.
-                if (is_approx_equal(tick_value, mScaleSnappedValue) && (mScaleSnapUnit2 == mScaleSnapUnit1 || (mSnapRegime & SNAP_REGIME_UPPER)))
-                {
-                    text_highlight = 1.f;
-                }
+                const bool snapped = is_approx_equal(tick_value, mScaleSnappedValue) && (mScaleSnapUnit2 == mScaleSnapUnit1 || (mSnapRegime & SNAP_REGIME_UPPER));
 
-                renderTickValue(text_origin, tick_value, grid_mode == GRID_MODE_WORLD ? std::string("m") : std::string("x"), LLColor4(text_highlight, text_highlight, text_highlight, alpha));
+                renderTickValue(text_origin, tick_value, grid_mode == GRID_MODE_WORLD ? std::string("m") : std::string("x"), getTickColor(snapped, alpha));     // <RK/>
             }
         }
 
@@ -1839,14 +1834,9 @@ void LLManipScale::renderSnapGuides(const LLBBox& bbox)
                         tick_value = (grid_multiple2 + i) / (2.f * sGridMaxSubdivisionLevel);
                     }
 
-                    F32 text_highlight = 0.8f;
+                    const bool snapped = is_approx_equal(tick_value, mScaleSnappedValue) && (mSnapRegime & SNAP_REGIME_LOWER);
 
-                    if (is_approx_equal(tick_value, mScaleSnappedValue) && (mSnapRegime & SNAP_REGIME_LOWER))
-                    {
-                        text_highlight = 1.f;
-                    }
-
-                    renderTickValue(text_origin, tick_value, grid_mode == GRID_MODE_WORLD ? std::string("m") : std::string("x"), LLColor4(text_highlight, text_highlight, text_highlight, alpha));
+                    renderTickValue(text_origin, tick_value, grid_mode == GRID_MODE_WORLD ? std::string("m") : std::string("x"), getTickColor(snapped, alpha));     // <RK/>
                 }
             }
         }

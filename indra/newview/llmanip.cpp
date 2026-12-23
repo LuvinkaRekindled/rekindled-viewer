@@ -669,6 +669,20 @@ void LLManip::renderTickText(const LLVector3& pos, const std::string& text, cons
     RKRenderMatrix::pop(RKRenderMatrix::Kind::Modelview);
 }
 
+// <RK> the numbers along the snap grid: the one snapped to takes the grid colour (white by default), the others are grey
+LLColor4 LLManip::getTickColor(bool snapped, F32 alpha)
+{
+    if (!snapped)
+    {
+        return LLColor4(0.8f, 0.8f, 0.8f, alpha);
+    }
+    static LLUIColor grid_color = LLUIColorTable::instance().getColor("GridlineColor");
+    LLColor4 color = grid_color;
+    color.mV[VALPHA] = alpha;
+    return color;
+}
+// </RK>
+
 void LLManip::renderTickValue(const LLVector3& pos, F32 value, const std::string& suffix, const LLColor4 &color)
 {
     LLLocale locale(LLLocale::USER_LOCALE);
@@ -721,16 +735,38 @@ void LLManip::renderTickValue(const LLVector3& pos, F32 value, const std::string
         //shadow_color.mV[VALPHA] = color.mV[VALPHA] * 0.5f;
         // </FS:ND
 
+        // <RK> with "Text Shadow" on, a dark edge all round, to stand out against a light background
+        const bool edged = getUserEditHintTextShadow();
+        auto draw = [&](const std::string& text, const LLFontGL& font, F32 x_offset)
+        {
+            if (edged)
+            {
+                const LLColor4 edge(0.f, 0.f, 0.f, color.mV[VALPHA] * 0.6f);
+                for (S32 dx = -1; dx <= 1; ++dx)
+                {
+                    for (S32 dy = -1; dy <= 1; ++dy)
+                    {
+                        if (dx || dy)
+                        {
+                            hud_render_utf8text(text, render_pos, font, LLFontGL::NORMAL, LLFontGL::NO_SHADOW, x_offset + (F32)dx, 3.f + (F32)dy, edge, hud_selection);
+                        }
+                    }
+                }
+            }
+            hud_render_utf8text(text, render_pos, font, LLFontGL::NORMAL, LLFontGL::DROP_SHADOW, x_offset, 3.f, color, hud_selection);
+        };
+        // </RK>
+
         if (fractional_portion != 0)
         {
             fraction_string = llformat("%c%02d%s", LLResMgr::getInstance()->getDecimalPoint(), fractional_portion, suffix.c_str());
 
-            hud_render_utf8text(val_string, render_pos, *big_fontp, LLFontGL::NORMAL, LLFontGL::DROP_SHADOW, -1.f * big_fontp->getWidthF32(val_string), 3.f, color, hud_selection);
-            hud_render_utf8text(fraction_string, render_pos, *small_fontp, LLFontGL::NORMAL, LLFontGL::DROP_SHADOW, 1.f, 3.f, color, hud_selection);
+            draw(val_string, *big_fontp, -1.f * big_fontp->getWidthF32(val_string));
+            draw(fraction_string, *small_fontp, 1.f);
         }
         else
         {
-            hud_render_utf8text(val_string, render_pos, *big_fontp, LLFontGL::NORMAL, LLFontGL::DROP_SHADOW, -0.5f * big_fontp->getWidthF32(val_string), 3.f, color, hud_selection);
+            draw(val_string, *big_fontp, -0.5f * big_fontp->getWidthF32(val_string));
         }
     }
     RKRenderMatrix::pop(RKRenderMatrix::Kind::Modelview);
@@ -759,6 +795,14 @@ LLColor4 LLManip::setupSnapGuideRenderPass(S32 pass)
         gViewerWindow->setup3DViewport();
         line_color = grid_color_bg;
         line_color.mV[VALPHA] *= line_alpha;
+        // <RK> the chosen grid colour tints the hidden lines too (white, the default, leaves them as they were)
+        {
+            const LLColor4 tint = grid_color_fg;
+            for (S32 i = 0; i < 4; ++i)
+            {
+                line_color.mV[i] *= tint.mV[i];
+            }
+        }
         LLUI::setLineWidth(1.f);
         break;
     case 2:

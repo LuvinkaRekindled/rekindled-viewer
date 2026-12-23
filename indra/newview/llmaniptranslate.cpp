@@ -61,6 +61,7 @@
 #include "llvoavatarself.h"
 #include "llworld.h"
 #include "llui.h"
+#include "lluicolortable.h"         // <RK/> the grid's colour
 #include "pipeline.h"
 #include "llviewershadermgr.h"
 #include "lltrans.h"
@@ -1554,21 +1555,18 @@ void LLManipTranslate::renderSnapGuides()
                 LLVector3 tick_offset = (tick_pos - mGridOrigin) * ~mGridRotation;
                 F32 offset_val = 0.5f * tick_offset.mV[ARROW_TO_AXIS[mManipPart]] / getMinGridScale();
                 EGridMode grid_mode = LLSelectMgr::getInstance()->getGridMode();
-                F32 text_highlight = 0.8f;
-                if(i - ll_round(offset_nearest_grid_unit / smallest_grid_unit_scale) == 0 && mInSnapRegime)
-                {
-                    text_highlight = 1.f;
-                }
+                const bool snapped = i - ll_round(offset_nearest_grid_unit / smallest_grid_unit_scale) == 0 && mInSnapRegime;
+                const LLColor4 tick_color = getTickColor(snapped, alpha);     // <RK/>
 
                 if (grid_mode == GRID_MODE_WORLD)
                 {
                     // rescale units to meters from multiple of grid scale
                     offset_val *= 2.f * grid_scale[ARROW_TO_AXIS[mManipPart]];
-                    renderTickValue(text_origin, offset_val, std::string("m"), LLColor4(text_highlight, text_highlight, text_highlight, alpha));
+                    renderTickValue(text_origin, offset_val, std::string("m"), tick_color);
                 }
                 else
                 {
-                    renderTickValue(text_origin, offset_val, std::string("x"), LLColor4(text_highlight, text_highlight, text_highlight, alpha));
+                    renderTickValue(text_origin, offset_val, std::string("x"), tick_color);
                 }
             }
         }
@@ -1698,7 +1696,10 @@ void LLManipTranslate::renderSnapGuides()
 
                     //draw grid top
                     gRender.getTexUnit(0)->bindManual(LLTexUnit::TT_TEXTURE, getGridTexName());
-                    renderGrid(u,v,tiles,1,1,1,a);
+                    // <RK> in the chosen grid colour
+                    static LLUIColor grid_color = LLUIColorTable::instance().getColor("GridlineColor");
+                    const LLColor4 tint = grid_color;
+                    renderGrid(u, v, tiles, tint.mV[VRED], tint.mV[VGREEN], tint.mV[VBLUE], a * tint.mV[VALPHA]);
 
                     RKRenderMatrix::pop(RKRenderMatrix::Kind::Texture0);
                     RKRenderMatrix::pop(RKRenderMatrix::Kind::Modelview);

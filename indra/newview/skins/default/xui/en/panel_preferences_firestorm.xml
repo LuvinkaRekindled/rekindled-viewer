@@ -1705,7 +1705,7 @@
          mouse_opaque="true"
          name="colorswatchXaxis"
          tool_tip="Click to open Color Picker"
-         width="64">
+         width="50">
             <color_swatch.init_callback
              function="Pref.getUIColor"
              parameter="BuildToolsXAxisColor" />
@@ -1720,11 +1720,11 @@
          height="50"
          label="Y-Axis"
          top_delta="0"
-         left_delta="85"
+         left_delta="60"
          mouse_opaque="true"
          name="colorswatchYaxis"
          tool_tip="Click to open Color Picker"
-         width="64">
+         width="50">
             <color_swatch.init_callback
              function="Pref.getUIColor"
              parameter="BuildToolsYAxisColor" />
@@ -1739,11 +1739,11 @@
          height="50"
          label="Z-Axis"
          top_delta="0"
-         left_delta="85"
+         left_delta="60"
          mouse_opaque="true"
          name="colorswatchZaxis"
          tool_tip="Click to open Color Picker"
-         width="64">
+         width="50">
             <color_swatch.init_callback
              function="Pref.getUIColor"
              parameter="BuildToolsZAxisColor" />
@@ -1756,13 +1756,13 @@
          color="BuildToolsTextBackgroundColor"
          follows="left|top"
          height="50"
-         label="Text Backgr."
+         label="Text Bkg"
          top_delta="0"
-         left_delta="85"
+         left_delta="60"
          mouse_opaque="true"
          name="colorswatchEditTextBackgroundColor"
          tool_tip="Click to open Color Picker"
-         width="64">
+         width="66">
             <color_swatch.init_callback
              function="Pref.getUIColor"
              parameter="BuildToolsTextBackgroundColor" />
@@ -1770,9 +1770,28 @@
              function="Pref.applyUIColor"
              parameter="BuildToolsTextBackgroundColor" />
         </color_swatch>
+        <color_swatch
+         can_apply_immediately="true"
+         color="GridlineColor"
+         follows="left|top"
+         height="50"
+         label="Grid"
+         top_delta="0"
+         left_delta="76"
+         mouse_opaque="true"
+         name="colorswatchGridColor"
+         tool_tip="Color of the snap grid, its ruler lines and the number you are snapping to (white by default)"
+         width="50">
+            <color_swatch.init_callback
+             function="Pref.getUIColor"
+             parameter="GridlineColor" />
+            <color_swatch.commit_callback
+             function="Pref.applyUIColor"
+             parameter="GridlineColor" />
+        </color_swatch>
         <spinner
          top_delta="0"
-         left_delta="85"
+         left_delta="60"
          decimal_digits="1"
          follows="left|top"
          height="16"
@@ -1791,7 +1810,7 @@
          follows="left|top"
          height="16"
          label="Text Shadow"
-         tool_tip="If enabled, hint text while editing has a drop-shadow."
+         tool_tip="If enabled, the position readout and the snap grid numbers are drawn with a shadow."
          name="editTextDropShadow"
          control_name="FSBuildPrefs_EditTextShadowing"/>
     </panel>
