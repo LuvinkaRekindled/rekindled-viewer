@@ -14,13 +14,16 @@ Rekindled is free. If you'd like to chip in, donations go in-world: the Donate b
 
 ## What is different from Firestorm
 
-- **Vulkan only, no OpenGL.** The old OpenGL drawing code is gone. A graphics card needs Vulkan 1.3 with descriptor indexing (bindless sampled images, at least 1024 slots), multi-draw indirect, indirect first instance and buffer device addresses. A card without them gets a plain message at start-up; there is no fallback path.
+The main points are below. [The full list](doc/FEATURES.md) also covers accessibility, building tools and the Firestorm bugs fixed here.
+
+- **Vulkan only, no OpenGL.** The old OpenGL drawing code is gone. A graphics card needs Vulkan 1.3 with descriptor indexing (bindless sampled images, at least 1024 slots), multi-draw indirect, indirect first instance and buffer device addresses. A card without them gets a plain message at start-up; there is no fallback path. The Windows release also needs a CPU with AVX2.
 - **Draws come from scene tables, not draw lists.** Geometry, materials and textures live in persistent GPU tables addressed by bindless handles. The render worker draws from those rows with indirect draws and GPU occlusion culling, instead of the per-pass draw lists the main thread used to build every frame.
 - **New shaders.** The stock shader set is replaced by native GLSL 460 programs, compiled to SPIR-V at start-up and cached on disk. They live in `indra/newview/app_settings/shaders/native/`, listed in its `manifest.txt`.
 - **Built for many cores.** A render thread records for the GPU, a shared worker pool does visibility, shadow preparation, avatar animation, palettes and texture work, and audio has its own thread.
 - **Avatars in crowds.** Each avatar's pose is a job on the pool and overlaps with the rest of the update; hidden or far avatars update less often; rigged meshes that bake to the same data share one buffer; rigged draws are merged by memory block.
 - **Optional ray tracing** on cards with ray tracing hardware: ray traced sun shadows with soft edges, ray traced reflections and ray traced water. It is off by default.
-- **Upscaling and anti-aliasing:** an upscaler that runs on any card (AMD FidelityFX FSR 3.1) and SMAA anti-aliasing.
+- **Upscaling:** AMD FidelityFX FSR 3.1 (experimental). It runs on any supported card and works best on a dedicated one.
+- **Accessibility:** screen reading through NVDA, the Windows voice or speech-dispatcher, keyboard access to nearby people, objects and pie menus, and an auto-walk key.
 - **Audio:** OpenAL Soft replaces FMOD, with optional HRTF.
 - **Faster loading:** shader and pipeline caches, and a decoded texture disk cache with BC7 compression.
 
@@ -64,12 +67,15 @@ autobuild build -A 64 -c ReleaseFS_open --no-configure
 | **OpenAL Soft**, as an autobuild package | audio (required) | downloaded for you (Windows: 1.24.3 from [3p-openal-soft](https://github.com/LuvinkaRekindled/3p-openal-soft); Linux: 1.24.2) | named in `autobuild.xml`; nothing to set |
 | **AMD FidelityFX SDK v1.1.4** (MIT), built to static libraries | the FSR upscaler (optional) | [FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) | Windows: `-DFFX_SDK_DIR=<root>`; the exact build flags are in `indra/llrender/CMakeLists.txt`. Linux: the SDK's own build files are Windows only, so `indra/llrender/ffx-linux/` builds the libraries with GCC (its `CMakeLists.txt` explains it; `patch_sdk.py` changes the copy of the SDK it compiles) from a Windows build of the SDK's shaders, and `-DFFX_LINUX_DIR=<folder>` tells the viewer where they are. Without it the build still works, without FSR |
 | **NVIDIA DLSS SDK** | the neural rendering option (local builds only, optional) | [NVIDIA DLSS](https://github.com/NVIDIA/DLSS) | `-DREKINDLED_LOCAL_NVIDIA=ON -DDLSS_SDK_DIR=<root>`. Never part of a release build; you take NVIDIA's terms on yourself |
+| **NVDA controller client** (LGPL 2.1) | speaking through the NVDA screen reader (Windows, optional) | `controllerClient.zip` from [NV Access](https://www.nvaccess.org) | nothing links against it: put `nvdaControllerClient.dll` (x64) beside the viewer, or set the `NVDA_CONTROLLER_DIR` environment variable to its folder before making the installer |
 
 The defaults of `DLSS_SDK_DIR` and `FFX_SDK_DIR` in `indra/llrender/CMakeLists.txt` are folders on the original build machine: set them for yours. A few developer-only diagnostics in the code (live debug keys, crash and trace logs, dumps) also read or write fixed paths on that machine; they are not needed to build or run the viewer.
 
 This repository has been built from a working tree with local copies of the SDKs above. A from-scratch build on another machine has not been tried, so expect to find gaps in these notes.
 
 ## Running
+
+On Linux, screen reading needs `speech-dispatcher` and a voice for it, such as `espeak-ng`.
 
 The viewer always draws with Vulkan. The `RK_VK_*` environment variables and the `RK*` settings are developer switches for diagnostics and measuring; the defaults are what the viewer is meant to run with.
 
