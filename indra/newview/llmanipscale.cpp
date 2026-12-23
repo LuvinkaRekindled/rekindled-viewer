@@ -442,6 +442,9 @@ bool LLManipScale::handleHover(S32 x, S32 y, MASK mask)
                 drag( x, y );
             }
         }
+        // Patch up textures, if possible.
+        // <RK> only during a drag: without one this rewrote the selection's values each time the mouse moved
+        LLSelectMgr::getInstance()->adjustTexturesByScale(false, getStretchTextures());
         LL_DEBUGS("UserInput") << "hover handled by LLManipScale (active)" << LL_ENDL;
     }
     else
@@ -450,9 +453,6 @@ bool LLManipScale::handleHover(S32 x, S32 y, MASK mask)
         // not dragging...
         highlightManipulators(x, y);
     }
-
-    // Patch up textures, if possible.
-    LLSelectMgr::getInstance()->adjustTexturesByScale(false, getStretchTextures());
 
     gViewerWindow->setCursor(UI_CURSOR_TOOLSCALE);
     return true;

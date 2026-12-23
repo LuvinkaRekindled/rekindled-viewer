@@ -67,6 +67,8 @@
 #include "llfloaterreg.h"
 #include "llfloatertools.h"
 #include "llframetimer.h"
+#include "llcallbacklist.h"   // <RK> resize undo
+#include <deque>
 #include "llfocusmgr.h"
 #include "llgltfmateriallist.h"
 #include "llhudeffecttrail.h"
@@ -3256,6 +3258,272 @@ void LLSelectMgr::selectionTexScaleAutofit(F32 repeats_per_meter)
 
 
 
+// <RK> Texture undo for resizes. The simulator's undo gives an object its old size back, but not the texture values
+// that the viewer changed with the resize (repeats without "stretch textures", planar faces with it, material
+// transforms). Each resize is kept here, and after an undo or redo the values follow the size. In memory only.
+namespace
+{
+    struct RKResizeFace
+    {
+        U8 te = 0;
+        bool has_material = false;
+        bool has_gltf = false;
+        // [0] before the resize, [1] after it
+        LLVector2 diffuse[2];
+        LLVector2 normal[2];
+        LLVector2 specular[2];
+        std::array<LLGLTFMaterial::TextureTransform, LLGLTFMaterial::GLTF_TEXTURE_INFO_COUNT> gltf[2];
+    };
+
+    struct RKResizeStep
+    {
+        LLUUID object_id;
+        LLVector3 scale[2];
+        std::vector<RKResizeFace> faces;
+    };
+
+    constexpr size_t RK_RESIZE_STEPS_KEPT = 4096;           // one per object per resize
+    constexpr F64 RK_RESIZE_WATCH_SECONDS = 10.0;           // how long an undo or redo is waited for
+    std::deque<RKResizeStep> sRKResizeSteps;                // oldest first
+    std::map<LLUUID, LLVector3> sRKResizeWatch;             // object -> its size when last looked at
+    F64 sRKResizeWatchUntil = 0.0;
+    bool sRKResizeWatchRunning = false;
+    bool sRKResizeUndoAsked = false;
+    bool sRKResizeRedoAsked = false;
+
+    bool rk_same_size(const LLVector3& a, const LLVector3& b)
+    {
+        return (a - b).length() < 0.001f;
+    }
+
+    bool rk_near(const LLVector2& a, const LLVector2& b)
+    {
+        return fabsf(a.mV[VX] - b.mV[VX]) <= 0.001f * llmax(1.f, fabsf(b.mV[VX]))
+            && fabsf(a.mV[VY] - b.mV[VY]) <= 0.001f * llmax(1.f, fabsf(b.mV[VY]));
+    }
+
+    // offsets: a whole tile apart is the same place
+    bool rk_near_offset(const LLVector2& a, const LLVector2& b)
+    {
+        const F32 s = a.mV[VX] - b.mV[VX];
+        const F32 t = a.mV[VY] - b.mV[VY];
+        return fabsf(s - ll_round(s)) <= 0.001f && fabsf(t - ll_round(t)) <= 0.001f;
+    }
+
+    void rk_keep_resize_step(RKResizeStep&& step)
+    {
+        sRKResizeWatch.clear();                             // a new resize: an earlier undo is over
+        sRKResizeSteps.push_back(std::move(step));
+        while (sRKResizeSteps.size() > RK_RESIZE_STEPS_KEPT)
+        {
+            sRKResizeSteps.pop_front();
+        }
+    }
+
+    // The values of `faces` go back to `to`. A value is touched only while it is still what the resize left
+    // (`from`), so that a face textured again since then stays as it is.
+    void rk_restore_faces(LLViewerObject* object, const std::map<U8, RKResizeFace>& faces, S32 from, S32 to)
+    {
+        bool send = false;
+        for (const auto& entry : faces)
+        {
+            const U8 te = entry.first;
+            const RKResizeFace& face = entry.second;
+            if (te >= object->getNumTEs())
+            {
+                continue;
+            }
+            LLTextureEntry* tep = object->getTE(te);
+            if (!tep)
+            {
+                continue;
+            }
+
+            LLVector2 now;
+            tep->getScale(&now.mV[VX], &now.mV[VY]);
+            if (rk_near(now, face.diffuse[from]) && !rk_near(now, face.diffuse[to]))
+            {
+                object->setTEScale(te, face.diffuse[to].mV[VX], face.diffuse[to].mV[VY]);
+                send = true;
+            }
+
+            const LLMaterialPtr material = tep->getMaterialParams();
+            if (face.has_material && material.notNull() && gFloaterTools)
+            {
+                const LLVector2 normal(material->getNormalRepeatX(), material->getNormalRepeatY());
+                const LLVector2 specular(material->getSpecularRepeatX(), material->getSpecularRepeatY());
+                const bool normal_back = rk_near(normal, face.normal[from]) && !rk_near(normal, face.normal[to]);
+                const bool specular_back = rk_near(specular, face.specular[from]) && !rk_near(specular, face.specular[to]);
+                if (normal_back || specular_back)
+                {
+                    LLMaterialPtr p = gFloaterTools->createDefaultMaterial(material);
+                    if (normal_back)
+                    {
+                        p->setNormalRepeat(face.normal[to].mV[VX], face.normal[to].mV[VY]);
+                    }
+                    if (specular_back)
+                    {
+                        p->setSpecularRepeat(face.specular[to].mV[VX], face.specular[to].mV[VY]);
+                    }
+                    LLMaterialMgr::getInstance()->put(object->getID(), te, *p);
+                    object->setTEMaterialParams(te, p);
+                }
+            }
+
+            const LLGLTFMaterial* base_material = tep->getGLTFMaterial();
+            const LLGLTFMaterial* seen = tep->getGLTFRenderMaterial();
+            if (face.has_gltf && base_material && seen)
+            {
+                LLPointer<LLGLTFMaterial> override_material = new LLGLTFMaterial();
+                if (tep->getGLTFMaterialOverride())
+                {
+                    *override_material = *tep->getGLTFMaterialOverride();
+                }
+
+                bool changed = false;
+                for (U32 i = 0; i < LLGLTFMaterial::GLTF_TEXTURE_INFO_COUNT; ++i)
+                {
+                    const LLGLTFMaterial::TextureTransform& current = seen->mTextureTransform[i];
+                    const LLGLTFMaterial::TextureTransform& left = face.gltf[from][i];
+                    const LLGLTFMaterial::TextureTransform& wanted = face.gltf[to][i];
+                    if (rk_near(current.mScale, left.mScale) && rk_near_offset(current.mOffset, left.mOffset)
+                        && !(rk_near(current.mScale, wanted.mScale) && rk_near_offset(current.mOffset, wanted.mOffset)))
+                    {
+                        override_material->mTextureTransform[i].mScale = wanted.mScale;
+                        override_material->mTextureTransform[i].mOffset = wanted.mOffset;
+                        LLGLTFMaterial::keepDefaultInOverride(override_material->mTextureTransform[i], base_material, i, false);
+                        changed = true;
+                    }
+                }
+
+                if (changed)
+                {
+                    tep->setGLTFMaterialOverride(override_material);
+                    LLGLTFMaterial* render_material = new LLFetchedGLTFMaterial();
+                    *render_material = *base_material;
+                    render_material->applyOverride(*override_material);
+                    tep->setGLTFRenderMaterial(render_material);
+                    LLGLTFMaterialList::queueModify(object, te, override_material);
+                }
+            }
+        }
+
+        if (send)
+        {
+            object->sendTEUpdate();
+        }
+    }
+
+    // The resizes that took an object from size `low` to size `high` (more than one when the size fields were
+    // stepped), merged into what each face had before the first of them and after the last.
+    bool rk_find_resize(const LLUUID& object_id, const LLVector3& low, const LLVector3& high, std::map<U8, RKResizeFace>& faces)
+    {
+        LLVector3 at = high;
+        bool started = false;
+        for (auto it = sRKResizeSteps.rbegin(); it != sRKResizeSteps.rend(); ++it)
+        {
+            if (it->object_id != object_id)
+            {
+                continue;
+            }
+            if (!rk_same_size(it->scale[1], at))
+            {
+                if (started)
+                {
+                    return false;
+                }
+                continue;
+            }
+            started = true;
+            for (const RKResizeFace& face : it->faces)
+            {
+                auto found = faces.find(face.te);
+                if (found == faces.end())
+                {
+                    faces.emplace(face.te, face);
+                    continue;
+                }
+                RKResizeFace& merged = found->second;       // newest first, so this one is older: its "before" counts
+                merged.diffuse[0] = face.diffuse[0];
+                merged.normal[0] = face.normal[0];
+                merged.specular[0] = face.specular[0];
+                merged.gltf[0] = face.gltf[0];
+            }
+            at = it->scale[0];
+            if (rk_same_size(at, low))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool rk_resize_watch_tick()
+    {
+        for (auto& watched : sRKResizeWatch)
+        {
+            LLViewerObject* object = gObjectList.findObject(watched.first);
+            if (!object || !object->permModify())
+            {
+                continue;
+            }
+            const LLVector3 size = object->getScale();
+            if (rk_same_size(size, watched.second))
+            {
+                continue;
+            }
+            std::map<U8, RKResizeFace> faces;
+            if (sRKResizeUndoAsked && rk_find_resize(watched.first, size, watched.second, faces))
+            {
+                rk_restore_faces(object, faces, 1, 0);
+            }
+            else
+            {
+                faces.clear();
+                if (sRKResizeRedoAsked && rk_find_resize(watched.first, watched.second, size, faces))
+                {
+                    rk_restore_faces(object, faces, 0, 1);
+                }
+            }
+            watched.second = size;
+        }
+
+        if (sRKResizeWatch.empty() || LLFrameTimer::getTotalSeconds() > sRKResizeWatchUntil)
+        {
+            sRKResizeWatch.clear();
+            sRKResizeUndoAsked = false;
+            sRKResizeRedoAsked = false;
+            sRKResizeWatchRunning = false;
+            return true;
+        }
+        return false;
+    }
+
+    // Called with an undo or redo: watch the sizes of the selection until the simulator's answer is in.
+    void rk_watch_resize_undo(LLObjectSelectionHandle selection, bool redo)
+    {
+        if (sRKResizeSteps.empty())
+        {
+            return;
+        }
+        for (LLObjectSelection::iterator iter = selection->begin(); iter != selection->end(); ++iter)
+        {
+            if (LLViewerObject* object = (*iter)->getObject())
+            {
+                sRKResizeWatch.emplace(object->getID(), object->getScale());    // keeps an earlier press's size
+            }
+        }
+        (redo ? sRKResizeRedoAsked : sRKResizeUndoAsked) = true;
+        sRKResizeWatchUntil = LLFrameTimer::getTotalSeconds() + RK_RESIZE_WATCH_SECONDS;
+        if (!sRKResizeWatchRunning)
+        {
+            sRKResizeWatchRunning = true;
+            doPeriodically(&rk_resize_watch_tick, 0.1f);
+        }
+    }
+}
+// </RK>
+
 // Called at the end of a scale operation, this adjusts the textures to attempt to
 // maintain a constant repeats per meter.
 // BUG: Only works for flex boxes.
@@ -3287,6 +3555,12 @@ void LLSelectMgr::adjustTexturesByScale(bool send_to_sim, bool stretch)
 
         bool send = false;
 
+        // <RK> what this resize does to each face, for undo
+        RKResizeStep step;
+        step.object_id = object->getID();
+        step.scale[0] = selectNode->mSavedScale;
+        step.scale[1] = object->getScale();
+
         for (U8 te_num = 0; te_num < object->getNumTEs(); te_num++)
         {
             LLTextureEntry* tep = object->getTE(te_num);
@@ -3304,69 +3578,46 @@ void LLSelectMgr::adjustTexturesByScale(bool send_to_sim, bool stretch)
                 {
                     continue;
                 }
+                if (te_num >= selectNode->mTextureScaleRatios.size())
+                {
+                    continue;
+                }
 
-                LLVector3 object_scale = object->getScale();
-                LLVector3 diffuse_scale_ratio  = selectNode->mTextureScaleRatios[te_num];
+                const LLVector3 object_scale = object->getScale();
+                // what a ratio saved when the resize started means at a given size
+                auto at_size = [planar, s_axis, t_axis](const LLVector3& ratio, const LLVector3& size)
+                {
+                    return planar ? LLVector2(ratio.mV[s_axis] / size.mV[s_axis], ratio.mV[t_axis] / size.mV[t_axis])
+                                  : LLVector2(ratio.mV[s_axis] * size.mV[s_axis], ratio.mV[t_axis] * size.mV[t_axis]);
+                };
 
-                // We like these to track together. NORSPEC-96
-                //
-                LLVector3 normal_scale_ratio   = diffuse_scale_ratio;
-                LLVector3 specular_scale_ratio = diffuse_scale_ratio;
+                RKResizeFace face;
+                face.te = te_num;
+                face.diffuse[0] = at_size(selectNode->mTextureScaleRatios[te_num], selectNode->mSavedScale);
+                face.diffuse[1] = at_size(selectNode->mTextureScaleRatios[te_num], object_scale);
 
                 // Apply new scale to face
-                if (planar)
+                object->setTEScale(te_num, face.diffuse[1].mV[VX], face.diffuse[1].mV[VY]);
+
+                // <RK> the normal and specular maps keep repeats of their own (NORSPEC-96 gave them the diffuse
+                // map's), and a material goes to the simulator only when the resize is final
+                if (send_to_sim && gFloaterTools && !tep->getMaterialParams().isNull())
                 {
-                    F32 diffuse_scale_s = diffuse_scale_ratio.mV[s_axis]/object_scale.mV[s_axis];
-                    F32 diffuse_scale_t = diffuse_scale_ratio.mV[t_axis]/object_scale.mV[t_axis];
+                    face.has_material = true;
+                    face.normal[0] = at_size(selectNode->mNormalScaleRatios[te_num], selectNode->mSavedScale);
+                    face.normal[1] = at_size(selectNode->mNormalScaleRatios[te_num], object_scale);
+                    face.specular[0] = at_size(selectNode->mSpecularScaleRatios[te_num], selectNode->mSavedScale);
+                    face.specular[1] = at_size(selectNode->mSpecularScaleRatios[te_num], object_scale);
 
-                    F32 normal_scale_s = normal_scale_ratio.mV[s_axis]/object_scale.mV[s_axis];
-                    F32 normal_scale_t = normal_scale_ratio.mV[t_axis]/object_scale.mV[t_axis];
+                    LLMaterialPtr orig = tep->getMaterialParams();
+                    // <FS:Zi> switchable edit texture/materials panel
+                    // LLMaterialPtr p = gFloaterTools->getPanelFace()->createDefaultMaterial(orig);
+                    LLMaterialPtr p = gFloaterTools->createDefaultMaterial(orig);
+                    p->setNormalRepeat(face.normal[1].mV[VX], face.normal[1].mV[VY]);
+                    p->setSpecularRepeat(face.specular[1].mV[VX], face.specular[1].mV[VY]);
 
-                    F32 specular_scale_s = specular_scale_ratio.mV[s_axis]/object_scale.mV[s_axis];
-                    F32 specular_scale_t = specular_scale_ratio.mV[t_axis]/object_scale.mV[t_axis];
-
-                    object->setTEScale(te_num, diffuse_scale_s, diffuse_scale_t);
-
-                    if (tep && !tep->getMaterialParams().isNull())
-                    {
-                        LLMaterialPtr orig = tep->getMaterialParams();
-                        // <FS:Zi> switchable edit texture/materials panel
-                        // LLMaterialPtr p = gFloaterTools->getPanelFace()->createDefaultMaterial(orig);
-                        LLMaterialPtr p = gFloaterTools->createDefaultMaterial(orig);
-                        p->setNormalRepeat(normal_scale_s, normal_scale_t);
-                        p->setSpecularRepeat(specular_scale_s, specular_scale_t);
-
-                        LLMaterialMgr::getInstance()->put(object->getID(), te_num, *p);
-                    }
-                }
-                else
-                {
-
-                    F32 diffuse_scale_s = diffuse_scale_ratio.mV[s_axis]*object_scale.mV[s_axis];
-                    F32 diffuse_scale_t = diffuse_scale_ratio.mV[t_axis]*object_scale.mV[t_axis];
-
-                    F32 normal_scale_s = normal_scale_ratio.mV[s_axis]*object_scale.mV[s_axis];
-                    F32 normal_scale_t = normal_scale_ratio.mV[t_axis]*object_scale.mV[t_axis];
-
-                    F32 specular_scale_s = specular_scale_ratio.mV[s_axis]*object_scale.mV[s_axis];
-                    F32 specular_scale_t = specular_scale_ratio.mV[t_axis]*object_scale.mV[t_axis];
-
-                    object->setTEScale(te_num, diffuse_scale_s,diffuse_scale_t);
-
-                    LLTextureEntry* tep = object->getTE(te_num);
-
-                    if (tep && !tep->getMaterialParams().isNull())
-                    {
-                        LLMaterialPtr orig = tep->getMaterialParams();
-                        // <FS:Zi> switchable edit texture/materials panel
-                        // LLMaterialPtr p = gFloaterTools->getPanelFace()->createDefaultMaterial(orig);
-                        LLMaterialPtr p = gFloaterTools->createDefaultMaterial(orig);
-
-                        p->setNormalRepeat(normal_scale_s, normal_scale_t);
-                        p->setSpecularRepeat(specular_scale_s, specular_scale_t);
-
-                        LLMaterialMgr::getInstance()->put(object->getID(), te_num, *p);
-                    }
+                    LLMaterialMgr::getInstance()->put(object->getID(), te_num, *p);
+                    object->setTEMaterialParams(te_num, p);     // a next resize before the answer starts from these
                 }
 
                 if (tep->getGLTFMaterial())
@@ -3378,43 +3629,32 @@ void LLSelectMgr::adjustTexturesByScale(bool send_to_sim, bool stretch)
                         tep->setGLTFMaterialOverride(material);
                     }
 
-                    F32 scale_x = 1;
-                    F32 scale_y = 1;
-                    F32 offset_x = 0;
-                    F32 offset_y = 0;
-
                     if (te_num < selectNode->mGLTFScaleRatios.size())
                     {
+                        face.has_gltf = true;
                         for (U32 i = 0; i < LLGLTFMaterial::GLTF_TEXTURE_INFO_COUNT; ++i)
                         {
-                            LLVector3 scale_ratio = selectNode->mGLTFScaleRatios[te_num][i];
+                            LLGLTFMaterial::TextureTransform before;
+                            before.mScale = selectNode->mGLTFScales[te_num][i];
+                            before.mOffset = selectNode->mGLTFOffsets[te_num][i];
+                            before.mRotation = selectNode->mGLTFRotations[te_num][i];
 
-                            if (planar)
-                            {
-                                scale_x = scale_ratio.mV[s_axis] / object_scale.mV[s_axis];
-                                scale_y = scale_ratio.mV[t_axis] / object_scale.mV[t_axis];
-                            }
-                            else
-                            {
-                                scale_x = scale_ratio.mV[s_axis] * object_scale.mV[s_axis];
-                                scale_y = scale_ratio.mV[t_axis] * object_scale.mV[t_axis];
-                            }
-                            material->mTextureTransform[i].mScale.set(scale_x, scale_y);
+                            LLGLTFMaterial::TextureTransform after = before;
+                            after.mScale = at_size(selectNode->mGLTFScaleRatios[te_num][i], object_scale);
 
-                            LLVector2 scales = selectNode->mGLTFScales[te_num][i];
-                            LLVector2 offsets = selectNode->mGLTFOffsets[te_num][i];
-                            F64 int_part = 0;
-                            offset_x = (F32)modf((offsets[VX] + (scales[VX] - scale_x)) / 2, &int_part);
-                            if (offset_x < 0)
-                            {
-                                offset_x++;
-                            }
-                            offset_y = (F32)modf((offsets[VY] + (scales[VY] - scale_y)) / 2, &int_part);
-                            if (offset_y < 0)
-                            {
-                                offset_y++;
-                            }
-                            material->mTextureTransform[i].mOffset.set(offset_x, offset_y);
+                            // <RK> the middle of the face keeps its texture point, as with the old texture settings
+                            const F32 half_s = (before.mScale.mV[VX] - after.mScale.mV[VX]) * 0.5f;
+                            const F32 half_t = (before.mScale.mV[VY] - after.mScale.mV[VY]) * 0.5f;
+                            const F32 cos_rot = cosf(before.mRotation);
+                            const F32 sin_rot = sinf(before.mRotation);
+                            after.mOffset.set(fmodf(before.mOffset.mV[VX] + cos_rot * half_s + sin_rot * half_t, 1.f),
+                                              fmodf(before.mOffset.mV[VY] - sin_rot * half_s + cos_rot * half_t, 1.f));
+
+                            face.gltf[0][i] = before;
+                            face.gltf[1][i] = after;
+                            material->mTextureTransform[i].mScale = after.mScale;
+                            material->mTextureTransform[i].mOffset = after.mOffset;
+                            LLGLTFMaterial::keepDefaultInOverride(material->mTextureTransform[i], tep->getGLTFMaterial(), i, false);
                         }
                     }
                     else
@@ -3439,12 +3679,18 @@ void LLSelectMgr::adjustTexturesByScale(bool send_to_sim, bool stretch)
                     }
                 }
                 send = send_to_sim;
+                step.faces.push_back(face);
             }
         }
 
         if (send)
         {
             object->sendTEUpdate();
+        }
+
+        if (send_to_sim && !rk_same_size(step.scale[0], step.scale[1]))
+        {
+            rk_keep_resize_step(std::move(step));
         }
     }
 }
@@ -7314,9 +7560,12 @@ void LLSelectNode::saveGLTFMaterials(const uuid_vec_t& materials, const gltf_mat
 void LLSelectNode::saveTextureScaleRatios(LLRender::eTexIndex index_to_query)
 {
     mTextureScaleRatios.clear();
+    mNormalScaleRatios.clear();
+    mSpecularScaleRatios.clear();
     mGLTFScaleRatios.clear();
     mGLTFScales.clear();
     mGLTFOffsets.clear();
+    mGLTFRotations.clear();
 
     if (mObject.notNull())
     {
@@ -7324,10 +7573,6 @@ void LLSelectNode::saveTextureScaleRatios(LLRender::eTexIndex index_to_query)
 
         for (U8 i = 0; i < mObject->getNumTEs(); i++)
         {
-            F32 diffuse_s = 1.0f;
-            F32 diffuse_t = 1.0f;
-
-            LLVector3 v;
             const LLTextureEntry* tep = mObject->getTE(i);
             if (!tep)
                 continue;
@@ -7336,62 +7581,55 @@ void LLSelectNode::saveTextureScaleRatios(LLRender::eTexIndex index_to_query)
             U32 t_axis = VY;
             LLPrimitive::getTESTAxes(i, &s_axis, &t_axis);
 
+            const bool planar = tep->getTexGen() == LLTextureEntry::TEX_GEN_PLANAR;
+            // a value in terms of the size: unchanged by a resize that keeps the texture's size on the surface
+            auto ratio = [&](F32 s, F32 t)
+            {
+                LLVector3 v;
+                v.mV[s_axis] = planar ? s * scale.mV[s_axis] : s / scale.mV[s_axis];
+                v.mV[t_axis] = planar ? t * scale.mV[t_axis] : t / scale.mV[t_axis];
+                return v;
+            };
+
+            F32 diffuse_s = 1.0f;
+            F32 diffuse_t = 1.0f;
             tep->getScale(&diffuse_s,&diffuse_t);
+            mTextureScaleRatios.push_back(ratio(diffuse_s, diffuse_t));
 
-            if (tep->getTexGen() == LLTextureEntry::TEX_GEN_PLANAR)
-            {
-                v.mV[s_axis] = diffuse_s*scale.mV[s_axis];
-                v.mV[t_axis] = diffuse_t*scale.mV[t_axis];
-                mTextureScaleRatios.push_back(v);
-            }
-            else
-            {
-                v.mV[s_axis] = diffuse_s/scale.mV[s_axis];
-                v.mV[t_axis] = diffuse_t/scale.mV[t_axis];
-                mTextureScaleRatios.push_back(v);
-            }
+            // <RK> the normal and specular maps have repeats of their own
+            const LLMaterialPtr params = tep->getMaterialParams();
+            mNormalScaleRatios.push_back(params.notNull() ? ratio(params->getNormalRepeatX(), params->getNormalRepeatY())
+                                                          : ratio(diffuse_s, diffuse_t));
+            mSpecularScaleRatios.push_back(params.notNull() ? ratio(params->getSpecularRepeatX(), params->getSpecularRepeatY())
+                                                            : ratio(diffuse_s, diffuse_t));
 
-            LLGLTFMaterial* material = tep->getGLTFMaterialOverride();
-            LLVector3 material_v;
-            F32 scale_x = 1;
-            F32 scale_y = 1;
+            // <RK> what is seen: the base material with the override on it (the override alone says nothing about
+            // the values the base material brings)
+            const LLGLTFMaterial* material = tep->getGLTFRenderMaterial();
+            if (!material)
+            {
+                material = tep->getGLTFMaterialOverride();
+            }
             std::vector<LLVector3> material_v_vec;
             std::vector<LLVector2> material_scales_vec;
             std::vector<LLVector2> material_offset_vec;
-            for (U32 i = 0; i < LLGLTFMaterial::GLTF_TEXTURE_INFO_COUNT; ++i)
+            std::vector<F32> material_rotation_vec;
+            for (U32 j = 0; j < LLGLTFMaterial::GLTF_TEXTURE_INFO_COUNT; ++j)
             {
+                LLGLTFMaterial::TextureTransform transform;
                 if (material)
                 {
-                    LLGLTFMaterial::TextureTransform& transform = material->mTextureTransform[i];
-                    scale_x = transform.mScale[VX];
-                    scale_y = transform.mScale[VY];
-                    material_scales_vec.push_back(transform.mScale);
-                    material_offset_vec.push_back(transform.mOffset);
+                    transform = material->mTextureTransform[j];
                 }
-                else
-                {
-                    // Not having an override doesn't mean that there is no material
-                    scale_x = 1;
-                    scale_y = 1;
-                    material_scales_vec.emplace_back(scale_x, scale_y);
-                    material_offset_vec.emplace_back(0.f, 0.f);
-                }
-
-                if (tep->getTexGen() == LLTextureEntry::TEX_GEN_PLANAR)
-                {
-                    material_v.mV[s_axis] = scale_x * scale.mV[s_axis];
-                    material_v.mV[t_axis] = scale_y * scale.mV[t_axis];
-                }
-                else
-                {
-                    material_v.mV[s_axis] = scale_x / scale.mV[s_axis];
-                    material_v.mV[t_axis] = scale_y / scale.mV[t_axis];
-                }
-                material_v_vec.push_back(material_v);
+                material_scales_vec.push_back(transform.mScale);
+                material_offset_vec.push_back(transform.mOffset);
+                material_rotation_vec.push_back(transform.mRotation);
+                material_v_vec.push_back(ratio(transform.mScale.mV[VX], transform.mScale.mV[VY]));
             }
             mGLTFScaleRatios.push_back(material_v_vec);
             mGLTFScales.push_back(material_scales_vec);
             mGLTFOffsets.push_back(material_offset_vec);
+            mGLTFRotations.push_back(material_rotation_vec);
         }
     }
 }
@@ -7964,6 +8202,7 @@ void LLSelectMgr::undo()
 {
     bool select_linked_set = !gSavedSettings.getBOOL("EditLinkedParts");
     LLUUID group_id(gAgent.getGroupID());
+    rk_watch_resize_undo(getSelection(), false);     // <RK> texture values follow the size back
     sendListToRegions("Undo", packAgentAndSessionAndGroupID, packObjectID, logNoOp, &group_id, select_linked_set ? SEND_ONLY_ROOTS : SEND_CHILDREN_FIRST);
 }
 
@@ -7982,6 +8221,7 @@ void LLSelectMgr::redo()
 {
     bool select_linked_set = !gSavedSettings.getBOOL("EditLinkedParts");
     LLUUID group_id(gAgent.getGroupID());
+    rk_watch_resize_undo(getSelection(), true);     // <RK> texture values follow the size back
     sendListToRegions("Redo", packAgentAndSessionAndGroupID, packObjectID, logNoOp, &group_id, select_linked_set ? SEND_ONLY_ROOTS : SEND_CHILDREN_FIRST);
 }
 
@@ -9268,38 +9508,7 @@ void LLSelectMgr::showGLTFMaterial()
                 return false;
             }
 
-            const uuid_vec_t& saved_gltf_material_ids = objectp->getSavedGLTFMaterialIds();
-            const gltf_materials_vec_t& saved_gltf_override_materials = objectp->getSavedGLTFOverrideMaterials();
-
-            if (saved_gltf_material_ids.empty())
-            {
-                return false;
-            }
-
-            for (S32 te = 0; te < objectp->getNumTEs(); ++te)
-            {
-                if (te >= saved_gltf_material_ids.size())
-                {
-                    LL_WARNS("FS") << "TE index out of bounds for saved GLTF materials" << LL_ENDL;
-                    break;
-                }
-
-                // Restore gltf material
-                LLUUID asset_id = saved_gltf_material_ids[te];
-                LLGLTFMaterial* material = saved_gltf_override_materials[te];
-
-                // Update material locally
-                objectp->setRenderMaterialID(te, asset_id, false);
-                if (material)
-                {
-                    material = new LLGLTFMaterial(*material);
-                    objectp->setTEGLTFMaterialOverride(te, material);
-                }
-
-                // Do not enqueue update to server
-            }
-
-            objectp->clearSavedGLTFMaterials();
+            objectp->restoreGLTFMaterials();    // <RK/> shared with deselecting
             return true;
         }
     } setfunc;

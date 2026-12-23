@@ -1003,6 +1003,28 @@ void LLGLTFMaterial::convertTextureTransformToPBR(
     pbr_offset.set(rot_s + center_s + tex_offset_s, rot_t + center_t - tex_offset_t);
 }
 
+// <RK>
+void LLGLTFMaterial::keepDefaultInOverride(TextureTransform& transform, const LLGLTFMaterial* base, U32 texture_info, bool with_rotation)
+{
+    if (!base)
+    {
+        return;
+    }
+    const TextureTransform& base_transform = base->mTextureTransform[texture_info];
+    if (transform.mOffset == getDefaultTextureOffset() && base_transform.mOffset != getDefaultTextureOffset())
+    {
+        transform.mOffset.mV[VX] += FLT_EPSILON;
+    }
+    if (transform.mScale == getDefaultTextureScale() && base_transform.mScale != getDefaultTextureScale())
+    {
+        transform.mScale.mV[VX] += FLT_EPSILON;
+    }
+    if (with_rotation && transform.mRotation == getDefaultTextureRotation() && base_transform.mRotation != getDefaultTextureRotation())
+    {
+        transform.mRotation += FLT_EPSILON;
+    }
+}
+
 // Convert PBR transform values back to legacy TE transform values.
 // This is the reverse of convertTextureTransformToPBR.
 void LLGLTFMaterial::convertPBRTransformToTexture(

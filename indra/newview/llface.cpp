@@ -1313,14 +1313,6 @@ bool LLFace::calcAlignedPlanarGLTF(
     // Get the original GLTF transform for the specified channel
     const auto& orig_tt = orig_mat->mTextureTransform[gltf_info_index];
 
-    // Convert GLTF transform to legacy TE transform
-    F32 map_scaleS, map_scaleT, map_offsS, map_offsT, map_rot;
-    LLGLTFMaterial::convertPBRTransformToTexture(
-        orig_tt.mScale,
-        orig_tt.mOffset,
-        orig_tt.mRotation,
-        map_scaleS, map_scaleT, map_offsS, map_offsT, map_rot);
-
     // Calculate aligments
     LLVector3 orig_pos, this_pos;
     LLQuaternion orig_face_rot, this_face_rot;
@@ -1328,31 +1320,36 @@ bool LLFace::calcAlignedPlanarGLTF(
     align_to->getPlanarProjectedParams(&orig_face_rot, &orig_pos, &orig_proj_scale);
     getPlanarProjectedParams(&this_face_rot, &this_pos, &this_proj_scale);
 
-    // The rotation of "this face's" texture:
-    LLQuaternion orig_st_rot = LLQuaternion(map_rot, LLVector3::z_axis) * orig_face_rot;
-    LLQuaternion this_st_rot = orig_st_rot * ~this_face_rot;
-    F32 x_ang, y_ang, z_ang;
-    this_st_rot.getEulerAngles(&x_ang, &y_ang, &z_ang);
+    // <RK> Worked out on the material's own values: going through the old texture settings and back is only exact
+    // with the material turned by 0, 90, 180 or 270 degrees.
+    // The planar coordinates of the two faces relate as a - c = k * turn(theta) * (b - c) + d, with c = (0.5, 0.5)
+    // and turn() as in the shader (native/lib/gltf.glsl), which computes offset + turn(rotation) * (scale * uv) with v down.
+    LLQuaternion face_to_face = orig_face_rot * ~this_face_rot;
+    F32 x_ang, y_ang, theta;
+    face_to_face.getEulerAngles(&x_ang, &y_ang, &theta);
 
-    // Offset and scale of "this face's" texture:
-    LLVector3 centers_dist = (this_pos - orig_pos) * ~orig_st_rot;
-    LLVector3 st_scale(map_scaleS, map_scaleT, 1.f);
-    st_scale *= orig_proj_scale;
-    centers_dist.scaleVec(st_scale);
-    LLVector2 orig_st_offset(map_offsS, map_offsT);
+    const LLVector3 centers_dist = (this_pos - orig_pos) * ~orig_face_rot;
+    const F32 k = orig_proj_scale / this_proj_scale;
+    const F32 cos_sq = cosf(theta) * cosf(theta);
+    const F32 sin_sq = sinf(theta) * sinf(theta);
+    const LLVector2 orig_scale = orig_tt.mScale;
 
-    LLVector2 tex_res_st_offset = orig_st_offset + (LLVector2)centers_dist;
-    tex_res_st_offset.mV[VX] -= (S32)tex_res_st_offset.mV[VX];
-    tex_res_st_offset.mV[VY] -= (S32)tex_res_st_offset.mV[VY];
+    // exact for faces at right angles to each other on their plane; at other angles with unequal scales no
+    // transform without a shear fits, and this is the closest one, matching at the middle of the face
+    res_st_scale->set(k * (orig_scale.mV[VX] * cos_sq + orig_scale.mV[VY] * sin_sq),
+                      k * (orig_scale.mV[VX] * sin_sq + orig_scale.mV[VY] * cos_sq));
+    *res_st_rot = remainderf(orig_tt.mRotation - theta, F_TWO_PI);
 
-    st_scale /= this_proj_scale;
-
-    // Convert aligned legacy TE transform back to GLTF transform
-    LLGLTFMaterial::convertTextureTransformToPBR(
-        st_scale.mV[0], st_scale.mV[1],
-        tex_res_st_offset.mV[0], tex_res_st_offset.mV[1],
-        z_ang,
-        *res_st_scale, *res_st_offset, *res_st_rot);
+    auto turn = [](F32 angle, F32 x, F32 y)
+    {
+        return LLVector2(cosf(angle) * x + sinf(angle) * y, -sinf(angle) * x + cosf(angle) * y);
+    };
+    // the first face's texture point under the middle of this face
+    const F32 qx = 0.5f + centers_dist.mV[VX] * orig_proj_scale;
+    const F32 qy = 0.5f - centers_dist.mV[VY] * orig_proj_scale;
+    const LLVector2 there = turn(orig_tt.mRotation, qx * orig_scale.mV[VX], qy * orig_scale.mV[VY]) + orig_tt.mOffset;
+    const LLVector2 here = turn(*res_st_rot, 0.5f * res_st_scale->mV[VX], 0.5f * res_st_scale->mV[VY]);
+    res_st_offset->set(fmodf(there.mV[VX] - here.mV[VX], 1.f), fmodf(there.mV[VY] - here.mV[VY], 1.f));
 
     return true;
 }

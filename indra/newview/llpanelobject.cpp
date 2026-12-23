@@ -2224,10 +2224,8 @@ void LLPanelObject::sendScale(bool btn_down)
         // check to see if we aren't scaling the textures
         // (in which case the tex coord's need to be recomputed)
         bool dont_stretch_textures = !LLManipScale::getStretchTextures();
-        if (dont_stretch_textures)
-        {
-            LLSelectMgr::getInstance()->saveSelectedObjectTransform(SELECT_ACTION_TYPE_SCALE);
-        }
+        // <RK> always: planar faces are adjusted with stretching on, and undo needs the size before the change
+        LLSelectMgr::getInstance()->saveSelectedObjectTransform(SELECT_ACTION_TYPE_SCALE);
 
         mObject->setScale(newscale, true);
 

@@ -230,6 +230,10 @@ public:
                                              F32& tex_scale_s, F32& tex_scale_t,
                                              F32& tex_offset_s, F32& tex_offset_t,
                                              F32& tex_rotation);
+
+    // <RK> An override keeps a transform value only when it differs from the default. Where the base material
+    // has a value of its own and the wanted one is the default, this nudges it so that it is kept.
+    static void keepDefaultInOverride(TextureTransform& transform, const LLGLTFMaterial* base, U32 texture_info, bool with_rotation);
 protected:
     static LLVector2 vec2FromJson(const std::map<std::string, tinygltf::Value>& object, const char* key, const LLVector2& default_value);
     static F32 floatFromJson(const std::map<std::string, tinygltf::Value>& object, const char* key, const F32 default_value);

@@ -1125,12 +1125,18 @@ void FSPanelFace::onVisibilityChange(bool new_visibility)
 
     // Since we allow both PBR and BP textures to be applied at the same time,
     // we need to keep FSShowSelectedInBlinnPhong in sync in case we open or close the texture panel.
-    static LLCachedControl<bool> showSelectedinBP(gSavedSettings, "FSShowSelectedInBlinnPhong");
-    bool should_hide_gltf = new_visibility && !showSelectedinBP && getCurrentMaterialType() == MATMEDIA_MATERIAL;
+    const bool should_hide_gltf = new_visibility && getCurrentMaterialType() == MATMEDIA_MATERIAL;
     gSavedSettings.setBOOL("FSShowSelectedInBlinnPhong", should_hide_gltf);
     if (should_hide_gltf)
     {
         LLSelectMgr::getInstance()->hideGLTFMaterial();
+    }
+    else
+    {
+        if (LLSelectMgr::instanceExists())
+        {
+            LLSelectMgr::getInstance()->showGLTFMaterial();     // <RK/> also with the selection still there (another Build tab)
+        }
     }
 }
 
@@ -1455,25 +1461,34 @@ struct FSPanelFaceSetAlignedTEFunctor : public LLSelectedTEFunctor
             }
 
             // Also align GLTF material if any
-            S32 gltf_info_index = 0; // base texture
-            LLVector2 gltf_offset, gltf_scale;
-            F32 gltf_rot;
-            if (facep->calcAlignedPlanarGLTF(mCenterFace, &gltf_offset, &gltf_scale, &gltf_rot, gltf_info_index))
+            // <RK> all the maps of the material, not only the base colour
+            const LLTextureEntry* tep = object->getTE(te);
+            LLGLTFMaterial new_override;
+            if (tep && tep->getGLTFMaterialOverride())
             {
-                LLGLTFMaterial new_override;
-                const LLTextureEntry* tep = object->getTE(te);
-                if (tep && tep->getGLTFMaterialOverride())
+                new_override = *tep->getGLTFMaterialOverride();
+            }
+
+            bool aligned_gltf = false;
+            for (U32 info = 0; info < LLGLTFMaterial::GLTF_TEXTURE_INFO_COUNT; ++info)
+            {
+                LLVector2 gltf_offset, gltf_scale;
+                F32 gltf_rot;
+                if (tep && facep->calcAlignedPlanarGLTF(mCenterFace, &gltf_offset, &gltf_scale, &gltf_rot, info))
                 {
-                    new_override = *tep->getGLTFMaterialOverride();
+                    LLGLTFMaterial::TextureTransform& transform = new_override.mTextureTransform[info];
+                    transform.mOffset.set(gltf_offset.mV[0], gltf_offset.mV[1]);
+                    transform.mScale.set(gltf_scale.mV[0], gltf_scale.mV[1]);
+                    transform.mRotation = gltf_rot;
+                    LLGLTFMaterial::keepDefaultInOverride(transform, tep->getGLTFMaterial(), info, true);
+                    aligned_gltf = true;
                 }
-
-                LLGLTFMaterial::TextureTransform& transform = new_override.mTextureTransform[gltf_info_index];
-                transform.mOffset.set(gltf_offset.mV[0], gltf_offset.mV[1]);
-                transform.mScale.set(gltf_scale.mV[0], gltf_scale.mV[1]);
-                transform.mRotation = gltf_rot;
-
+            }
+            if (aligned_gltf)
+            {
                 LLGLTFMaterialList::queueModify(object, te, &new_override);
             }
+            // </RK>
         }
         if (!set_aligned)
         {
@@ -2557,7 +2572,8 @@ void FSPanelFace::updateUIGLTF(LLViewerObject* objectp, bool& has_pbr_material, 
     const bool saveable = LLMaterialEditor::canSaveObjectsMaterial() && !has_faces_without_pbr;
 
     mMaterialCtrlPBR->setEnabled(settable);
-    mMaterialCtrlPBR->setTentative(!func.mIdenticalMaterial);
+    // <RK/> (LL-4223) faces with a material and faces without one differ too: they are not compared above
+    mMaterialCtrlPBR->setTentative(!func.mIdenticalMaterial || (has_pbr_material && has_faces_without_pbr));
     mMaterialCtrlPBR->setImageAssetID(func.mMaterialId);
     LL_DEBUGS("ENABLEDISABLETOOLS") << "mMaterialCtrlPBR " << settable << LL_ENDL;
 

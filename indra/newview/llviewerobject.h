@@ -218,6 +218,7 @@ public:
     void saveGLTFMaterials();
     void updateSavedGLTFMaterial(S32 te);
     void clearSavedGLTFMaterials();
+    void restoreGLTFMaterials();    // <RK/> puts back what saveGLTFMaterials kept
     // </FS>
 
     virtual bool    isHUDAttachment() const { return false; }

@@ -840,6 +840,7 @@ void LLViewerObject::setSelected(bool sel)
     if (!sel)
     {
         setAllTESelected(false);
+        restoreGLTFMaterials();     // <RK/> hidden while its textures were edited: editing is over
     }
 }
 
@@ -6030,6 +6031,13 @@ S32 LLViewerObject::setTEGLTFMaterialOverride(U8 te, LLGLTFMaterial* override_ma
     LL_PROFILE_ZONE_SCOPED;
     S32 retval = TEM_CHANGE_NONE;
 
+    // <RK> the same for an override (hidden faces have no base material, so it does not get applied below)
+    if (te < mSavedGLTFOverrideMaterials.size())
+    {
+        mSavedGLTFOverrideMaterials[te] = override_mat ? new LLGLTFMaterial(*override_mat) : nullptr;
+    }
+    // </RK>
+
     LLTextureEntry* tep = getTE(te);
     if (!tep)
     { // this could happen if the object is not fully formed yet
@@ -8132,6 +8140,39 @@ void LLViewerObject::clearSavedGLTFMaterials()
     mSavedGLTFMaterialIds.clear();
     mSavedGLTFOverrideMaterials.clear();
 }
+
+// <RK> Local only: the simulator never heard that they were hidden.
+void LLViewerObject::restoreGLTFMaterials()
+{
+    if (mSavedGLTFMaterialIds.empty())
+    {
+        return;
+    }
+    // copies, as applying a material writes to the saved entries
+    const uuid_vec_t ids = mSavedGLTFMaterialIds;
+    const gltf_materials_vec_t overrides = mSavedGLTFOverrideMaterials;
+    clearSavedGLTFMaterials();
+    if (isDead())
+    {
+        return;
+    }
+
+    const S32 count = llmin((S32)getNumTEs(), (S32)ids.size());
+    for (S32 te = 0; te < count; ++te)
+    {
+        setRenderMaterialID(te, ids[te], false);
+        if (te < (S32)overrides.size() && overrides[te].notNull())
+        {
+            setTEGLTFMaterialOverride(te, new LLGLTFMaterial(*overrides[te]));
+        }
+    }
+    if (mDrawable.notNull())
+    {
+        markForUpdate();
+        faceMappingChanged();
+    }
+}
+// </RK>
 // </FS>
 
 void LLViewerObject::setRenderMaterialIDs(const LLRenderMaterialParams* material_params, bool local_origin)
@@ -8143,6 +8184,12 @@ void LLViewerObject::setRenderMaterialIDs(const LLRenderMaterialParams* material
             const LLUUID& id = material_params ? material_params->getMaterial(te) : LLUUID::null;
             // We know material_params has updated or been created, because
             // extra params are checked for equality on unpacking.
+            // <RK> a change that arrives while the materials are hidden is what gets put back
+            if (te < (S32)mSavedGLTFMaterialIds.size())
+            {
+                mSavedGLTFMaterialIds[te] = id;
+            }
+            // </RK>
             setRenderMaterialID(te, id, false, false);
         }
     }

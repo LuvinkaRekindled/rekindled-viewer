@@ -262,6 +262,10 @@ public:
     std::vector< std::vector<LLVector3> >  mGLTFScaleRatios;
     std::vector< std::vector<LLVector2> >  mGLTFScales;
     std::vector< std::vector<LLVector2> >  mGLTFOffsets;
+    // <RK> the normal and specular maps' own ratios, and the material's turns
+    std::vector<LLVector3>  mNormalScaleRatios;
+    std::vector<LLVector3>  mSpecularScaleRatios;
+    std::vector< std::vector<F32> >  mGLTFRotations;
     std::vector<LLVector3>  mSilhouetteVertices;    // array of vertices to render silhouette of object
     std::vector<LLVector3>  mSilhouetteNormals; // array of normals to render silhouette of object
     bool                    mSilhouetteExists;  // need to generate silhouette?

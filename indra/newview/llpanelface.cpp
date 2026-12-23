@@ -899,25 +899,34 @@ struct LLPanelFaceSetAlignedTEFunctor : public LLSelectedTEFunctor
             }
 
             // Also align GLTF material if any
-            S32 gltf_info_index = 0; // base texture
-            LLVector2 gltf_offset, gltf_scale;
-            F32 gltf_rot;
-            if (facep->calcAlignedPlanarGLTF(mCenterFace, &gltf_offset, &gltf_scale, &gltf_rot, gltf_info_index))
+            // <RK> all the maps of the material, not only the base colour
+            const LLTextureEntry* tep = object->getTE(te);
+            LLGLTFMaterial new_override;
+            if (tep && tep->getGLTFMaterialOverride())
             {
-                LLGLTFMaterial new_override;
-                const LLTextureEntry* tep = object->getTE(te);
-                if (tep && tep->getGLTFMaterialOverride())
+                new_override = *tep->getGLTFMaterialOverride();
+            }
+
+            bool aligned_gltf = false;
+            for (U32 info = 0; info < LLGLTFMaterial::GLTF_TEXTURE_INFO_COUNT; ++info)
+            {
+                LLVector2 gltf_offset, gltf_scale;
+                F32 gltf_rot;
+                if (tep && facep->calcAlignedPlanarGLTF(mCenterFace, &gltf_offset, &gltf_scale, &gltf_rot, info))
                 {
-                    new_override = *tep->getGLTFMaterialOverride();
+                    LLGLTFMaterial::TextureTransform& transform = new_override.mTextureTransform[info];
+                    transform.mOffset.set(gltf_offset.mV[0], gltf_offset.mV[1]);
+                    transform.mScale.set(gltf_scale.mV[0], gltf_scale.mV[1]);
+                    transform.mRotation = gltf_rot;
+                    LLGLTFMaterial::keepDefaultInOverride(transform, tep->getGLTFMaterial(), info, true);
+                    aligned_gltf = true;
                 }
-
-                LLGLTFMaterial::TextureTransform& transform = new_override.mTextureTransform[gltf_info_index];
-                transform.mOffset.set(gltf_offset.mV[0], gltf_offset.mV[1]);
-                transform.mScale.set(gltf_scale.mV[0], gltf_scale.mV[1]);
-                transform.mRotation = gltf_rot;
-
+            }
+            if (aligned_gltf)
+            {
                 LLGLTFMaterialList::queueModify(object, te, &new_override);
             }
+            // </RK>
         }
         if (!set_aligned)
         {
