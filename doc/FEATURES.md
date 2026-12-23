@@ -7,6 +7,7 @@ Rekindled is Firestorm with a new engine underneath and a number of additions. T
 - [Accessibility](#accessibility)
 - [Building](#building)
 - [Everyday use](#everyday-use)
+- [Web media](#web-media)
 - [Linux and keyboard input](#linux-and-keyboard-input)
 - [Other fixes](#other-fixes)
 - [Left out](#left-out)
@@ -87,13 +88,19 @@ If you have saved key bindings of your own, give new keys their bindings in Pref
 
 ## Everyday use
 
-- Web media, on prims and in viewer windows, runs at up to 120 frames a second.
 - Two viewers can share one cache folder.
 - No requests to Firestorm's servers: client tags, agent lists, grid list updates and the grid status query are switched off.
 
+## Web media
+
+- Web media, on prims and in viewer windows, runs at up to 120 frames a second.
+- No web browsers are started in the background at login: the destinations, search and marketplace pages start when you open them.
+- Each web browser runs with fewer helper processes, which saves some memory.
+- On Linux, the media volume slider works, and typing into web pages and emulators gives the right keys.
+
 ## Linux and keyboard input
 
-- **Linux:** file and folder dialogs through kdialog or zenity, which no longer freeze the viewer ([FIRE-36898](https://jira.firestormviewer.org/browse/FIRE-36898)); Japanese, Chinese and Korean fonts found ([FIRE-31673](https://jira.firestormviewer.org/browse/FIRE-31673)); keypad numbers with NumLock on ([FIRE-36450](https://jira.firestormviewer.org/browse/FIRE-36450)); a working volume slider for web media.
+- **Linux:** file and folder dialogs through kdialog or zenity, which no longer freeze the viewer ([FIRE-36898](https://jira.firestormviewer.org/browse/FIRE-36898)); Japanese, Chinese and Korean fonts found ([FIRE-31673](https://jira.firestormviewer.org/browse/FIRE-31673)); keypad numbers with NumLock on ([FIRE-36450](https://jira.firestormviewer.org/browse/FIRE-36450)).
 - **Windows input methods:** no lost or doubled text ([FIRE-34003](https://jira.firestormviewer.org/browse/FIRE-34003), [FIRE-36638](https://jira.firestormviewer.org/browse/FIRE-36638), [FIRE-37031](https://jira.firestormviewer.org/browse/FIRE-37031)), and the avatar can be moved while one is switched on ([FIRE-32658](https://jira.firestormviewer.org/browse/FIRE-32658), [FIRE-32743](https://jira.firestormviewer.org/browse/FIRE-32743)).
 
 ## Other fixes
