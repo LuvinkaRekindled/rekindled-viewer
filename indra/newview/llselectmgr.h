@@ -39,6 +39,8 @@
 #include "llquaternion.h"
 #include "llcoord.h"
 #include "llframetimer.h"
+#include "llvertexbuffer.h"   // <RK> the kept outline draws
+#include <list>
 #include "llbbox.h"
 #include "llpermissions.h"
 #include "llcontrol.h"
@@ -269,6 +271,26 @@ public:
     std::vector<LLVector3>  mSilhouetteVertices;    // array of vertices to render silhouette of object
     std::vector<LLVector3>  mSilhouetteNormals; // array of normals to render silhouette of object
     bool                    mSilhouetteExists;  // need to generate silhouette?
+
+    // <RK> The outline's draws, kept in vertex buffers while nothing they were made from changes (renderOneSilhouette).
+    struct OutlineDraws
+    {
+        std::list<LLVertexBufferData> mHidden;  // the lines that show through what is in front
+        std::list<LLVertexBufferData> mEdge;    // the soft edge
+        LLColor4    mColor;
+        F32         mThickness = -1.f;          // below 0: the vertices are new
+        F32         mAlpha = 0.f;
+        F32         mUScale = 0.f;
+        F32         mVScale = 0.f;
+        bool        mWithHidden = false;
+        void clear()
+        {
+            mHidden.clear();
+            mEdge.clear();
+            mThickness = -1.f;
+        }
+    };
+    OutlineDraws    mOutline;
     S32             mSelectedGLTFNode = -1;
     S32             mSelectedGLTFPrimitive = -1;
 

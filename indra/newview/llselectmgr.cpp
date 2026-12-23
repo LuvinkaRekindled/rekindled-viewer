@@ -7190,6 +7190,9 @@ void LLSelectMgr::renderSilhouettes(bool for_hud)
         }
 
         LLUUID focus_item_id = LLViewerMediaFocus::getInstance()->getFocusedObjectID();
+        // <RK/> (LL-5787) a clicked media face is selected so that it can take the keyboard; outside building its outline
+        // must not cover the picture
+        const bool building = gFloaterTools && gFloaterTools->getVisible();
         // <FS:Ansariel> Improve selection silhouette rendering speed by Drake Arconis
         //for (S32 pass = 0; pass < 2; pass++)
         {
@@ -7209,6 +7212,12 @@ void LLSelectMgr::renderSilhouettes(bool for_hud)
                     && objectp->mDrawable->getVOVolume()
                     && objectp->mDrawable->getVOVolume()->isMesh())
                 {
+                    // <RK/> (LL-5787) a mesh's outline is a wireframe of its faces, right across the media in use
+                    if (objectp->getID() == focus_item_id && !building)
+                    {
+                        continue;
+                    }
+
                     LLColor4 hlColor = objectp->isRootEdit() ? sParentColor : sChildColor;
                     if (objectp->getID() == inspect_item_id)
                     {
@@ -7228,7 +7237,13 @@ void LLSelectMgr::renderSilhouettes(bool for_hud)
                     }
                     if (objectp->getID() == focus_item_id)
                     {
+                        // <RK> (LL-5787) outside building the ring marks the media in use, without the lines of the far
+                        // side showing through its picture
+                        const bool old_hidden = LLSelectMgr::sRenderHiddenSelections;
+                        LLSelectMgr::sRenderHiddenSelections = old_hidden && building;
                         node->renderOneSilhouette(gFocusMgr.getFocusColor());
+                        LLSelectMgr::sRenderHiddenSelections = old_hidden;
+                        // </RK>
                     }
                     else if (objectp->getID() == inspect_item_id)
                     {
@@ -7308,6 +7323,8 @@ void LLSelectMgr::generateSilhouette(LLSelectNode* nodep, const LLVector3& view_
 
     if (objectp && objectp->getPCode() == LL_PCODE_VOLUME)
     {
+        RK_CPU_ZONE("selection: prim outline rebuild");
+        nodep->mOutline.clear();    // <RK> drawn from the new vertices
         ((LLVOVolume*)objectp)->generateSilhouette(nodep, view_point);
     }
 }
@@ -7764,6 +7781,7 @@ void LLSelectNode::renderOneSilhouette(const LLColor4 &color)
         return;
     }
 
+    RK_CPU_ZONE("selection: prim outline draw");
 
     RKShaderProgram* shader = RKShaderProgram::sCurBoundShaderPtr;
 
@@ -7806,39 +7824,35 @@ void LLSelectNode::renderOneSilhouette(const LLColor4 &color)
         }
         F32 animationTime = (F32)LLFrameTimer::getElapsedSeconds();
 
-        F32 u_coord = fmod(animationTime * LLSelectMgr::sHighlightUAnim, 1.f);
-        F32 v_coord = 1.f - fmod(animationTime * LLSelectMgr::sHighlightVAnim, 1.f);
-        F32 u_divisor = 1.f / ((F32)(mSilhouetteVertices.size() - 1));
+        // <RK> The vertices are made with the pattern at rest; its scrolling is a shift of the texture coordinates.
+        const F32 u_scroll = fmod(animationTime * LLSelectMgr::sHighlightUAnim, 1.f);
+        const F32 v_scroll = 1.f - fmod(animationTime * LLSelectMgr::sHighlightVAnim, 1.f);
+        const bool with_hidden = LLSelectMgr::sRenderHiddenSelections; // && gFloaterTools && gFloaterTools->getVisible())
+        const F32 u_divisor = 1.f / ((F32)(mSilhouetteVertices.size() - 1));
 
-        if (LLSelectMgr::sRenderHiddenSelections) // && gFloaterTools && gFloaterTools->getVisible())
+        auto emit_hidden_lines = [&]()
         {
-            gRender.flush();
-            gRender.blendFunc(LLRender::BF_SOURCE_COLOR, LLRender::BF_ONE);
-
-            RKRenderState::DepthScope gls_depth(true, false, RKRenderState::CompareOp::GreaterEqual);
-            gRender.flush();
+            F32 u_coord = 0.f;
             gRender.begin(LLRender::LINES);
-            {
-                gRender.color4f(color.mV[VRED], color.mV[VGREEN], color.mV[VBLUE], 0.4f);
+            gRender.color4f(color.mV[VRED], color.mV[VGREEN], color.mV[VBLUE], 0.4f);
 
-                for(S32 i = 0; i < mSilhouetteVertices.size(); i += 2)
-                {
-                    u_coord += u_divisor * LLSelectMgr::sHighlightUScale;
-                    gRender.texCoord2f( u_coord, v_coord );
-                    gRender.vertex3fv( mSilhouetteVertices[i].mV);
-                    u_coord += u_divisor * LLSelectMgr::sHighlightUScale;
-                    gRender.texCoord2f( u_coord, v_coord );
-                    gRender.vertex3fv(mSilhouetteVertices[i+1].mV);
-                }
+            for(S32 i = 0; i < mSilhouetteVertices.size(); i += 2)
+            {
+                u_coord += u_divisor * LLSelectMgr::sHighlightUScale;
+                gRender.texCoord2f( u_coord, 0.f );
+                gRender.vertex3fv( mSilhouetteVertices[i].mV);
+                u_coord += u_divisor * LLSelectMgr::sHighlightUScale;
+                gRender.texCoord2f( u_coord, 0.f );
+                gRender.vertex3fv(mSilhouetteVertices[i+1].mV);
             }
             gRender.end();
-            u_coord = fmod(animationTime * LLSelectMgr::sHighlightUAnim, 1.f);
-        }
+            gRender.flush();
+        };
 
-        gRender.flush();
-        gRender.setSceneBlendType(LLRender::BT_ALPHA);
-        gRender.begin(LLRender::TRIANGLES);
+        auto emit_edge = [&](F32 thickness)
         {
+            F32 u_coord = 0.f;
+            gRender.begin(LLRender::TRIANGLES);
             for(S32 i = 0; i < mSilhouetteVertices.size(); i+=2)
             {
                 if (!mSilhouetteNormals[i].isFinite() ||
@@ -7849,19 +7863,19 @@ void LLSelectNode::renderOneSilhouette(const LLColor4 &color)
 
                 LLVector3 v[4];
                 LLVector2 tc[4];
-                v[0] = mSilhouetteVertices[i] + (mSilhouetteNormals[i] * silhouette_thickness);
-                tc[0].set(u_coord, v_coord + LLSelectMgr::sHighlightVScale);
+                v[0] = mSilhouetteVertices[i] + (mSilhouetteNormals[i] * thickness);
+                tc[0].set(u_coord, LLSelectMgr::sHighlightVScale);
 
                 v[1] = mSilhouetteVertices[i];
-                tc[1].set(u_coord, v_coord);
+                tc[1].set(u_coord, 0.f);
 
                 u_coord += u_divisor * LLSelectMgr::sHighlightUScale;
 
-                v[2] = mSilhouetteVertices[i+1] + (mSilhouetteNormals[i+1] * silhouette_thickness);
-                tc[2].set(u_coord, v_coord + LLSelectMgr::sHighlightVScale);
+                v[2] = mSilhouetteVertices[i+1] + (mSilhouetteNormals[i+1] * thickness);
+                tc[2].set(u_coord, LLSelectMgr::sHighlightVScale);
 
                 v[3] = mSilhouetteVertices[i+1];
-                tc[3].set(u_coord,v_coord);
+                tc[3].set(u_coord, 0.f);
 
                 gRender.color4f(color.mV[VRED], color.mV[VGREEN], color.mV[VBLUE], 0.0f); //LLSelectMgr::sHighlightAlpha);
                 gRender.texCoord2fv(tc[0].mV);
@@ -7884,9 +7898,74 @@ void LLSelectNode::renderOneSilhouette(const LLColor4 &color)
                 gRender.texCoord2fv( tc[3].mV );
                 gRender.vertex3fv( v[3].mV );
             }
+            gRender.end();
+            gRender.flush();
+        };
+
+        // <RK> Kept draws are used while what they were made from stays: the vertices, the colour, the settings, and
+        // the width to within 4 % (it follows the camera's distance). An outline that just changed is drawn the plain
+        // way and goes into buffers only when it has held for a frame, so one that changes every frame makes none.
+        const bool changed = mOutline.mThickness < 0.f
+            || fabsf(silhouette_thickness - mOutline.mThickness) > 0.04f * mOutline.mThickness
+            || mOutline.mColor != color
+            || mOutline.mAlpha != LLSelectMgr::sHighlightAlpha
+            || mOutline.mUScale != LLSelectMgr::sHighlightUScale
+            || mOutline.mVScale != LLSelectMgr::sHighlightVScale
+            || mOutline.mWithHidden != with_hidden;
+        if (changed)
+        {
+            mOutline.clear();
+            mOutline.mThickness = silhouette_thickness;
+            mOutline.mColor = color;
+            mOutline.mAlpha = LLSelectMgr::sHighlightAlpha;
+            mOutline.mUScale = LLSelectMgr::sHighlightUScale;
+            mOutline.mVScale = LLSelectMgr::sHighlightVScale;
+            mOutline.mWithHidden = with_hidden;
         }
-        gRender.end();
+        // (only the UI program's draws can be recorded)
+        const bool keep = !changed && RKShaderProgram::sCurBoundShaderPtr == &gUIProgram;
+
+        auto draw = [&](std::list<LLVertexBufferData>& kept, auto&& emit)
+        {
+            if (!keep)
+            {
+                emit();
+                return;
+            }
+            if (kept.empty())
+            {
+                gRender.beginList(&kept);   // draws as it records
+                emit();
+                gRender.endList();
+                return;
+            }
+            gRender.syncMatrices();
+            for (LLVertexBufferData& data : kept)
+            {
+                data.mVB->setBuffer();
+                data.mVB->drawArrays(data.mMode, 0, data.mCount);
+            }
+            LLVertexBuffer::unbind();
+        };
+
         gRender.flush();
+        RKRenderMatrix::push(RKRenderMatrix::Kind::Texture0);
+        RKRenderMatrix::translate(RKRenderMatrix::Kind::Texture0, u_scroll, v_scroll, 0.f);
+
+        if (with_hidden)
+        {
+            gRender.blendFunc(LLRender::BF_SOURCE_COLOR, LLRender::BF_ONE);
+
+            RKRenderState::DepthScope gls_depth(true, false, RKRenderState::CompareOp::GreaterEqual);
+            gRender.flush();
+            draw(mOutline.mHidden, emit_hidden_lines);
+        }
+
+        gRender.flush();
+        gRender.setSceneBlendType(LLRender::BT_ALPHA);
+        draw(mOutline.mEdge, [&]() { emit_edge(mOutline.mThickness); });
+
+        RKRenderMatrix::pop(RKRenderMatrix::Kind::Texture0);
     }
     RKRenderMatrix::pop(RKRenderMatrix::Kind::Modelview);
     gRender.popUIMatrix();
