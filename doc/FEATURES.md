@@ -35,7 +35,8 @@ Firestorm does most of the work of each frame on one thread. Rekindled spreads m
 - **Reversed depth**, for more depth precision in the distance.
 - **Crowds:** rigged meshes that come out identical share one copy, rigged draws are merged, and hidden or far avatars update less often.
 - **See-through surfaces** only look at the lamps near each pixel.
-- **Textures:** optional BC7 compression to save video memory, and a disk cache of decoded textures so places you revisit load faster.
+- **Textures:** optional BC7 compression to save video memory. It is filtered to guard against degradation: each texture is checked against its original, and one that would visibly suffer is left uncompressed.
+- **Faster revisits:** decoded textures are cached on disk, so places you go back to load faster.
 - **Texture animation** is worked out on the graphics card, and so are most particles.
 - **Ray tracing** (optional, off by default, needs ray tracing hardware): sun shadows with soft edges, reflections and water.
 - **Upscaling:** AMD FidelityFX FSR 3.1 (experimental). It runs on any supported card and works best on a dedicated one.
