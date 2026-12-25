@@ -2722,6 +2722,39 @@
        </menu_item_call>
        <menu_item_separator/>
        <menu_item_call
+             label="Rekindled Homepage"
+             name="Rekindled Homepage">
+             <menu_item_call.on_click
+             function="PromptShowURL"
+             name="rekindled_homepage_url"
+             parameter="WebLaunchExternalTarget,https://sl-op.com/rekindled" />
+       </menu_item_call>
+       <menu_item_call
+             label="Rekindled GitHub"
+             name="Rekindled GitHub">
+             <menu_item_call.on_click
+             function="PromptShowURL"
+             name="rekindled_github_url"
+             parameter="WebLaunchExternalTarget,https://github.com/LuvinkaRekindled/rekindled-viewer" />
+       </menu_item_call>
+       <menu_item_call
+             label="Rekindled Donations"
+             name="Rekindled Donations">
+             <menu_item_call.on_click
+             function="PromptShowURL"
+             name="rekindled_donations_url"
+             parameter="WebLaunchExternalTarget,secondlife:///app/agent/6d9f8eaa-ee1c-4761-98fe-e0f0a38f09e4/pay" />
+       </menu_item_call>
+       <menu_item_call
+             label="Rekindled Patreon"
+             name="Rekindled Patreon">
+             <menu_item_call.on_click
+             function="PromptShowURL"
+             name="rekindled_patreon_url"
+             parameter="WebLaunchExternalTarget,https://patreon.com/Luvinka" />
+       </menu_item_call>
+       <menu_item_separator/>
+       <menu_item_call
              label="Message of the day"
              name="Firestorm MoTD">
              <menu_item_call.on_click
@@ -2768,17 +2801,6 @@
         </menu_item_call>
 	   
         <menu_item_call
-         label="Join Firestorm Support Group"
-         name="firestorm_support_group">
-            <menu_item_call.on_click
-             function="Advanced.WebBrowserTest"
-             parameter="https://wiki.firestormviewer.org/firestorm_support_groups_join" />
-            <menu_item_call.on_visible
-             function="GridCheck"
-             parameter="secondlife" />
-        </menu_item_call>
-
-        <menu_item_call
          label="Firestorm Classes Schedule"
          name="Firestorm Classes Schedule">
              <menu_item_call.on_click
@@ -2815,6 +2837,17 @@
              name="script_library_url"
              parameter="WebLaunchExternalTarget,https://support.secondlife.com/" />
         </menu_item_call>-->
+        <menu_item_call
+         label="Join Rekindled Group"
+         name="rekindled_group">
+            <menu_item_call.on_click
+             function="PromptShowURL"
+             name="rekindled_group_url"
+             parameter="WebLaunchExternalTarget,secondlife:///app/group/56ed8c21-f3f0-ef00-fac3-b6e3783f67a7/about" />
+            <menu_item_call.on_visible
+             function="GridCheck"
+             parameter="secondlife" />
+        </menu_item_call>
         <menu_item_separator name="grid_help_seperator"/>
         <menu_item_call
          label="[CURRENT_GRID] Help"

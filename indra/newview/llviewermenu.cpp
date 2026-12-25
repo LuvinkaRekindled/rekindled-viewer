@@ -120,6 +120,7 @@
 #include "lltoolpie.h"
 #include "lltoolselectland.h"
 #include "lltrans.h"
+#include "llurlaction.h"    // <RK> PromptShowURL runs secondlife: links in the viewer
 #include "llviewerdisplay.h" //for gWindowResized
 #include "llviewergenericmessage.h"
 #include "llviewerhelp.h"
@@ -8938,6 +8939,14 @@ class LLPromptShowURL : public view_listener_t
         {
             std::string alert = param.substr(0, offset);
             std::string url = param.substr(offset+1);
+
+            // <RK> a secondlife: link (the Rekindled Donations pay link) is the viewer's own to run; the browser choice below would hand it to the system
+            if (url.rfind("secondlife:", 0) == 0)
+            {
+                LLUrlAction::clickAction(url, true);
+                return true;
+            }
+            // </RK>
 
             if (LLWeb::useExternalBrowser(url))
             {
