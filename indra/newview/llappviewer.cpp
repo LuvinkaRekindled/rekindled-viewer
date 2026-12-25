@@ -6541,7 +6541,10 @@ void LLAppViewer::idle()
         LL_RECORD_BLOCK_TIME(FTM_AGENT_POSITION);
         { RK_CPU_ZONE("idle: gestures"); LLGestureMgr::instance().update(); }
 
-        { RK_CPU_ZONE("idle: updateAgentPosition"); gAgent.updateAgentPosition(gFrameDTClamped, yaw, current_mouse.mX, current_mouse.mY); }
+        // <RK> turning and pitching by keys step by the simulation clock's delta, as animations do (LLFrameTimer), not by the raw one: under vsync the frames come in short and long pairs while the picture
+        // is shown at an even rate, so a raw step turned by uneven amounts
+        const F32 turn_dt = llclamp(LLFrameTimer::getFrameDeltaTimeF32(), 1.f / MAX_FRAME_RATE, 1.f / MIN_FRAME_RATE);
+        { RK_CPU_ZONE("idle: updateAgentPosition"); gAgent.updateAgentPosition(turn_dt, yaw, current_mouse.mX, current_mouse.mY); }
     }
 
     {
