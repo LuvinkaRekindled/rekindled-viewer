@@ -8061,6 +8061,16 @@ void LLViewerObject::setRenderMaterialID(S32 te_in, const LLUUID& id, bool updat
         {
             param_block->setMaterial(te, id);
         }
+
+        // <RK> Local Mesh: a block made above is not "in use" until the simulator's reply marks it, and a Local Mesh object ignores that reply (LLVOVolume::processUpdateMessage). getRenderMaterialID then read no ID
+        // and updateTEMaterialTextures dropped the face's material at the next rebuild: PBR could not be applied to a Local Mesh object that had never had it. The flag is set directly:
+        // setParameterEntryInUse would send the block to the simulator
+        LLVOVolume* volume_object = dynamic_cast<LLVOVolume*>(this);
+        if (id.notNull() && volume_object && volume_object->mIsLocalMesh)
+        {
+            mRenderMaterialParamsInUse = true;
+        }
+        // </RK>
     }
 
     if (update_server)
