@@ -40,6 +40,7 @@ typedef SSIZE_T ssize_t;
 #endif
 
 #include <atomic>
+#include <memory>
 #include <string>
 
 #include "vlc/vlc.h"
@@ -48,6 +49,65 @@ typedef SSIZE_T ssize_t;
 #if LL_WINDOWS
 // needed for waveOut call - see below for description
 #include <mmsystem.h>
+// <RK> https radio streams are read by the plugin itself, for their song titles
+#include "rkicyreader.h"
+#include <curl/curl.h>
+#endif
+
+#if LL_WINDOWS
+namespace
+{
+    // <RK> the viewer's list of certificate authorities: it lies in the folder above this plugin's
+    std::string rk_ca_file()
+    {
+        HMODULE module = nullptr;
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&rk_ca_file), &module))
+        {
+            return std::string();
+        }
+        wchar_t path[1024];
+        const DWORD got = GetModuleFileNameW(module, path, 1024);
+        if (got == 0 || got >= 1024)
+        {
+            return std::string();
+        }
+        std::wstring folder(path, got);
+        for (int up = 0; up < 2; ++up)
+        {
+            const size_t slash = folder.find_last_of(L'\\');
+            if (slash == std::wstring::npos)
+            {
+                return std::string();
+            }
+            folder.erase(slash);
+        }
+        folder += L"\\ca-bundle.crt";
+        const int bytes = WideCharToMultiByte(CP_UTF8, 0, folder.c_str(), (int)folder.size(), nullptr, 0, nullptr, nullptr);
+        std::string result(bytes > 0 ? bytes : 0, '\0');
+        if (bytes > 0)
+        {
+            WideCharToMultiByte(CP_UTF8, 0, folder.c_str(), (int)folder.size(), &result[0], bytes, nullptr, nullptr);
+        }
+        return result;
+    }
+
+    // <RK> LibVLC's custom input, fed by the reader. These run on LibVLC's threads and only take data: the reader is started and stopped by the plugin's own thread
+    int rk_icy_open(void* opaque, void** datap, uint64_t* sizep)
+    {
+        *datap = opaque;
+        *sizep = UINT64_MAX;    // a live stream: no length
+        return 0;
+    }
+
+    ssize_t rk_icy_read(void* opaque, unsigned char* buffer, size_t length)
+    {
+        return static_cast<ssize_t>(static_cast<RKIcyReader*>(opaque)->read(buffer, length));
+    }
+
+    void rk_icy_close(void* opaque)
+    {
+    }
+}
 #endif
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -67,6 +127,8 @@ private:
     void initVLC();
     void playMedia();
     void resetVLC();
+    void stopPlayer();
+    void startPlayer();
     void setVolume(const F64 volume);
     void setVolumeVLC();
     void updateTitle(const char* title);
@@ -110,6 +172,11 @@ private:
     std::string mAudioDevice;               // the output device the viewer asked for (a device name; empty = the system default)
     std::string mAppliedDeviceId;           // the device id this player was last moved to
     std::atomic<bool> mDeviceDirty{ false };// the player started playing, or the device changed: move the output (done from the idle message)
+
+#if LL_WINDOWS
+    std::unique_ptr<RKIcyReader> mIcy;      // <RK> set while an https radio stream is read by the plugin; the media's callbacks point at it
+    std::string mIcyTitle;                  // the song title it last reached
+#endif
 };
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -204,9 +271,36 @@ void MediaPluginLibVLC::initVLC()
 //
 void MediaPluginLibVLC::resetVLC()
 {
-    libvlc_media_player_stop(mLibVLCMediaPlayer);
+    stopPlayer();
     libvlc_media_player_release(mLibVLCMediaPlayer);
     libvlc_release(mLibVLC);
+}
+
+// <RK> the player's input thread may be waiting in our reader, and libvlc_media_player_stop waits for that thread: the reader is ended first
+void MediaPluginLibVLC::stopPlayer()
+{
+#if LL_WINDOWS
+    if (mIcy)
+    {
+        mIcy->stop();
+    }
+#endif
+    if (mLibVLCMediaPlayer)
+    {
+        libvlc_media_player_stop(mLibVLCMediaPlayer);
+    }
+}
+
+// <RK> after a stop our reader has no connection: it is made again before the player asks for data
+void MediaPluginLibVLC::startPlayer()
+{
+#if LL_WINDOWS
+    if (mIcy && !mIcy->isStreaming())
+    {
+        mIcy->start();
+    }
+#endif
+    libvlc_media_player_play(mLibVLCMediaPlayer);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -333,10 +427,43 @@ void MediaPluginLibVLC::playMedia()
     // memory.
     if (mLibVLCMediaPlayer)
     {
-        libvlc_media_player_stop(mLibVLCMediaPlayer);
+        stopPlayer();
+        libvlc_media_player_release(mLibVLCMediaPlayer);    // <RK> it was left behind: its media may point at the reader dropped below
+        mLibVLCMediaPlayer = 0;
+        mVlcStatus = STATUS_NONE;   // <RK> the old player's "stopped" would make the "start" that follows stop the new one
     }
 
-    mLibVLCMedia = libvlc_media_new_location(mLibVLC, mURL.c_str());
+    bool own_reader = false;
+#if LL_WINDOWS
+    // <RK> LibVLC asks a radio station for its song titles over http only. For https the plugin reads the stream itself, when the station sends titles; otherwise LibVLC opens the address as before
+    mIcy.reset();
+    mIcyTitle.clear();
+    if (_strnicmp(mURL.c_str(), "https://", 8) == 0)
+    {
+        static const CURLcode curl_ready = curl_global_init(CURL_GLOBAL_ALL);
+        if (curl_ready == CURLE_OK)
+        {
+            std::unique_ptr<RKIcyReader> reader = std::make_unique<RKIcyReader>(mURL, rk_ca_file());
+            if (reader->start())
+            {
+                mIcy = std::move(reader);
+            }
+        }
+    }
+    if (mIcy)
+    {
+        own_reader = true;
+        mLibVLCMedia = libvlc_media_new_callbacks(mLibVLC, rk_icy_open, rk_icy_read, nullptr, rk_icy_close, mIcy.get());
+        if (mLibVLCMedia)
+        {
+            libvlc_media_add_option(mLibVLCMedia, ":file-caching=1500");
+        }
+    }
+#endif
+    if (!own_reader)
+    {
+        mLibVLCMedia = libvlc_media_new_location(mLibVLC, mURL.c_str());
+    }
     if (!mLibVLCMedia)
     {
         mLibVLCMediaPlayer = 0;
@@ -458,7 +585,13 @@ void MediaPluginLibVLC::sendStreamMetadata()
 
     std::string artist = get_meta(libvlc_meta_Artist);
     std::string title = get_meta(libvlc_meta_Title);
-    const std::string now_playing = get_meta(libvlc_meta_NowPlaying);
+    std::string now_playing = get_meta(libvlc_meta_NowPlaying);
+#if LL_WINDOWS
+    if (mIcy)
+    {
+        now_playing = mIcyTitle;    // <RK> LibVLC sees no tags in the audio our reader hands it
+    }
+#endif
 
     if (!now_playing.empty())
     {
@@ -642,6 +775,12 @@ void MediaPluginLibVLC::receiveMessage(const char* message_string)
             }
             else if (message_name == "idle")
             {
+#if LL_WINDOWS
+                if (mIcy && mIcy->takeTitle(mIcyTitle))
+                {
+                    mMetaDirty = true;
+                }
+#endif
                 if (mMetaDirty.exchange(false))
                 {
                     sendStreamMetadata();
@@ -679,7 +818,7 @@ void MediaPluginLibVLC::receiveMessage(const char* message_string)
                 {
                     if (mPixels == iter->second.mAddress)
                     {
-                        libvlc_media_player_stop(mLibVLCMediaPlayer);
+                        stopPlayer();
                         libvlc_media_player_release(mLibVLCMediaPlayer);
                         mLibVLCMediaPlayer = 0;
 
@@ -777,10 +916,7 @@ void MediaPluginLibVLC::receiveMessage(const char* message_string)
             {
                 if (message_name == "stop")
                 {
-                    if (mLibVLCMediaPlayer)
-                    {
-                        libvlc_media_player_stop(mLibVLCMediaPlayer);
-                    }
+                    stopPlayer();
                 }
                 else if (message_name == "start")
                 {
@@ -791,9 +927,9 @@ void MediaPluginLibVLC::receiveMessage(const char* message_string)
                             // stop or vlc will ignore 'play', it will just
                             // make an MediaPlayerEndReached event even if
                             // seek was used
-                            libvlc_media_player_stop(mLibVLCMediaPlayer);
+                            stopPlayer();
                         }
-                        libvlc_media_player_play(mLibVLCMediaPlayer);
+                        startPlayer();
                     }
                 }
                 else if (message_name == "pause")

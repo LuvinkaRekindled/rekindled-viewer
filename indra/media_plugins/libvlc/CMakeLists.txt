@@ -19,6 +19,15 @@ set(media_plugin_libvlc_SOURCE_FILES
     media_plugin_libvlc.cpp
     )
 
+# <RK> https radio streams are read by the plugin itself, for their song titles (rkicyreader.cpp)
+if (WINDOWS)
+    include(CURL)
+    include(OpenSSL)
+    include(NGHTTP2)
+    include(ZLIBNG)
+    list(APPEND media_plugin_libvlc_SOURCE_FILES rkicyreader.cpp rkicyreader.h)
+endif (WINDOWS)
+
 add_library(media_plugin_libvlc
     SHARED
     ${media_plugin_libvlc_SOURCE_FILES}
@@ -28,6 +37,13 @@ target_link_libraries(media_plugin_libvlc
         media_plugin_base
         ll::libvlc
 )
+
+if (WINDOWS)
+    target_link_libraries(media_plugin_libvlc
+            ll::libcurl
+            ll::oslibraries
+    )
+endif (WINDOWS)
 
 if (WINDOWS)
   set_target_properties(

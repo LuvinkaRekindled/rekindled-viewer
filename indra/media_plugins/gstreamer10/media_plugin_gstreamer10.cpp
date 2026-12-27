@@ -128,6 +128,9 @@ private:
     GMainLoop *mPump; // event pump for this media
     GstElement *mPlaybin;
     GstAppSink *mAppSink;
+
+    std::string mSentArtist;    // <RK> the song title last told to the viewer
+    std::string mSentTitle;
 };
 
 //static
@@ -188,6 +191,53 @@ gboolean MediaPluginGStreamer10::processGSTEvents(GstBus *bus, GstMessage *messa
                 case GST_STATE_PLAYING:
                     setStatus(STATUS_PLAYING);
                     break;
+            }
+            break;
+        }
+        // <RK> the song now playing on a radio stream, told to the viewer the way the VLC plugin does (the stream title floater and the announcements read it)
+        case GST_MESSAGE_TAG:
+        {
+            GstTagList *tags = NULL;
+            llgst_message_parse_tag(message, &tags);
+            if (!tags)
+            {
+                break;
+            }
+            auto get_tag = [tags](const gchar *name)
+            {
+                std::string result;
+                gchar *value = NULL;
+                if (llgst_tag_list_get_string(tags, name, &value) && value)
+                {
+                    result = value;
+                    llg_free(value);
+                }
+                return result;
+            };
+            std::string title = get_tag(GST_TAG_TITLE);
+            std::string artist = get_tag(GST_TAG_ARTIST);
+            llgst_mini_object_unref(GST_MINI_OBJECT_CAST(tags));
+
+            // most tag messages carry no title (the codec, the bit rate): telling the viewer of those would wipe the title it has
+            if (title.empty())
+            {
+                break;
+            }
+            // a radio stream sends "Artist - Title" as the title
+            const size_t split = artist.empty() ? title.find(" - ") : std::string::npos;
+            if (split != std::string::npos)
+            {
+                artist = title.substr(0, split);
+                title = title.substr(split + 3);
+            }
+            if (artist != mSentArtist || title != mSentTitle)
+            {
+                mSentArtist = artist;
+                mSentTitle = title;
+                LLPluginMessage metadata(LLPLUGIN_MESSAGE_CLASS_MEDIA, "ndMediadata_change");
+                metadata.setValue("title", title);
+                metadata.setValue("artist", artist);
+                sendMessage(metadata);
             }
             break;
         }
