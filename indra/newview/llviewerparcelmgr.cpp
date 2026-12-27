@@ -2159,6 +2159,14 @@ void LLViewerParcelMgr::optionallyStartMusic(const std::string &music_url, const
         // </FS>
                      && tentative_autoplay))
         {
+            // <RK> the parcel's details arrive again whenever anything in them changes, or on a walk into a parcel with the same music. Starting the address that is playing already stopped it and
+            // connected again: a gap in the music, and the song title announced again. A stream that has stopped is still started
+            if (gAudiop && gAudiop->isInternetStreamPlaying() == LLAudioEngine::AUDIO_PLAYING
+                && gAudiop->getInternetStreamURL() == music_url && viewer_audio->getNextStreamURI() == music_url)
+            {
+                return;
+            }
+            // </RK>
             if (gSavedSettings.getBOOL("MediaEnableFilter"))
             {
                 LLViewerParcelMedia::getInstance()->filterAudioUrl(music_url);
