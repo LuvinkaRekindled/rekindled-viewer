@@ -963,6 +963,7 @@ public:
 // [RLVa:KB] - Checked: RLVa-2.4 (@setcam_avdist)
     mutable bool mNeedsImpostorUpdate;
     U32         mImpostorGen = 0;       // counts the redraws of the impostor picture (LLPipeline::generateImpostor)
+    U32         mImpostorTries = 0;     // <RK> frames in a row the picture was not accepted because something worn was still being built
 // [/RLVa:KB]
 //  bool        mNeedsImpostorUpdate;
     S32         mLastImpostorUpdateReason;

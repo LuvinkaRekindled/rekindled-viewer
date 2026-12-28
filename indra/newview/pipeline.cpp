@@ -31182,6 +31182,30 @@ void LLPipeline::profileAvatar(LLVOAvatar* avatar, bool profile_attachments)
     }
 }
 
+// <RK> A picture of a far avatar is taken once and then shown for seconds. Something worn that is still being built is not in it, so a picture taken then is not accepted (generateImpostor). These are the groups of an
+// attachment's bridge that are waiting: dirty, dropped for being out of view and not yet built again, or with a drawing record behind the group
+namespace
+{
+    constexpr U32 RK_IMPOSTOR_TRIES = 30;   // frames; then the picture is accepted as it is, so that something that never gets built cannot keep an avatar being redrawn
+
+    class RKImpostorWaiting : public OctreeTraveler
+    {
+    public:
+        std::vector<LLSpatialGroup*> mGroups;
+
+        void visit(const OctreeNode* node) override
+        {
+            LLSpatialGroup* group = (LLSpatialGroup*)node->getListener(0);
+            if (group && !group->isDead() && !group->isEmpty()
+                && (group->hasState(LLSpatialGroup::RK_RELEASED | LLSpatialGroup::GEOM_DIRTY | LLSpatialGroup::MESH_DIRTY | LLSpatialGroup::IN_BUILD_Q1)
+                    || (group->mSceneFragment && group->mSceneFragment->mSerial != group->mGeometrySerial)))
+            {
+                mGroups.push_back(group);
+            }
+        }
+    };
+}
+
 void LLPipeline::generateImpostor(LLVOAvatar* avatar, bool preview_avatar, bool for_profile, LLViewerObject* specific_attachment)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_PIPELINE;
@@ -31343,6 +31367,67 @@ void LLPipeline::generateImpostor(LLVOAvatar* avatar, bool preview_avatar, bool 
     }
 
     stateSort(*LLViewerCamera::getInstance(), result);
+
+    // <RK> is anything worn still being built? (the sort above builds what it can; a muted or too complex avatar shows no attachments)
+    bool retake = false;
+    if (!preview_avatar && !for_profile && !specific_attachment && !visually_muted && !too_complex)
+    {
+        RKImpostorWaiting waiting;
+        for (const auto& [attachment_point_id, attachment] : avatar->mAttachmentPoints)
+        {
+            if (!attachment)
+            {
+                continue;
+            }
+            for (auto& attached_object : attachment->mAttachedObjects)
+            {
+                if (attached_object.isNull() || attached_object->isHUDAttachment() || attached_object->mDrawable.isNull())
+                {
+                    continue;
+                }
+                LLSpatialBridge* bridge = attached_object->mDrawable->getSpatialBridge();
+                if (bridge && bridge->mOctree)
+                {
+                    waiting.traverse(bridge->mOctree);
+                }
+            }
+        }
+        for (LLSpatialGroup* group : waiting.mGroups)
+        {
+            // built at the next rebuild, ahead of the paced queue of groups that come back into view
+            if (group->hasState(LLSpatialGroup::RK_RELEASED))
+            {
+                wakeForget(group);
+                group->clearState(LLSpatialGroup::RK_WAKING);
+                group->setState(LLSpatialGroup::GEOM_DIRTY);
+            }
+            markRebuild(group);
+        }
+        retake = !waiting.mGroups.empty() && avatar->mImpostorTries < RK_IMPOSTOR_TRIES;
+        if (!waiting.mGroups.empty())
+        {
+            static U32 sWaits = 0, sAccepted = 0;
+            (retake ? sWaits : sAccepted) += 1;
+            if ((sWaits + sAccepted) % 100 == 1)
+            {
+                RK_DIAG("ImpostorWait") << "avatar pictures taken while something worn was still being built: " << sWaits << " to be taken again, " << sAccepted << " accepted after " << RK_IMPOSTOR_TRIES << " tries" << LL_ENDL;
+            }
+        }
+    }
+
+    if (retake && avatar->mImpostor.isComplete())
+    {
+        // <RK> the picture it has is whole: it stays up, and is taken again on the next frame
+        ++avatar->mImpostorTries;
+        sUseOcclusion = occlusion;
+        sReflectionRender = false;
+        sImpostorRender = false;
+        sImpostorTableView = false;
+        sShadowRender = false;
+        popRenderTypeMask();
+        LLVertexBuffer::unbind();
+        return;
+    }
 
     LLCamera camera = *viewer_camera;
     LLVector2 tdim;
@@ -31555,7 +31640,16 @@ void LLPipeline::generateImpostor(LLVOAvatar* avatar, bool preview_avatar, bool 
 
     if (!preview_avatar && !for_profile)
     {
-        avatar->mNeedsImpostorUpdate = false;
+        // <RK> a first picture with something missing is shown, but still needs taking again
+        if (retake)
+        {
+            ++avatar->mImpostorTries;
+        }
+        else
+        {
+            avatar->mImpostorTries = 0;
+            avatar->mNeedsImpostorUpdate = false;
+        }
         avatar->cacheImpostorValues();
         avatar->mLastImpostorUpdateFrameTime = gFrameTimeSeconds;
         ++avatar->mImpostorGen;
