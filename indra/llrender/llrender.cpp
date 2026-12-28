@@ -398,13 +398,14 @@ bool LLTexUnit::bind(RKImageTex* texture, bool for_rendering, bool forceBind, S3
     RKVkAsync::FrontLap front_lap(RKVkAsync::FP_TEXUNIT_BIND);
     if (mIndex < 0) return false;
 
-    U32 texname = usename ? usename : texture->getTexName();
-
     if(!texture)
     {
         LL_DEBUGS() << "NULL LLTexUnit::bind texture" << LL_ENDL;
         return false;
     }
+
+    // #7038 (the same change as upstream commit 8b5d9728c): the name is read only after the null test
+    U32 texname = usename ? usename : texture->getTexName();
 
     if(!texname)
     {
