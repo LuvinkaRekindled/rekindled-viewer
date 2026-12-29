@@ -73,6 +73,7 @@ public:
     EZoomLevel getZoomLevel() const { return mCurrentZoom; }
     void nextZoomLevel();
     void resetZoomLevel(bool reset_camera = true);
+    bool isZoomDistExceeding();     // <RK/> public: has the camera left the place a zoom put it?
     void close();
 
     LLHandle<LLPanelPrimMediaControls>  getHandle() const { return mPanelHandle; }
@@ -121,7 +122,6 @@ private:
     void hideVolumeSlider();
     bool shouldVolumeSliderBeVisible();
 
-    bool isZoomDistExceeding();
 
     static void onScrollUp(void* user_data);
     static void onScrollUpHeld(void* user_data);

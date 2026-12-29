@@ -101,6 +101,7 @@
 #include "llviewerwindow.h"
 #include "llviewertexlayer.h"
 #include "llviewertexturelist.h"
+#include "llviewermediafocus.h"   // <RK/> own name tag off while zoomed on a screen
 #include "llviewermenu.h"
 #include "llviewerobjectlist.h"
 #include "llviewerparcelmgr.h"
@@ -5185,6 +5186,9 @@ void LLVOAvatar::idleUpdateNameTag(const LLVector3& root_pos_last)
         static LLCachedControl<S32> name_tag_mode(gSavedSettings, "AvatarNameTagMode");
         render_name = render_name
             && !gAgentCamera.cameraMouselook()
+            // <RK> the tag is drawn pushed toward the camera, so it lands in the middle of a screen that is zoomed to
+            && !LLViewerMediaFocus::getInstance()->isLookingAtZoomedMedia()
+            // </RK>
             && (visible_chat || (render_name_show_self && name_tag_mode));
     }
 

@@ -85,6 +85,7 @@ public:
     void focusZoomOnMedia(LLUUID media_id);
     // Are we zoomed in?
     bool isZoomed() const;
+    bool isLookingAtZoomedMedia() const;    // <RK/> zoomed, and the camera is still there
     bool isZoomedOnMedia(LLUUID media_id);
     void unZoom();
 

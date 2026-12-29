@@ -616,6 +616,13 @@ bool LLViewerMediaFocus::isZoomed() const
     return (mMediaControls.get() && mMediaControls.get()->getZoomLevel() != LLPanelPrimMediaControls::ZOOM_NONE);
 }
 
+// <RK> zoomed on a media face and still looking at it: own name tag is left off the screen meanwhile
+bool LLViewerMediaFocus::isLookingAtZoomedMedia() const
+{
+    return isZoomed() && !mMediaControls.get()->isZoomDistExceeding();
+}
+// </RK>
+
 bool LLViewerMediaFocus::isZoomedOnMedia(LLUUID media_id)
 {
     if (isZoomed())
