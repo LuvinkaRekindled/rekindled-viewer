@@ -49,8 +49,8 @@
 //
 
 LLVersionInfo::LLVersionInfo():
-    // <FS> Rekindled: the minor and the patch are written with two digits (0.99.01); the numbers themselves stay plain integers (getMinor(), getPatch())
-    short_version(llformat("%d.%02d.%02d", (int)LL_VIEWER_VERSION_MAJOR, (int)LL_VIEWER_VERSION_MINOR, (int)LL_VIEWER_VERSION_PATCH)),
+    // <FS> Rekindled: major.minor.patch as plain numbers (1.0.0)
+    short_version(llformat("%d.%d.%d", (int)LL_VIEWER_VERSION_MAJOR, (int)LL_VIEWER_VERSION_MINOR, (int)LL_VIEWER_VERSION_PATCH)),
     // LL_VIEWER_CHANNEL is a macro defined on the compiler command line. The
     // macro expands to the string name of the channel, but without quotes. We
     // need to turn it into a quoted string. LL_TO_STRING() does that.

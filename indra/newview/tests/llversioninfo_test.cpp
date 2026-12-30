@@ -43,8 +43,8 @@ namespace tut
         versioninfo()
             : mResetChannel("Reset Channel")
         {
-            // <FS> Rekindled: the minor and the patch are written with two digits (0.99.01)
-            mShortVersion = llformat("%d.%02d.%02d", (int)LL_VIEWER_VERSION_MAJOR, (int)LL_VIEWER_VERSION_MINOR, (int)LL_VIEWER_VERSION_PATCH);
+            // <FS> Rekindled: major.minor.patch as plain numbers (1.0.0)
+            mShortVersion = llformat("%d.%d.%d",(int)LL_VIEWER_VERSION_MAJOR, (int)LL_VIEWER_VERSION_MINOR, (int)LL_VIEWER_VERSION_PATCH);
             std::ostringstream stream;
             stream << mShortVersion << "."
                    << LL_VIEWER_VERSION_BUILD;
