@@ -77,6 +77,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0 # the build number is the commit count
+      - name: The commit to build
+        run: |
+          # A change under .github alone does not change the viewer: build the last commit that changed anything else, so the
+          # version stays the same. The workflow's own files stay as they are. The attestation names the commit the workflow ran on.
+          commit="$(git log -1 --format=%H -- . ':(exclude).github')"
+          git checkout -q "$commit"
+          git checkout -q "$GITHUB_SHA" -- .github
+          echo "Building $commit, build $(git rev-list --count HEAD); workflow run on $GITHUB_SHA"
       - name: Toolchain and libraries
         run: |
           sudo apt-get update -qq

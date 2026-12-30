@@ -1,0 +1,179 @@
+# The Windows release installer of Rekindled, built by GitHub and attested: anyone can check that a downloaded installer was made
+# by this workflow from a given commit:   gh attestation verify <setup.exe> -R <owner>/rekindled-viewer
+# Everything the build takes from outside the repository is downloaded here, pinned: AMD's FidelityFX SDK 1.1.4 (with the
+# viewer's changes in indra/llrender/ffx-linux/rekindled-sdk-changes.patch, the same for both platforms), the Vulkan SDK,
+# NV Access's NVDA controller client, NSIS, Firestorm's build variables, and the prebuilt libraries named in autobuild.xml.
+# The attestation says where the installer was built. It is not a code signature: Windows still warns about an unsigned installer.
+name: Rekindled Windows release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FFX_TAG: v1.1.4
+  FFX_COMMIT: c6efa6bf7f2027b3ec94f28578bb5965eabb9e55
+  VULKAN_SDK_VERSION: "1.4.363.0"
+  VULKAN_SDK_SHA256: 94a82d378f7a5e3e54c9db7d2fb7016af136e14ac0a18dbf0f2f67a36352d141
+  NVDA_VERSION: "2026.3.2"
+  NVDA_ZIP_SHA256: 6ce5e351429a0c992ccfaf3526fee32f2ef13dfa53c5a7189fda11c1f82c957b
+  NSIS_VERSION: "3.13.0"
+  FS_VARIABLES_COMMIT: c17312d38377c003977cf5b6dcc83c6042eba194
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      AUTOBUILD_VSVER: "170"
+      BUILD_DIR: build-vc170-64
+    steps:
+      - name: Disk space
+        shell: pwsh
+        run: |
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free / 1GB)}}
+          $free = (Get-PSDrive ($env:GITHUB_WORKSPACE.Substring(0, 1))).Free / 1GB
+          if ($free -lt 40) { throw "Only $([math]::Round($free)) GB free on the workspace drive; the build needs about 25" }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the build number is the commit count
+      - name: The commit to build
+        shell: bash
+        run: |
+          # A change under .github alone does not change the viewer: build the last commit that changed anything else, so the
+          # version stays the same. The workflow's own files stay as they are. The attestation names the commit the workflow ran on.
+          commit="$(git log -1 --format=%H -- . ':(exclude).github')"
+          git checkout -q "$commit"
+          git checkout -q "$GITHUB_SHA" -- .github
+          echo "Building $commit, build $(git rev-list --count HEAD); workflow run on $GITHUB_SHA"
+      - name: FidelityFX SDK with the viewer's changes
+        shell: bash
+        run: |
+          ffx="$(cygpath -u "$RUNNER_TEMP")/ffx"
+          git clone --depth 1 --branch "$FFX_TAG" --filter=blob:none --sparse -c core.autocrlf=false https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git "$ffx"
+          git -C "$ffx" sparse-checkout set sdk
+          test "$(git -C "$ffx" rev-parse HEAD)" = "$FFX_COMMIT"
+          git -C "$ffx" -c core.autocrlf=false apply "$(cygpath -u "$GITHUB_WORKSPACE")/indra/llrender/ffx-linux/rekindled-sdk-changes.patch"
+          git -C "$ffx" diff --stat
+          echo "FFX_SDK_DIR=$(cygpath -m "$RUNNER_TEMP")/ffx" >> "$GITHUB_ENV"
+      - name: Vulkan SDK
+        shell: pwsh
+        run: |
+          $v = $env:VULKAN_SDK_VERSION
+          Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/$v/windows/vulkansdk-windows-X64-$v.exe" -OutFile "$env:RUNNER_TEMP\vulkan-sdk.exe"
+          if ((Get-FileHash "$env:RUNNER_TEMP\vulkan-sdk.exe" -Algorithm SHA256).Hash -ne $env:VULKAN_SDK_SHA256) { throw 'Vulkan SDK checksum differs' }
+          $p = Start-Process -Wait -PassThru -FilePath "$env:RUNNER_TEMP\vulkan-sdk.exe" -ArgumentList '--root','C:\VulkanSDK','--accept-licenses','--default-answer','--confirm-command','install'
+          if ($p.ExitCode -ne 0) { throw "Vulkan SDK installer: $($p.ExitCode)" }
+          "VULKAN_SDK=C:/VulkanSDK" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: FidelityFX libraries
+        shell: pwsh
+        run: |
+          cmake -S "$env:FFX_SDK_DIR/sdk" -B "$env:RUNNER_TEMP/ffx-build" -G "Visual Studio 17 2022" -A x64 -DFFX_API_BACKEND=VK_X64 -DFFX_ALL=OFF -DFFX_SSSR=ON -DFFX_DENOISER=ON -DFFX_FSR3UPSCALER=ON -DFFX_AUTO_COMPILE_SHADERS=ON
+          if ($LASTEXITCODE -ne 0) { throw 'FidelityFX configure' }
+          cmake --build "$env:RUNNER_TEMP/ffx-build" --config Release
+          if ($LASTEXITCODE -ne 0) { throw 'FidelityFX build' }
+          foreach ($lib in 'ffx_backend_vk_x64', 'ffx_fsr3upscaler_x64', 'ffx_denoiser_x64') {
+            if (-not (Test-Path "$env:FFX_SDK_DIR/sdk/bin/ffx_sdk/$lib.lib")) { throw "missing $lib.lib" }
+          }
+      - name: NVDA controller client
+        shell: pwsh
+        run: |
+          $v = $env:NVDA_VERSION
+          $zip = "$env:RUNNER_TEMP\nvda.zip"
+          Invoke-WebRequest "https://download.nvaccess.org/releases/$v/nvda_${v}_controllerClient.zip" -OutFile $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $env:NVDA_ZIP_SHA256) { throw 'NVDA controller client checksum differs' }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP\nvda"
+          if (-not (Test-Path "$env:RUNNER_TEMP\nvda\x64\nvdaControllerClient.dll")) { throw 'nvdaControllerClient.dll not in the zip' }
+          "NVDA_CONTROLLER_DIR=$env:RUNNER_TEMP\nvda\x64" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: NSIS
+        shell: pwsh
+        run: |
+          choco install nsis.install --version=$env:NSIS_VERSION -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'choco' }
+          $got = & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /VERSION
+          if ($got -ne ('v' + $env:NSIS_VERSION -replace '\.0$', '')) { throw "NSIS is $got" }
+      - name: autobuild, build variables and the C++ runtime
+        shell: pwsh
+        run: |
+          python -m venv "$env:RUNNER_TEMP\fs-venv"
+          $py = "$env:RUNNER_TEMP\fs-venv\Scripts\python.exe"
+          & $py -m pip install --upgrade pip setuptools wheel
+          & $py -m pip install autobuild==3.10.2 llbase==1.3.1 llsd==1.2.4
+          if ($LASTEXITCODE -ne 0) { throw 'pip' }
+          git clone --filter=blob:none -c core.autocrlf=false https://github.com/FirestormViewer/fs-build-variables.git "$env:RUNNER_TEMP\fs-build-variables"
+          git -C "$env:RUNNER_TEMP\fs-build-variables" checkout -q $env:FS_VARIABLES_COMMIT
+          if ($LASTEXITCODE -ne 0) { throw 'build variables' }
+          # The installer's C++ runtime DLLs come from Visual Studio's redistributable folder, not from System32
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $redist = Get-ChildItem "$vs\VC\Redist\MSVC" -Directory -Filter '14.*' | Sort-Object { [version]$_.Name } | Select-Object -Last 1
+          if (-not (Test-Path "$($redist.FullName)\x64\Microsoft.VC143.CRT\vcruntime140_1.dll")) { throw 'C++ runtime redistributable not found' }
+          "VCTOOLSREDISTDIR=$($redist.FullName)\" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "AUTOBUILD_VARIABLES_FILE=$env:RUNNER_TEMP\fs-build-variables\variables" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          # autobuild runs the configure script with bash: Git's, ahead of any other
+          "C:\Program Files\Git\usr\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+          "$env:RUNNER_TEMP\fs-venv\Scripts" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+      - name: Configure
+        shell: pwsh
+        run: |
+          autobuild configure -A 64 -c ReleaseFS_open -- --avx2 --lto --package
+          if ($LASTEXITCODE -ne 0) { throw 'configure' }
+          Set-Location $env:BUILD_DIR
+          $autobuild = "$env:RUNNER_TEMP/fs-venv/Scripts/autobuild.exe" -replace '\\', '/'
+          $out = cmake . "-DAUTOBUILD_EXECUTABLE=$autobuild" -DUSE_VULKAN:BOOL=ON "-DVULKAN_SDK_DIR=$env:VULKAN_SDK" "-DFFX_SDK_DIR=$env:FFX_SDK_DIR" -DVIEWER_CHANNEL=Rekindled-Release -DREKINDLED_LOCAL_NVIDIA=OFF -DUSE_TRACY=OFF 2>&1 | ForEach-Object { "$_" }
+          $exit = $LASTEXITCODE
+          $out
+          if ($exit -ne 0) { throw 'cmake' }
+          # without these the viewer would build, silently lacking FSR or the denoiser
+          foreach ($need in 'FidelityFX FSR 3 upscaler found', 'FidelityFX Denoiser found') {
+            if (-not ($out -match $need)) { throw "configure did not say: $need" }
+          }
+          Select-String -Path CMakeCache.txt -Pattern '^(USE_|ENABLE_|VIEWER_|OPENSIM|HAVOK_TPV|LL_TESTS|PACKAGE|NDOF|NVAPI|CMAKE_BUILD_TYPE|FS_|RELEASE_CRASH|REKINDLED_)' | ForEach-Object { $_.Line }
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          autobuild build -A 64 -c ReleaseFS_open --no-configure
+          if ($LASTEXITCODE -ne 0) { throw 'build' }
+          Get-PSDrive -PSProvider FileSystem | Format-Table Name, @{n='FreeGB';e={[math]::Round($_.Free / 1GB)}}
+      - name: Check the installer
+        id: package
+        shell: pwsh
+        run: |
+          $release = "$env:BUILD_DIR\newview\Release"
+          $setup = @(Get-ChildItem "$release\Rekindled-Release_AVX2-*_Setup.exe")
+          if ($setup.Count -ne 1) { throw "expected one installer, found $($setup.Count)" }
+          $exe = "$release\rekindled-bin.exe"
+          if (-not (Test-Path $exe)) { throw 'rekindled-bin.exe is missing' }
+          findstr /m /c:"NVSDK_NGX" /c:"nvngx" $exe
+          if ($LASTEXITCODE -ne 1) { throw 'NVIDIA_CHECK: the exe has NGX strings' }
+          findstr /m /c:"Tracy Profiler" /c:"tracy::" $exe
+          if ($LASTEXITCODE -ne 1) { throw 'TRACY_CHECK: the exe has Tracy strings' }
+          fc.exe /b "$release\msvcp140.dll" "$($env:VCTOOLSREDISTDIR)x64\Microsoft.VC143.CRT\msvcp140.dll" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'RUNTIME_CHECK: msvcp140.dll is not the x64 redistributable' }
+          $list = 7z l $setup[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw '7z could not list the installer' }
+          $bad = $list | Select-String -Pattern 'fmod|nvngx|nvsdk|dlss|tracy|\.pdb'
+          if ($bad) { $bad; throw 'forbidden files in the installer' }
+          foreach ($need in 'OpenAL32.dll', 'nvdaControllerClient.dll', 'msvcp140.dll', 'vcruntime140_1.dll') {
+            if (-not ($list | Select-String -SimpleMatch $need)) { throw "not in the installer: $need" }
+          }
+          $list[-1]
+          $hash = (Get-FileHash $setup[0].FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($setup[0].Name)  $($setup[0].Length) bytes"
+          "path=$($setup[0].FullName)" | Out-File -Append -Encoding utf8 $env:GITHUB_OUTPUT
+          'INSTALLER_CHECK_OK'
+          exit 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rekindled-windows
+          path: ${{ steps.package.outputs.path }}
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ steps.package.outputs.path }}
