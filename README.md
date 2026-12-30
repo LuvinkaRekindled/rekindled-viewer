@@ -6,7 +6,7 @@
 
 **Rekindled** is a viewer for Second Life and OpenSim worlds, built on **[Firestorm](https://www.firestormviewer.org)** ([Firestorm source](https://github.com/FirestormViewer/phoenix-firestorm)). Everything Firestorm gives you stays: its interface, RLVa, the radar, and the developer and debug tools. What changes is the engine underneath: a new renderer that talks to the graphics card through Vulkan only.
 
-> **Status:** the beta is now available, with prebuilt releases for Windows and Linux: [sl-op.com/rekindled](https://sl-op.com/rekindled). Please do not report problems with this viewer to the Firestorm project.
+> **Status:** version 1.0 is out, with prebuilt releases for Windows and Linux: [sl-op.com/rekindled](https://sl-op.com/rekindled). Please do not report problems with this viewer to the Firestorm project.
 
 <br clear="left"/>
 
