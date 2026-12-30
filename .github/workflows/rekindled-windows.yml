@@ -94,7 +94,8 @@ jobs:
       - name: NSIS
         shell: pwsh
         run: |
-          choco install nsis.install --version=$env:NSIS_VERSION -y --no-progress
+          # the runner has Chocolatey's nsis package, which holds nsis.install at its own version: upgrade nsis, not the part
+          choco upgrade nsis --version=$env:NSIS_VERSION -y --no-progress
           if ($LASTEXITCODE -ne 0) { throw 'choco' }
           $got = & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /VERSION
           if ($got -ne ('v' + $env:NSIS_VERSION -replace '\.0$', '')) { throw "NSIS is $got" }
