@@ -1,0 +1,241 @@
+diff --git a/sdk/include/FidelityFX/gpu/denoiser/ffx_denoiser_shadows_callbacks_glsl.h b/sdk/include/FidelityFX/gpu/denoiser/ffx_denoiser_shadows_callbacks_glsl.h
+index d8316a5..221582e 100644
+--- a/sdk/include/FidelityFX/gpu/denoiser/ffx_denoiser_shadows_callbacks_glsl.h
++++ b/sdk/include/FidelityFX/gpu/denoiser/ffx_denoiser_shadows_callbacks_glsl.h
+@@ -44,6 +44,8 @@
+         FfxFloat32Mat4    fProjectionInverse;
+         FfxFloat32Mat4    fReprojectionMatrix;
+         FfxFloat32Mat4    fViewProjectionInverse;
++        FfxFloat32      fHistoryBlend;          // Rekindled: the weight of the new sample once the history is settled (the SDK's 0.05)
++        FfxFloat32      fHistorySamples;        // Rekindled: the samples it takes to settle (the SDK's 8)
+     } cb1DenoiserShadows;
+ #endif
+ 
+@@ -245,6 +247,14 @@ FfxInt32 IsFirstFrame()
+ {
+     return cb1DenoiserShadows.iFirstFrame;
+ }
++FfxFloat32 HistoryBlend()
++{
++    return cb1DenoiserShadows.fHistoryBlend;
++}
++FfxFloat32 HistorySamples()
++{
++    return cb1DenoiserShadows.fHistorySamples;
++}
+ #endif // #if defined(DENOISER_SHADOWS_BIND_CB1_DENOISER_SHADOWS)
+ 
+ #if defined(DENOISER_SHADOWS_BIND_CB1_DENOISER_SHADOWS)
+diff --git a/sdk/include/FidelityFX/gpu/denoiser/ffx_denoiser_shadows_tileclassification.h b/sdk/include/FidelityFX/gpu/denoiser/ffx_denoiser_shadows_tileclassification.h
+index c3729e7..b874daa 100644
+--- a/sdk/include/FidelityFX/gpu/denoiser/ffx_denoiser_shadows_tileclassification.h
++++ b/sdk/include/FidelityFX/gpu/denoiser/ffx_denoiser_shadows_tileclassification.h
+@@ -418,8 +418,10 @@ void FFX_DNSR_Shadows_TileClassification(FfxUInt32 group_index, FfxUInt32x2 gid)
+         }
+ 
+         // Perform the temporal blend
+-        const FfxFloat32 history_weight = sqrt(max(8.0f - moments_current.z, 0.0f) / 8.0f);
+-        shadow_clamped = ffxLerp(shadow_clamped, shadow_current, ffxLerp(0.05f, 1.0f, history_weight));
++        // Rekindled: the 8 samples and the 0.05 of the SDK are the constants HistorySamples() and HistoryBlend()
++        const FfxFloat32 history_samples = max(HistorySamples(), 1.0f);
++        const FfxFloat32 history_weight = sqrt(max(history_samples - moments_current.z, 0.0f) / history_samples);
++        shadow_clamped = ffxLerp(shadow_clamped, shadow_current, ffxLerp(HistoryBlend(), 1.0f, history_weight));
+     }
+ 
+     // Output the results of the temporal pass
+diff --git a/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_accumulate.h b/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_accumulate.h
+index a8c6daa..aad4f6e 100644
+--- a/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_accumulate.h
++++ b/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_accumulate.h
+@@ -64,7 +64,14 @@ void RectifyHistory(
+         const FfxFloat32x3 fFinalClampedHistoryColor = (fClampedHistoryColor * fScaledBoxVec) + data.clippingBox.boxCenter;
+ 
+         // Scale history color using rectification info, also using accumulation mask to avoid potential invalid color protection
+-        const FfxFloat32 fHistoryContribution = ffxMax(params.fLumaInstabilityFactor, data.fLockContributionThisFrame) * params.fAccumulation * (1 - params.fDisocclusion);
++        FfxFloat32 fHistoryContribution = ffxMax(params.fLumaInstabilityFactor, data.fLockContributionThisFrame) * params.fAccumulation * (1 - params.fDisocclusion);
++        // Rekindled (static trust): where nothing moves and nothing changed (4K velocity 0, a settled history, no reactive mask, no shading change, no disocclusion) the colour range of THIS frame's 3x3 samples says
++        // nothing against the history: a line thinner than a render pixel is in the samples of some frames and not of others, and the clamp pulled the history to whichever it was this time (the line flickered with
++        // a still camera). StaticTrust (the constant fStaticTrust, 0 = the SDK as it was) is how much of the unclamped history such a pixel keeps.
++        // The conditions are strict (a mask, a shading change or a disocclusion of 12 percent is already "not static"): the application's reactive mask arrives here times fReactivenessScale, and a moving thing it drew
++        // blended (hair, shoes) with a mask of 0.7 came out as 0.21 and was still 79 percent static.
++        const FfxFloat32 fStatic = (1.0f - ffxSaturate(params.f4KVelocity / ffxMax(StaticVelocity(), 1.0e-5f))) * params.fAccumulation * (1.0f - ffxSaturate(params.fReactiveMask * 8.0f)) * (1.0f - ffxSaturate(params.fShadingChange * 8.0f)) * (1.0f - ffxSaturate(params.fDisocclusion * 8.0f));
++        fHistoryContribution = ffxMax(fHistoryContribution, fStatic * StaticTrust());
+         data.fHistoryColor = ffxLerp(fFinalClampedHistoryColor, data.fHistoryColor, ffxSaturate(fHistoryContribution));
+     }
+ }
+diff --git a/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h b/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h
+index d0cbf9d..9ded6e6 100644
+--- a/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h
++++ b/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h
+@@ -65,6 +65,8 @@
+         FfxFloat32    fShadingChangeScale;
+         FfxFloat32    fAccumulationAddedPerFrame;
+         FfxFloat32    fMinDisocclusionAccumulation;
++        FfxFloat32    fStaticTrust;             // Rekindled: how much of the history a static pixel keeps past the colour clamp (0 = the SDK)
++        FfxFloat32    fStaticVelocity;          // Rekindled: the 4K velocity (pixels) from which a pixel no longer counts as static
+ 	} cbFSR3Upscaler;
+ 
+ 
+@@ -163,6 +165,16 @@ FfxFloat32 VelocityFactor()
+     return cbFSR3Upscaler.fVelocityFactor;
+ }
+ 
++FfxFloat32 StaticTrust()
++{
++    return cbFSR3Upscaler.fStaticTrust;
++}
++
++FfxFloat32 StaticVelocity()
++{
++    return cbFSR3Upscaler.fStaticVelocity;
++}
++
+ FfxFloat32 AccumulationAddedPerFrame()
+ {
+     return cbFSR3Upscaler.fAccumulationAddedPerFrame;
+diff --git a/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_hlsl.h b/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_hlsl.h
+index 60d2b8a..9573c4d 100644
+--- a/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_hlsl.h
++++ b/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_hlsl.h
+@@ -81,6 +81,8 @@ cbuffer cbFSR3Upscaler : FFX_FSR3UPSCALER_DECLARE_CB(FSR3UPSCALER_BIND_CB_FSR3UP
+     FfxFloat32    fShadingChangeScale;
+     FfxFloat32    fAccumulationAddedPerFrame;
+     FfxFloat32    fMinDisocclusionAccumulation;
++    FfxFloat32    fStaticTrust;             // Rekindled: how much of the history a static pixel keeps past the colour clamp (0 = the SDK)
++    FfxFloat32    fStaticVelocity;          // Rekindled: the 4K velocity (pixels) from which a pixel no longer counts as static
+ };
+ 
+ #define FFX_FSR3UPSCALER_CONSTANT_BUFFER_1_SIZE (sizeof(cbFSR3Upscaler) / 4)  // Number of 32-bit values. This must be kept in sync with the cbFSR3Upscaler size.
+@@ -181,6 +183,16 @@ FfxFloat32 VelocityFactor()
+     return fVelocityFactor;
+ }
+ 
++FfxFloat32 StaticTrust()
++{
++    return fStaticTrust;
++}
++
++FfxFloat32 StaticVelocity()
++{
++    return fStaticVelocity;
++}
++
+ FfxFloat32 AccumulationAddedPerFrame()
+ {
+     return fAccumulationAddedPerFrame;
+diff --git a/sdk/include/FidelityFX/host/ffx_denoiser.h b/sdk/include/FidelityFX/host/ffx_denoiser.h
+index 5f9d23d..b240dca 100644
+--- a/sdk/include/FidelityFX/host/ffx_denoiser.h
++++ b/sdk/include/FidelityFX/host/ffx_denoiser.h
+@@ -124,6 +124,8 @@ typedef struct FfxDenoiserShadowsDispatchDescription {
+     FfxFloat32     viewProjectionInverse[16];  ///< The inverse of the camera view-projection matrix
+ 
+     FfxFloat32     depthSimilaritySigma;       ///< A constant factor used in the denoising filters, defaults to 1.0f
++    FfxFloat32     historyBlend;               ///< Rekindled: the weight of the new sample once the temporal history is settled; 0 = 0.05 (the SDK's value). Larger: shorter trails, more noise
++    FfxFloat32     historySamples;             ///< Rekindled: the samples it takes for the history to settle; 0 = 8 (the SDK's value)
+ 
+ } FfxDenoiserShadowsDispatchDescription;
+ 
+diff --git a/sdk/include/FidelityFX/host/ffx_fsr3upscaler.h b/sdk/include/FidelityFX/host/ffx_fsr3upscaler.h
+index 25cbef5..ec739f3 100644
+--- a/sdk/include/FidelityFX/host/ffx_fsr3upscaler.h
++++ b/sdk/include/FidelityFX/host/ffx_fsr3upscaler.h
+@@ -180,6 +180,8 @@ typedef enum FfxFsr3UpscalerConfigureKey
+     FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FSHADINGCHANGESCALE =2, //Override fShadingChangeScale. Increasing this scales fsr3.1 computed shading change value at read to have higher reactiveness. Default value is 1.0f. Value is clamped to [0.0f, +infinity].
+     FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FACCUMULATIONADDEDPERFRAME = 3, // Override constant buffer fAccumulationAddedPerFrame. Corresponds to amount of accumulation added per frame at pixel coordinate where disocclusion occured or when reactive mask value is > 0.0f. Decreasing this and drawing the ghosting object (IE no mv) to reactive mask with value close to 1.0f can decrease temporal ghosting. Decreasing this value could result in more thin feature pixels flickering. Default value is 0.333. Value is clamped to [0.0f, 1.0f].
+     FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FMINDISOCCLUSIONACCUMULATION = 4, //Override constant buffer fMinDisocclusionAccumulation. Increasing this value may reduce white pixel temporal flickering around swaying thin objects that are disoccluding one another often. Too high value may increase ghosting. Default value is -0.333. A sufficiently negative value means for pixel coordinate at frame N that is disoccluded, add fAccumulationAddedPerFrame starting at frame N+2. Default value is -0.333. Value is clamped to [-1.0f, 1.0f].
++    FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FSTATICTRUST = 5, // Rekindled: how much of the history a static pixel (no motion, settled history, no reactive mask, shading change or disocclusion) keeps past the colour clamp. Default 0.0f (the SDK). Value is clamped to [0.0f, 1.0f].
++    FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FSTATICVELOCITY = 6, // Rekindled: the 4K velocity in pixels from which a pixel no longer counts as static for the static trust. Default 0.05f.
+ } FfxFsr3UpscalerConfigureKey;
+ 
+ /// A structure encapsulating the parameters for dispatching the various passes
+diff --git a/sdk/src/components/denoiser/ffx_denoiser.cpp b/sdk/src/components/denoiser/ffx_denoiser.cpp
+index 8c047c3..141f373 100644
+--- a/sdk/src/components/denoiser/ffx_denoiser.cpp
++++ b/sdk/src/components/denoiser/ffx_denoiser.cpp
+@@ -129,6 +129,9 @@ typedef struct DenoiserShadowsTileClassificationConstants {
+     float   projectionInverse[16];
+     float   reprojectionMatrix[16];
+     float   viewProjectionInverse[16];
++    float   historyBlend;       // Rekindled
++    float   historySamples;     // Rekindled
++    float   pad[2];
+ } DenoiserShadowsTileClassificationConstants;
+ 
+ typedef struct DenoiserShadowsFilterConstants {
+@@ -559,6 +562,9 @@ static FfxErrorCode denoiserDispatchShadows(FfxDenoiserContext_Private* context,
+     memcpy(&tileClassificationConstants.projectionInverse, &params->projectionInverse, sizeof(params->projectionInverse));
+     memcpy(&tileClassificationConstants.reprojectionMatrix, &params->reprojectionMatrix, sizeof(params->reprojectionMatrix));
+     memcpy(&tileClassificationConstants.viewProjectionInverse, &params->viewProjectionInverse, sizeof(params->viewProjectionInverse));
++    tileClassificationConstants.historyBlend = params->historyBlend > 0.f ? params->historyBlend : 0.05f;         // Rekindled: 0 = the SDK's own value
++    tileClassificationConstants.historySamples = params->historySamples > 0.f ? params->historySamples : 8.f;     // Rekindled: 0 = the SDK's own value
++    tileClassificationConstants.pad[0] = tileClassificationConstants.pad[1] = 0.f;
+ 
+     context->contextDescription.backendInterface.fpStageConstantBufferDataFunc(&context->contextDescription.backendInterface,
+                                                                                &tileClassificationConstants,
+diff --git a/sdk/src/components/denoiser/ffx_denoiser_private.h b/sdk/src/components/denoiser/ffx_denoiser_private.h
+index a887a66..a8f14ca 100644
+--- a/sdk/src/components/denoiser/ffx_denoiser_private.h
++++ b/sdk/src/components/denoiser/ffx_denoiser_private.h
+@@ -39,7 +39,7 @@ typedef enum DenoiserShaderPermutationOptions
+ } DenoiserShaderPermutationOptions;
+ 
+ #define DENOISER_SHADOWS_CONSTANT_BUFFER_0_SIZE 2
+-#define DENOISER_SHADOWS_CONSTANT_BUFFER_1_SIZE 60
++#define DENOISER_SHADOWS_CONSTANT_BUFFER_1_SIZE 64      // Rekindled: 60 + the two history constants and two pad
+ #define DENOISER_SHADOWS_CONSTANT_BUFFER_2_SIZE 24
+ 
+ // FfxDenoiserContext_Private
+diff --git a/sdk/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp b/sdk/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp
+index b5f1f74..7414133 100644
+--- a/sdk/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp
++++ b/sdk/src/components/fsr3upscaler/ffx_fsr3upscaler.cpp
+@@ -535,6 +535,8 @@ static FfxErrorCode fsr3upscalerCreate(FfxFsr3UpscalerContext_Private* context,
+     context->constants.shadingChangeScale = 1.0f;
+     context->constants.accumulationAddedPerFrame = 1.0f/3.0f;
+     context->constants.minDisocclusionAccumulation = -1.0f/3.0f;
++    context->constants.staticTrust = 0.0f;
++    context->constants.staticVelocity = 0.05f;
+ 
+     // generate the data for the LUT.
+     const uint32_t lanczos2LutWidth = 128;
+@@ -1496,6 +1498,26 @@ FFX_API FfxErrorCode ffxFsr3UpscalerSetConstant(FfxFsr3UpscalerContext* context,
+             contextPrivate->constants.minDisocclusionAccumulation = ffxMin(1.0f, ffxMax(-1.0f, fValue));
+             break;
+         }
++        case FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FSTATICTRUST:
++        {
++            float fValue = 0.0f;
++            if (valuePtr != nullptr)
++            {
++                fValue = *(static_cast<float*>(valuePtr));
++            }
++            contextPrivate->constants.staticTrust = ffxSaturate(fValue);
++            break;
++        }
++        case FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_FSTATICVELOCITY:
++        {
++            float fValue = 0.05f;
++            if (valuePtr != nullptr)
++            {
++                fValue = *(static_cast<float*>(valuePtr));
++            }
++            contextPrivate->constants.staticVelocity = ffxMax(1.0e-5f, fValue);
++            break;
++        }
+         default:
+             return FFX_ERROR_INVALID_ENUM;
+     }
+diff --git a/sdk/src/components/fsr3upscaler/ffx_fsr3upscaler_private.h b/sdk/src/components/fsr3upscaler/ffx_fsr3upscaler_private.h
+index 79d25a7..fe9137e 100644
+--- a/sdk/src/components/fsr3upscaler/ffx_fsr3upscaler_private.h
++++ b/sdk/src/components/fsr3upscaler/ffx_fsr3upscaler_private.h
+@@ -77,6 +77,8 @@ typedef struct Fsr3UpscalerConstants {
+     float                       shadingChangeScale;
+     float                       accumulationAddedPerFrame;
+     float                       minDisocclusionAccumulation;
++    float                       staticTrust;            // Rekindled: see ffx_fsr3upscaler_accumulate.h RectifyHistory (0 = the SDK)
++    float                       staticVelocity;         // Rekindled: the 4K velocity (pixels) from which a pixel no longer counts as static
+ } Fsr3UpscalerConstants;
+ 
+ struct FfxFsr3UpscalerContextDescription;

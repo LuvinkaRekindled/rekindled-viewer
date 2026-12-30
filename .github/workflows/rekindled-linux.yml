@@ -1,0 +1,149 @@
+# The Linux release package of Rekindled, built by GitHub and attested: anyone can check that a downloaded package was made by
+# this workflow from a given commit:   gh attestation verify <package.tar.xz> -R <owner>/rekindled-viewer
+# Everything the build takes from outside the repository is downloaded here, pinned: AMD's FidelityFX SDK 1.1.4 (with the
+# viewer's changes in indra/llrender/ffx-linux/rekindled-sdk-changes.patch), the Vulkan headers, Firestorm's build variables,
+# and the prebuilt libraries named in autobuild.xml.
+name: Rekindled Linux release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FFX_TAG: v1.1.4
+  FFX_COMMIT: c6efa6bf7f2027b3ec94f28578bb5965eabb9e55
+  VULKAN_SDK_VERSION: "1.4.363.0"
+  VULKAN_SDK_SHA256: 94a82d378f7a5e3e54c9db7d2fb7016af136e14ac0a18dbf0f2f67a36352d141
+  VULKAN_HEADERS_TAG: v1.4.363
+  VULKAN_HEADERS_COMMIT: 6802bb4733b63ed5efd3adb308a6c885ef180ea1
+  FS_VARIABLES_COMMIT: c17312d38377c003977cf5b6dcc83c6042eba194
+
+jobs:
+  # FSR's shaders are compiled by AMD's shader compiler, which is a Windows program. The result is SPIR-V, the same for every platform.
+  ffx-shaders:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: indra/llrender/ffx-linux
+      - name: FidelityFX SDK with the viewer's changes
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "$FFX_TAG" --filter=blob:none --sparse -c core.autocrlf=false https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git ffx
+          git -C ffx sparse-checkout set sdk
+          test "$(git -C ffx rev-parse HEAD)" = "$FFX_COMMIT"
+          git -C ffx -c core.autocrlf=false apply ../indra/llrender/ffx-linux/rekindled-sdk-changes.patch
+          git -C ffx diff --stat
+      - name: Vulkan SDK
+        shell: pwsh
+        run: |
+          $v = $env:VULKAN_SDK_VERSION
+          Invoke-WebRequest "https://sdk.lunarg.com/sdk/download/$v/windows/vulkansdk-windows-X64-$v.exe" -OutFile vulkan-sdk.exe
+          if ((Get-FileHash vulkan-sdk.exe -Algorithm SHA256).Hash -ne $env:VULKAN_SDK_SHA256) { throw 'Vulkan SDK checksum differs' }
+          $p = Start-Process -Wait -PassThru -FilePath .\vulkan-sdk.exe -ArgumentList '--root','C:\VulkanSDK','--accept-licenses','--default-answer','--confirm-command','install'
+          if ($p.ExitCode -ne 0) { throw "Vulkan SDK installer: $($p.ExitCode)" }
+          "VULKAN_SDK=C:/VulkanSDK" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+      - name: Compile the shaders
+        shell: pwsh
+        run: |
+          cmake -S ffx/sdk -B ffx-build -G "Visual Studio 17 2022" -A x64 -DFFX_API_BACKEND=VK_X64 -DFFX_ALL=OFF -DFFX_SSSR=ON -DFFX_DENOISER=ON -DFFX_FSR3UPSCALER=ON -DFFX_AUTO_COMPILE_SHADERS=ON
+          if ($LASTEXITCODE -ne 0) { throw 'cmake' }
+          cmake --build ffx-build --config Release --target ffx_shader_permutations_vk
+          if ($LASTEXITCODE -ne 0) { throw 'shader build' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ffx-shaders
+          path: ffx-build/src/backends/shaders/vk/*.h
+          if-no-files-found: error
+
+  linux:
+    needs: ffx-shaders
+    runs-on: ubuntu-24.04 # glibc 2.39: the oldest distributions the package is meant for
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      CC: gcc-14
+      CXX: g++-14
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the build number is the commit count
+      - name: Toolchain and libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential gcc-14 g++-14 cmake ninja-build pkg-config git rsync curl wget zstd bzip2 unzip xz-utils file \
+            python3-venv python3-pip python3-setuptools mesa-common-dev libgl1-mesa-dev libglu1-mesa-dev libxinerama-dev libxrandr-dev \
+            libxrender-dev libxi-dev libxext-dev libxcursor-dev libx11-dev libxkbcommon-dev libwayland-dev libpulse-dev libasound2-dev \
+            libfreetype-dev libfontconfig1-dev libdbus-glib-1-dev libgtk-3-dev zlib1g-dev libvulkan-dev glslang-dev spirv-tools spirv-headers
+      - name: autobuild and Firestorm's build variables
+        run: |
+          python3 -m venv "$HOME/fs-venv"
+          "$HOME/fs-venv/bin/pip" install --upgrade pip setuptools wheel
+          "$HOME/fs-venv/bin/pip" install autobuild==3.10.2 llbase==1.3.1 llsd==1.2.4
+          git clone --filter=blob:none https://github.com/FirestormViewer/fs-build-variables.git "$HOME/fs-build-variables"
+          git -C "$HOME/fs-build-variables" checkout -q "$FS_VARIABLES_COMMIT"
+      - name: Vulkan headers
+        run: |
+          git clone --depth 1 --branch "$VULKAN_HEADERS_TAG" https://github.com/KhronosGroup/Vulkan-Headers.git "$RUNNER_TEMP/vulkan-headers"
+          test "$(git -C "$RUNNER_TEMP/vulkan-headers" rev-parse HEAD)" = "$VULKAN_HEADERS_COMMIT"
+          mkdir -p "$HOME/vk-headers"
+          cp -r "$RUNNER_TEMP/vulkan-headers/include/vulkan" "$RUNNER_TEMP/vulkan-headers/include/vk_video" "$HOME/vk-headers/"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ffx-shaders
+          path: ${{ runner.temp }}/ffx-gen
+      - name: FidelityFX libraries
+        run: |
+          git clone --depth 1 --branch "$FFX_TAG" --filter=blob:none --sparse https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK.git "$RUNNER_TEMP/ffx"
+          git -C "$RUNNER_TEMP/ffx" sparse-checkout set sdk
+          test "$(git -C "$RUNNER_TEMP/ffx" rev-parse HEAD)" = "$FFX_COMMIT"
+          git -C "$RUNNER_TEMP/ffx" apply "$GITHUB_WORKSPACE/indra/llrender/ffx-linux/rekindled-sdk-changes.patch"
+          mkdir -p "$HOME/ffx/sdk" "$HOME/ffx/gen" "$HOME/ffx/cmake"
+          rsync -a --exclude '/bin' --exclude '/libs' "$RUNNER_TEMP/ffx/sdk/" "$HOME/ffx/sdk/"
+          rsync -a "$RUNNER_TEMP/ffx-gen/" "$HOME/ffx/gen/"
+          rsync -a indra/llrender/ffx-linux/ "$HOME/ffx/cmake/"
+          python3 -I "$HOME/ffx/cmake/patch_sdk.py" "$HOME/ffx/sdk"
+          cmake -S "$HOME/ffx/cmake" -B "$HOME/ffx/build" -DFFX_SDK_DIR="$HOME/ffx/sdk" -DFFX_GEN_DIR="$HOME/ffx/gen" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$HOME/ffx/build" -j4
+      - name: Configure
+        env:
+          AUTOBUILD_VARIABLES_FILE: /home/runner/fs-build-variables/variables
+        run: |
+          export PATH="$HOME/fs-venv/bin:$PATH"
+          autobuild configure -c ReleaseFS_open -A 64
+          cd build-linux-x86_64
+          cmake . -DAUTOBUILD_EXECUTABLE="$HOME/fs-venv/bin/autobuild" -DUSE_VULKAN:BOOL=ON -DVULKAN_INCLUDE_DIR="$HOME/vk-headers" \
+            -DVIEWER_CHANNEL=Rekindled-Release -DFFX_LINUX_DIR="$HOME/ffx" -DREKINDLED_LOCAL_NVIDIA=OFF -DUSE_TRACY=OFF
+          grep -E '^(USE_|ENABLE_|VIEWER_|OPENSIM|HAVOK_TPV|LL_TESTS|PACKAGE|CMAKE_BUILD_TYPE|FS_|RELEASE_CRASH)' CMakeCache.txt
+      - name: Build the package
+        env:
+          AUTOBUILD_VARIABLES_FILE: /home/runner/fs-build-variables/variables
+        run: |
+          export PATH="$HOME/fs-venv/bin:$PATH"
+          cmake --build build-linux-x86_64 -j4 --target llpackage
+          df -h /
+      - name: Check the package
+        id: package
+        run: |
+          package=$(ls build-linux-x86_64/newview/Rekindled-Release_LEGACY-*.tar.xz)
+          bash .github/scripts/glibc-check.sh "$package" 2.39
+          sha256sum "$package"
+          echo "path=$package" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rekindled-linux
+          path: ${{ steps.package.outputs.path }}
+          compression-level: 0
+          if-no-files-found: error
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ steps.package.outputs.path }}
