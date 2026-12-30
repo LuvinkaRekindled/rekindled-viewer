@@ -2318,8 +2318,10 @@ class LinuxManifest(ViewerManifest):
             if self.args['buildtype'].lower() == 'release':
                 # --numeric-owner hides the username of the builder for
                 # security etc.
+                # Files belong to root and only the owner may write them, whatever the build machine had.
                 self.run_command(['tar', '-C', self.get_build_prefix(),
-                                  '--numeric-owner', self.fs_linux_tar_excludes(), '-caf',
+                                  '--numeric-owner', '--owner=0', '--group=0', '--mode=go-w',
+                                  self.fs_linux_tar_excludes(), '-caf',
                                  tempname + '.tar.xz', installer_name])
             else:
                 print("Skipping %s.tar.xz for non-Release build (%s)" % \
