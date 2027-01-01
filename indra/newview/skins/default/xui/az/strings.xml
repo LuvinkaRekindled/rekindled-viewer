@@ -6762,4 +6762,8 @@ Yerləşməniz: [AVATAR_POS]
 	<string name="FSObjectInventoryOneElement">1 element</string>
 	<string name="FSObjectInventoryElements">[NUM_ELEMENTS] element</string>
 	<string name="OpenSimInventoryValidationErrorGenericHelp">şəbəkə operatoru dəstək komandanız</string>
+	<string name="LandFreezeReport">[NAME] donduruldu.</string>
+	<string name="LandUnfreezeReport">[NAME] dondurmadan çıxarıldı.</string>
+	<string name="LandEjectReport">[NAME] torpağınızdan təpikləndi.</string>
+	<string name="LandEjectBanReport">[NAME] torpağınızdan təpikləndi və girişi bloklandı.</string>
 </strings>

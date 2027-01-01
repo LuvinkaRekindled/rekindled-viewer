@@ -6908,4 +6908,8 @@ ID объекта: [INSPECTING_KEY]
 	<string name="ImportListTooLarge">Слишком много записей. CSV-файл содержит [COUNT] записей, а доступно [MAX] слотов.</string>
 	<string name="ImportSuccessful">Успешно обработано [COUNT] записей.</string>
 
+	<string name="LandFreezeReport">Вы заморозили [NAME].</string>
+	<string name="LandUnfreezeReport">Вы разморозили [NAME].</string>
+	<string name="LandEjectReport">Вы выкинули [NAME] с вашей земли.</string>
+	<string name="LandEjectBanReport">Вы выкинули [NAME] с вашей земли и запретили доступ.</string>
 </strings>

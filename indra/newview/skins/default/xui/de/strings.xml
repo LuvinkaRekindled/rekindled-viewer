@@ -7409,4 +7409,8 @@ Ihre aktuelle Position: [AVATAR_POS]
 	<string name="FSMacOSNewViewerInstance">
 		Neue Viewer-Instanz
 	</string>
+	<string name="LandFreezeReport">Sie haben [NAME] eingefroren.</string>
+	<string name="LandUnfreezeReport">Sie haben [NAME] aufgetaut.</string>
+	<string name="LandEjectReport">Sie haben [NAME] von Ihrem Land geworfen.</string>
+	<string name="LandEjectBanReport">Sie haben [NAME] von Ihrem Land geworfen und verbannt.</string>
 </strings>

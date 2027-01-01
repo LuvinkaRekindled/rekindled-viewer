@@ -6741,4 +6741,8 @@ Sua posição atual: [AVATAR_POS]
 	<string name="FSMacOSNewViewerInstance">
 		Nova instância do viewer
 	</string>
+	<string name="LandFreezeReport">Você congelou [NAME].</string>
+	<string name="LandUnfreezeReport">Você descongelou [NAME].</string>
+	<string name="LandEjectReport">Você expulsou [NAME] da sua terra.</string>
+	<string name="LandEjectBanReport">Você expulsou e baniu [NAME] da sua terra.</string>
 </strings>

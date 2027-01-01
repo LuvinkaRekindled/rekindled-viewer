@@ -7605,4 +7605,8 @@ SecondLife.com網站的「支援」部分
 	<string name="FSMacOSNewViewerInstance">
 		新查看器執行個體
 	</string>
+	<string name="LandFreezeReport">你已凍結 [NAME]。</string>
+	<string name="LandUnfreezeReport">你已解凍 [NAME]。</string>
+	<string name="LandEjectReport">你已將 [NAME] 從你的土地踢出。</string>
+	<string name="LandEjectBanReport">你已將 [NAME] 從你的土地踢出並封鎖。</string>
 </strings>

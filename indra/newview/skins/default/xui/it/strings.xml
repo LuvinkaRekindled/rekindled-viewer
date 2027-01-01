@@ -6712,4 +6712,8 @@ Assistenza nel sito SecondLife.com e segnala il problema.
 	<string name="Unlimited">
 		Senza limiti
 	</string>
+	<string name="LandFreezeReport">Hai congelato [NAME].</string>
+	<string name="LandUnfreezeReport">Hai scongelato [NAME].</string>
+	<string name="LandEjectReport">Hai espulso [NAME] dal tuo terreno.</string>
+	<string name="LandEjectBanReport">Hai espulso e bloccato [NAME] dal tuo terreno.</string>
 </strings>

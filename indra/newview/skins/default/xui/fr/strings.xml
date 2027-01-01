@@ -7233,4 +7233,8 @@ Votre position actuelle : [AVATAR_POS]
 	<string name="FSMacOSNewViewerInstance">
 		Nouvelle instance du client
 	</string>
+	<string name="LandFreezeReport">Vous avez figé [NAME].</string>
+	<string name="LandUnfreezeReport">Vous avez libéré [NAME].</string>
+	<string name="LandEjectReport">Vous avez expulsé [NAME] de votre terrain.</string>
+	<string name="LandEjectBanReport">Vous avez expulsé et banni [NAME] de votre terrain.</string>
 </strings>

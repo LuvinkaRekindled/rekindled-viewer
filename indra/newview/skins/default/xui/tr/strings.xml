@@ -5925,4 +5925,8 @@ gidin ve sorunu bildirin.
 
 [https://community.secondlife.com/knowledgebase/english/error-messages-r520/#Section__3 Bilgi Bankası]
 	</string>
+	<string name="LandFreezeReport">[NAME] donduruldu.</string>
+	<string name="LandUnfreezeReport">[NAME] çözüldü.</string>
+	<string name="LandEjectReport">[NAME] arazinizden çıkarıldı.</string>
+	<string name="LandEjectBanReport">[NAME] arazinizden çıkarıldı ve yasaklandı.</string>
 </strings>

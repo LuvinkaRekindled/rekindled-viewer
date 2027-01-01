@@ -4485,4 +4485,8 @@ Prøv at omkrandse stien til editor med anførselstegn.
 	<string name="ParticleHiding">
 		Skjuler partikler
 	</string>
+	<string name="LandFreezeReport">Du har frosset [NAME].</string>
+	<string name="LandUnfreezeReport">Du har fjernet frysningen af [NAME].</string>
+	<string name="LandEjectReport">Du har smidt [NAME] ud af dit land.</string>
+	<string name="LandEjectBanReport">Du har smidt [NAME] ud af dit land og udelukket vedkommende.</string>
 </strings>

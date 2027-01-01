@@ -6607,4 +6607,8 @@ Rez時間：[OBJECT_REZ_TIME]
 	<string name="OmnifilterExportDescription">包括フィルタのルール設定：[REPLACEMENT]</string>	<!-- Note for translators: This goes into NC's description field, no special chars or diacritics -->
 	<string name="FSAvatarAlignToggleMini">最小</string>
 	<string name="FSAvatarAlignToggleFull">完全</string>
+	<string name="LandFreezeReport">[NAME]をフリーズしました。</string>
+	<string name="LandUnfreezeReport">[NAME]のフリーズを解除しました。</string>
+	<string name="LandEjectReport">あなたの土地から[NAME]を追放しました。</string>
+	<string name="LandEjectBanReport">あなたの土地から[NAME]を追放し、バンしました。</string>
 </strings>

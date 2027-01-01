@@ -6160,4 +6160,8 @@ del sitio web Secondlife.com y genera un informe del problema.
 
 [https://community.secondlife.com/knowledgebase/english/error-messages-r520/#Section__3 Base de conocimientos]
 	</string>
+	<string name="LandFreezeReport">Has congelado a [NAME].</string>
+	<string name="LandUnfreezeReport">Has descongelado a [NAME].</string>
+	<string name="LandEjectReport">Has expulsado a [NAME] de tu terreno.</string>
+	<string name="LandEjectBanReport">Has expulsado a [NAME] de tu terreno y le has prohibido el acceso.</string>
 </strings>

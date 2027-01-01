@@ -1756,6 +1756,17 @@ bool LLAvatarActions::handleKick(const LLSD& notification, const LLSD& response)
     return false;
 }
 
+// Nearby chat line naming who was just frozen or ejected. The simulator's own
+// notice does not say, and they may be gone before their profile was opened.
+static void report_land_action(const std::string& string_name, const LLUUID& avatar_id)
+{
+    // "about" links to the profile; the anonymised form has no link
+    const char* verb = gRlvHandler.hasBehaviour(RLV_BHVR_SHOWNAMES) ? "rlvanonym" : "about";
+    LLSD args;
+    args["NAME"] = LLSLURL("agent", avatar_id, verb).getSLURLString();
+    FSCommon::report_to_nearby_chat(LLTrans::getString(string_name, args));
+}
+
 bool LLAvatarActions::handleFreezeAvatar(const LLSD& notification, const LLSD& response)
 {
     S32 option = LLNotification::getSelectedOption(notification, response);
@@ -1779,6 +1790,7 @@ bool LLAvatarActions::handleFreezeAvatar(const LLSD& notification, const LLSD& r
         msg->addUUID("TargetID", avatar_id );
         msg->addU32("Flags", flags );
         gAgent.sendReliableMessage();
+        report_land_action((flags & 0x1) ? "LandUnfreezeReport" : "LandFreezeReport", avatar_id);
     }
     return false;
 }
@@ -1805,6 +1817,7 @@ bool LLAvatarActions::handleEjectAvatar(const LLSD& notification, const LLSD& re
         msg->addUUID("TargetID", avatar_id );
         msg->addU32("Flags", flags );
         gAgent.sendReliableMessage();
+        report_land_action("LandEjectReport", avatar_id);
     }
     else if (ban_enabled)
     {
@@ -1819,6 +1832,7 @@ bool LLAvatarActions::handleEjectAvatar(const LLSD& notification, const LLSD& re
         msg->addUUID("TargetID", avatar_id );
         msg->addU32("Flags", flags );
         gAgent.sendReliableMessage();
+        report_land_action("LandEjectBanReport", avatar_id);
     }
     return false;
 }
@@ -2157,6 +2171,7 @@ bool LLAvatarActions::callbackLandEject(const LLSD& notification, const LLSD& re
                 gMessageSystem->addUUID("TargetID", idAgent);
                 gMessageSystem->addU32("Flags", flags);
                 gMessageSystem->sendReliable(pAgentRegion->getHost());
+                report_land_action((flags & 0x1) ? "LandEjectBanReport" : "LandEjectReport", idAgent);
             }
         }
     }
@@ -2225,6 +2240,7 @@ bool LLAvatarActions::callbackLandFreeze(const LLSD& notification, const LLSD& r
                 gMessageSystem->addUUID("TargetID", idAgent);
                 gMessageSystem->addU32("Flags", flags);
                 gMessageSystem->sendReliable(pAgentRegion->getHost());
+                report_land_action((flags & 0x1) ? "LandUnfreezeReport" : "LandFreezeReport", idAgent);
             }
         }
     }

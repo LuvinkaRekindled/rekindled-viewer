@@ -3385,4 +3385,10 @@ Your current position: [AVATAR_POS]
 
   <!-- <FS:TJ> Launch new instance option from macOS dock> -->
   <string name="FSMacOSNewViewerInstance">New Viewer Instance</string>
+
+  <!-- Nearby chat line after a landowner freeze or eject -->
+  <string name="LandFreezeReport">You froze [NAME].</string>
+  <string name="LandUnfreezeReport">You unfroze [NAME].</string>
+  <string name="LandEjectReport">You ejected [NAME] from your land.</string>
+  <string name="LandEjectBanReport">You ejected [NAME] from your land and banned them.</string>
 </strings>

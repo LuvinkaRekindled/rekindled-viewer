@@ -6792,4 +6792,8 @@ Twoja aktualna pozycja: [AVATAR_POS]
 	<string name="FSMacOSNewViewerInstance">
 		Nowa instancja przeglądarki
 	</string>
+	<string name="LandFreezeReport">Unieruchomiono: [NAME].</string>
+	<string name="LandUnfreezeReport">Odblokowano: [NAME].</string>
+	<string name="LandEjectReport">Wyrzucono z Twojej działki: [NAME].</string>
+	<string name="LandEjectBanReport">Wyrzucono z Twojej działki i zabroniono wstępu: [NAME].</string>
 </strings>
