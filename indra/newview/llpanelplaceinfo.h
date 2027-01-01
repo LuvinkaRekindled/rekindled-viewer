@@ -96,6 +96,8 @@ public:
 
     /*virtual*/ void reshape(S32 width, S32 height, bool called_from_parent = true);
 
+    /*virtual*/ void draw();      // <FS> takes up the world map's rating for a region whose details were refused
+
     // Create a pick for the location specified
     // by global_pos.
     void createPick(const LLVector3d& pos_global);
@@ -144,6 +146,10 @@ protected:
     LLTextBox*              mMaturityRatingText;
     // <FS:Ansariel> FIRE-2717: Display traffic and area in landmark
     LLTextBox*              mInfoText;
+
+private:
+    U64                     mRatingRegionHandle = 0;   // <FS> the region of the last look-up by position (0: none)
+    bool                    mRatingWanted = false;     // <FS> it was refused: the world map has been asked, for the rating alone
 };
 
 #endif // LL_LLPANELPLACEINFO_H

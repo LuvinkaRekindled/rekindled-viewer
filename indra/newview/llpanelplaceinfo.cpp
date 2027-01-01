@@ -48,6 +48,8 @@
 #include "lltexturectrl.h"
 #include "llviewerregion.h"
 #include "llhttpconstants.h"
+#include "llworldmap.h"
+#include "llworldmapmessage.h"
 
 LLPanelPlaceInfo::LLPanelPlaceInfo()
 :   LLPanel(),
@@ -116,6 +118,8 @@ void LLPanelPlaceInfo::resetLocation()
     mRequestedID.setNull();
     mPosRegion.clearVec();
     mRegionTitle.clear();
+    mRatingRegionHandle = 0;
+    mRatingWanted = false;
 
     std::string loading = LLTrans::getString("LoadingData");
     mMaturityRatingText->setValue(loading);
@@ -175,6 +179,9 @@ void LLPanelPlaceInfo::displayParcelInfo(const LLUUID& region_id,
                       (F32)fmod(pos_global.mdV[VY], (F64)REGION_WIDTH_METERS),
                       (F32)pos_global.mdV[VZ]);
 
+    mRatingRegionHandle = to_region_handle(pos_global);
+    mRatingWanted = false;
+
     LLSD body;
     std::string url = region->getCapability("RemoteParcelRequest");
     if (!url.empty())
@@ -197,6 +204,8 @@ void LLPanelPlaceInfo::displayParcelInfo(const LLUUID& region_id,
     LLViewerRegion* region = gAgent.getRegion();
     if (!region)
         return;
+    mRatingRegionHandle = region_handle;
+    mRatingWanted = false;
     LLSD body;
     std::string url = region->getCapability("RemoteParcelRequest");
     if (!url.empty())
@@ -250,11 +259,46 @@ void LLPanelPlaceInfo::setErrorStatus(S32 status, const std::string& reason)
 
     // Enable "Back" button that was disabled when parcel request was sent.
     getChild<LLButton>("back_btn")->setEnabled(true);
+
+    // <FS> The simulator refuses the details of a region rated above the viewer's setting, and the rating with them: nothing said what the region is rated. The world map sends a rating of its own for each region
+    if (mRatingRegionHandle)
+    {
+        U32 global_x = 0;
+        U32 global_y = 0;
+        from_region_handle(mRatingRegionHandle, &global_x, &global_y);
+        const U16 grid_x = (U16)(global_x / REGION_WIDTH_UNITS);
+        const U16 grid_y = (U16)(global_y / REGION_WIDTH_UNITS);
+        LLWorldMapMessage::getInstance()->sendMapBlockRequest(grid_x, grid_y, grid_x, grid_y, true);
+        mRatingWanted = true;
+    }
+}
+
+// virtual
+void LLPanelPlaceInfo::draw()
+{
+    // <FS> the world map's answer is taken up when it is in (see setErrorStatus). A region the map does not give has no rating here: "not available" stays
+    if (mRatingWanted)
+    {
+        if (LLSimInfo* sim = LLWorldMap::getInstance()->simInfoFromHandle(mRatingRegionHandle))
+        {
+            const std::string icon = sim->getAccessIcon();      // (empty for a rating that is not known)
+            if (!icon.empty())
+            {
+                mMaturityRatingIcon->setValue(icon);
+                mMaturityRatingText->setValue(sim->getAccessString());
+                mRatingWanted = false;
+            }
+        }
+    }
+
+    LLPanel::draw();
 }
 
 // virtual
 void LLPanelPlaceInfo::processParcelInfo(const LLParcelData& parcel_data)
 {
+    mRatingWanted = false;
+
     if(mSnapshotCtrl)
     {
         mSnapshotCtrl->setImageAssetID(parcel_data.snapshot_id);
