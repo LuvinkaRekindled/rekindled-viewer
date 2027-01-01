@@ -3161,6 +3161,31 @@ void LLViewerObjectList::orphanize(LLViewerObject *childp, U32 parent_id, U32 ip
 }
 
 
+// <FS> The object no longer waits for the parent it was orphaned on: its entries go, so that parent arriving later does not claim it
+void LLViewerObjectList::unorphan(LLViewerObject* childp)
+{
+    childp->mOrphaned = false;
+
+    for (std::vector<OrphanInfo>::iterator iter = mOrphanChildren.begin(); iter != mOrphanChildren.end(); )
+    {
+        if (iter->mChildInfo != childp->mID)
+        {
+            ++iter;
+            continue;
+        }
+        const U64 parent_info = iter->mParentInfo;
+        iter = mOrphanChildren.erase(iter);
+        mNumOrphans--;
+
+        // the parent leaves the list with its last child
+        if (std::none_of(mOrphanChildren.begin(), mOrphanChildren.end(), [parent_info](const OrphanInfo& oi) { return oi.mParentInfo == parent_info; }))
+        {
+            mOrphanParents.erase(std::remove(mOrphanParents.begin(), mOrphanParents.end(), parent_info), mOrphanParents.end());
+        }
+    }
+}
+
+
 void LLViewerObjectList::findOrphans(LLViewerObject* objectp, U32 ip, U32 port)
 {
     LL_PROFILE_ZONE_SCOPED_CATEGORY_NETWORK;

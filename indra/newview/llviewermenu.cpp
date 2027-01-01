@@ -171,6 +171,7 @@
 #include "fsfloatercontacts.h"
 #include "fsfloaterplacedetails.h"
 #include "fspose.h"
+#include "fsradar.h"
 #include "lfsimfeaturehandler.h"
 #include "llavatarpropertiesprocessor.h"
 #include "llcheckboxctrl.h"
@@ -8195,6 +8196,14 @@ void handle_look_at_selection(const LLSD& param)
     bool zoom = (param.asString() == "zoom");
     if (!LLSelectMgr::getInstance()->getSelection()->isEmpty())
     {
+        // <FS> an orphaned avatar's selection box is where its own position puts it, which is wrong (see handle_zoom_to_object): the camera goes by the radar's
+        const LLViewerObject* primary = LLSelectMgr::getInstance()->getSelection()->getPrimaryObject();
+        if (primary && primary->isAvatar() && primary->isOrphaned())
+        {
+            handle_zoom_to_object(primary->getID());
+            return;
+        }
+
         gAgentCamera.setFocusOnAvatar(false, ANIMATE);
 
         LLBBox selection_bbox = LLSelectMgr::getInstance()->getBBoxOfSelection();
@@ -8238,7 +8247,25 @@ bool handle_zoom_to_object(const LLUUID& object_id, const std::optional<LLVector
 
     LLViewerObject* object = gObjectList.findObject(object_id);
 
-    if (object && object->isReachable())
+    // <FS> An orphan's own position is its offset on a seat the viewer does not have, read as a place in the region: the camera goes by the position passed in, or the radar's, and holds no focus object
+    const bool orphaned = object && object->isOrphaned();
+
+    // <FS> most menus pass no position: the radar's is looked up here, so that each of them has one
+    std::optional<LLVector3d> target_pos = object_pos;
+    if (!target_pos)
+    {
+        if (auto entry = FSRadar::getInstance()->getEntry(object_id); entry)
+        {
+            target_pos = entry->getGlobalPos();
+        }
+    }
+    // <FS> an unknown height is not a place: the camera stays where it is rather than go under the ground
+    if (target_pos && target_pos->mdV[VZ] == AVATAR_UNKNOWN_Z_OFFSET)
+    {
+        target_pos.reset();
+    }
+
+    if (object && !orphaned && object->isReachable())
     {
         gAgentCamera.setFocusOnAvatar(false, ANIMATE);
 
@@ -8272,16 +8299,16 @@ bool handle_zoom_to_object(const LLUUID& object_id, const std::optional<LLVector
         return true;
     }
     // <FS:Ansariel> Option to try via exact position
-    else if (object_pos.has_value())
+    else if (target_pos.has_value())
     {
-        LLVector3d obj_to_cam = object_pos.value() - gAgent.getPositionGlobal();
+        LLVector3d obj_to_cam = target_pos.value() - gAgent.getPositionGlobal();
         obj_to_cam.normVec();
         obj_to_cam = obj_to_cam * -4.f;
         obj_to_cam.mdV[VZ] += 0.5;
 
         gAgentCamera.changeCameraToThirdPerson();
         gAgentCamera.unlockView();
-        gAgentCamera.setCameraPosAndFocusGlobal(object_pos.value() + obj_to_cam, object_pos.value(), object_id);
+        gAgentCamera.setCameraPosAndFocusGlobal(target_pos.value() + obj_to_cam, target_pos.value(), orphaned ? LLUUID::null : object_id);
 
         return true;
     }

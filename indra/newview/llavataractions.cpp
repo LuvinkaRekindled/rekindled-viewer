@@ -84,6 +84,7 @@
 // [/RLVa:KB]
 
 // Firestorm includes
+#include "fscommon.h"
 #include "fsfloaterim.h"
 #include "fsfloaterimcontainer.h"
 #include "fslslbridge.h"
@@ -1931,7 +1932,8 @@ bool LLAvatarActions::canZoomIn(const LLUUID& idAgent)
     //return gObjectList.findObject(idAgent);
 
     LLViewerObject* object = gObjectList.findObject(idAgent);
-    if (object)
+    // <FS> an orphan's own position is not where it is (see handle_zoom_to_object): the zoom takes the radar's, as for one without an object
+    if (object && !object->isOrphaned())
     {
         return true;
     }
@@ -1939,6 +1941,11 @@ bool LLAvatarActions::canZoomIn(const LLUUID& idAgent)
     {
         // Special case for SL since interest list changes
         auto entry = FSRadar::getInstance()->getEntry(idAgent);
+        // <FS> without a height there is nowhere to point the camera
+        if (entry && entry->getGlobalPos().mdV[VZ] == AVATAR_UNKNOWN_Z_OFFSET)
+        {
+            return false;
+        }
 #ifdef OPENSIM
         if (LLGridManager::getInstance()->isInOpenSim())
         {

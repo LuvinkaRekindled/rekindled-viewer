@@ -360,6 +360,11 @@ void FSRadar::updateRadarList()
             {
                 avPos[VZ] = avZOffset;
             }
+            // <FS> an orphan (seen earlier, now on a seat the viewer does not have) keeps the height the list last had for it: its own position is not read while it is one, and the simulator's rough one has none here
+            else if (avVo && avVo->isOrphaned() && ent->mGlobalPos.mdV[VZ] > 0.1)
+            {
+                avPos[VZ] = ent->mGlobalPos.mdV[VZ];
+            }
 
             //schedule offset requests, if needed
             if (sUseLSLBridge && sFSRadarEnhanceByBridge && (now > (mRadarLastBulkOffsetRequestTime + FSRADAR_COARSE_OFFSET_INTERVAL)) && (now > lastZOffsetTime + FSRADAR_COARSE_OFFSET_INTERVAL))
@@ -524,7 +529,7 @@ void FSRadar::updateRadarList()
         entry["seen"] = avSeenStr;
         entry["range"] = (avRange > AVATAR_UNKNOWN_RANGE ? llformat("%3.2f", avRange) : llformat(">%3.2f", drawRadius));
         entry["typing"] = (avVo && avVo->isTyping());
-        entry["sitting"] = (avVo && (avVo->getParent() || avVo->isMotionActive(ANIM_AGENT_SIT_GROUND) || avVo->isMotionActive(ANIM_AGENT_SIT_GROUND_CONSTRAINED)));
+        entry["sitting"] = (avVo && (avVo->getParent() || avVo->isOrphaned() || avVo->isMotionActive(ANIM_AGENT_SIT_GROUND) || avVo->isMotionActive(ANIM_AGENT_SIT_GROUND_CONSTRAINED)));
 
         if (!gRlvHandler.hasBehaviour(RLV_BHVR_SHOWNAMES))
         {

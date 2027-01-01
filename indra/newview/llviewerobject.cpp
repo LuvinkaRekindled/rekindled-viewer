@@ -2108,6 +2108,15 @@ U32 LLViewerObject::processUpdateMessage(LLMessageSystem *mesgsys,
     {
         // We only need to update parenting on full updates, terse updates
         // don't send parenting information.
+
+        // <FS> This update says what the object sits on now, so an object still waiting for an earlier parent stops waiting for it. Without this, one that stood up (parent 0) before the seat ever arrived stayed
+        // an orphan for good, and so did one that moved to a seat the viewer has: an avatar then showed as only its name tag. A parent that is still missing makes it an orphan again below.
+        if (mOrphaned)
+        {
+            gObjectList.unorphan(this);
+            hideExtraDisplayItems(false);
+        }
+
         if (!cur_parentp)
         {
             if (parent_id == 0)
