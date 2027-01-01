@@ -612,6 +612,8 @@ static void teleport_region_info_cb(const std::string& slurl, LLSD args, const L
     else if (does_user_require_maturity_increase)
     {
         params.name = "TeleportOffered_MaturityExceeded_SLUrl";
+        // <FS> a notification built this way has no handler unless it is named: without one, "Change and Continue" did nothing
+        params.functor.name = "TeleportOffered_MaturityExceeded";
     }
     else
     {
